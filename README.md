@@ -19,7 +19,7 @@ macOS / Linux：
 ./run.sh
 ```
 
-Windows：双击 `run.bat`。启动好之后会自动用浏览器打开页面。那个黑色的命令行窗口要一直开着，关掉它服务就停了。电脑上还没有 Python 的话，窗口里会提示去 <https://www.python.org/downloads/> 下载（推荐 3.13），安装时勾选"Add python.exe to PATH"。（启动脚本还没有在真实的 Windows 电脑上跑过，如果启动不了，按下面"手动启动"的命令来。）
+Windows：双击 `run.bat`。启动好之后会自动用浏览器打开页面。那个黑色的命令行窗口要一直开着，关掉它服务就停了。电脑上还没有 Python 的话，窗口里会提示去 <https://www.python.org/downloads/> 下载（推荐 3.13），安装时勾选"Add python.exe to PATH"。（启动脚本在 GitHub 的 Windows 机器上测过；如果在你的电脑上启动不了，按下面"手动启动"的命令来。）
 
 第一次运行会自动创建虚拟环境并安装依赖，大约 1～2 分钟。看到"看盘助手已启动"后，用浏览器打开 <http://localhost:8000>；想让它启动好后自动打开浏览器，用 `./run.sh --open`。
 
