@@ -32,7 +32,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 
 [Languages]
-#if FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
+; Inno Setup 6 自带的语言里没有简体中文：打包前把它的官方源码仓库里对应版本的 ChineseSimplified.isl 下载到
+; 这个文件旁边（GitHub Actions 里自动做）；找不到就退回英文界面
+#if FileExists(AddBackslash(SourcePath) + "ChineseSimplified.isl")
+Name: "chs"; MessagesFile: "ChineseSimplified.isl"
+#elif FileExists(AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl")
 Name: "chs"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 #else
 Name: "en"; MessagesFile: "compiler:Default.isl"

@@ -54,6 +54,16 @@ jobs:
             if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
             $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
           }
+          # 安装界面用简体中文：Inno Setup 6 没自带，按装好的版本从它的官方源码仓库取对应的翻译文件
+          $ver = (Get-Item (Get-Command iscc).Source).VersionInfo.ProductVersion
+          $tag = 'is-' + (($ver -split '\.')[0..2] -join '_')
+          foreach ($dir in 'Files/Languages/Unofficial', 'Files/Languages') {
+            try {
+              Invoke-WebRequest "https://raw.githubusercontent.com/jrsoftware/issrc/$tag/$dir/ChineseSimplified.isl" -OutFile packaging\desktop\ChineseSimplified.isl
+              break
+            } catch { Write-Host "没在 $tag/$dir 找到简体中文翻译" }
+          }
+          if (-not (Test-Path packaging\desktop\ChineseSimplified.isl)) { Write-Warning "安装界面将是英文" }
           iscc packaging\desktop\installer.iss
           Get-ChildItem dist\*.exe
 

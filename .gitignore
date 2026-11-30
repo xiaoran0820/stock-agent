@@ -10,3 +10,4 @@ __pycache__/
 packaging/ios/build/
 packaging/ios/logs/
 packaging/ios/wheels/*.whl
+packaging/desktop/ChineseSimplified.isl
