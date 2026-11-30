@@ -92,11 +92,12 @@ def test_check_flags_exclude_each_other():
 
 def test_self_check_runs_end_to_end_from_the_command_line(tmp_path):
     """和打包后的检查同一条路：子进程里运行，结果写进文件，退出码表示成败。不开窗口。"""
+    import os
     import subprocess
 
     report = tmp_path / "report.json"
-    env = {"STOCKAGENT_DATA_DIR": str(tmp_path / "data"), "PATH": "", "HOME": str(tmp_path),
-           "SYSTEMROOT": __import__("os").environ.get("SYSTEMROOT", "")}
+    # 要继承完整的环境变量：Windows 上 Python 靠 USERPROFILE 找用户目录，精简过的环境里没有它会直接报错
+    env = {**os.environ, "STOCKAGENT_DATA_DIR": str(tmp_path / "data")}
     code = ("import stockagent.data.service as ds; ds.warm_up = lambda symbols=None: None; "   # 不连真实行情接口
             "import sys; from stockagent.desktop import main; main(sys.argv[1:])")
     result = subprocess.run([sys.executable, "-c", code, "--self-check", str(report)], cwd=BASE_DIR, env=env,
