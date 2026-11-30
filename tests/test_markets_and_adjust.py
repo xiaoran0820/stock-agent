@@ -147,6 +147,39 @@ def test_adjust_without_events_or_vendor():
     assert res2.quality == "raw" and np.all(res2.factor == 1.0)
 
 
+def _glitch(vendor, day, fields, delta):
+    """数据源复权价的坏点：某天个别价位算错（腾讯 2009 年 5~6 月、2011 年 12 月中旬很多）。"""
+    vendor[day, list(fields)] += delta
+
+
+def test_adjust_ignores_vendor_glitches():
+    events = {120: (0.8, 0.0), 300: (0.5, 1.0), 450: (1.2, 0.0)}
+    raw, vendor, truth = _synthetic(events, seed=7)
+    _glitch(vendor, 50, [2], -0.02)                     # 零星：一个价位差两分钱
+    _glitch(vendor, 200, [1], 0.1)
+    _glitch(vendor, 400, [2, 3], -0.2)                  # 最低价、收盘价都差 0.2（000733 2011-12-13 的样子）
+    for day in range(210, 236, 2):                      # 一段坏点很密的日子
+        _glitch(vendor, day, [day % 4], 0.03)
+    _glitch(vendor, 299, [0, 3], 0.05)                  # 紧挨真除权日的前一天、当天、后一天
+    _glitch(vendor, 300, [1], -0.04)
+    _glitch(vendor, 301, [2, 3], 0.06)
+    _glitch(vendor, slice(350, 353), [0, 1, 2, 3], 0.15)   # 连续 3 天 4 个价位全错
+    res = derive_factors(raw, vendor, decimals=3)
+    assert res.quality == "total_return"
+    assert [e["index"] for e in res.events] == sorted(events)
+    np.testing.assert_allclose(res.factor, truth, rtol=2e-4)
+
+
+def test_adjust_keeps_a_small_real_dividend_among_glitches():
+    events = {200: (0.05, 0.0), 400: (0.6, 0.0)}           # 第一次只有股价的千分之一左右
+    raw, vendor, truth = _synthetic(events, seed=11)
+    for day in (195, 198, 202, 205):
+        _glitch(vendor, day, [1, 2], 0.03)
+    res = derive_factors(raw, vendor, decimals=3)
+    assert [e["index"] for e in res.events] == [200, 400]
+    np.testing.assert_allclose(res.factor, truth, rtol=2e-4)
+
+
 def test_adjust_falls_back_when_vendor_is_not_piecewise_linear():
     raw, _, _ = _synthetic({})
     noisy = raw * np.linspace(0.5, 1.0, len(raw))[:, None]             # 每天一个不同的比例
