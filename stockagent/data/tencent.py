@@ -1,0 +1,405 @@
+"""腾讯财经数据源：实时行情、K 线（未复权 + 前复权）、代码搜索、个股新闻、分时。
+
+三个市场共用同一套接口，代码格式 sh600519 / hk00700 / usAAPL(.OQ)。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime, timedelta
+
+from ..markets import CN_TZ, HK_TZ, US_TZ, Symbol, SymbolError, from_tencent
+from . import http
+from .http import DataError
+
+QUOTE_URL = "https://qt.gtimg.cn/q="
+KLINE_BASE = "https://web.ifzq.gtimg.cn/appstock/app/"
+SEARCH_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/smartbox/search"
+SEARCH_URL_LEGACY = "https://smartbox.gtimg.cn/s3/"
+NEWS_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/news/info/search"
+MINUTE_URL = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
+
+RAW_PAGE = 2000      # 未复权接口单页上限
+QFQ_PAGE = {"CN": 800, "HK": 640, "US": 800}
+_QFQ_PATH = {"CN": "fqkline/get", "HK": "hkfqkline/get", "US": "usfqkline/get"}
+
+# 美股 K 线需要带交易所后缀的完整代码（AAPL -> AAPL.OQ），从行情接口学到后缓存
+_us_full_code: dict[str, str] = {}
+
+
+def _f(fields: list[str], i: int) -> float | None:
+    try:
+        v = fields[i]
+    except IndexError:
+        return None
+    if v in ("", "-", "--"):
+        return None
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def _nz(v: float | None) -> float | None:
+    """行情里的 0 通常表示"无数据"（如指数的市盈率）。"""
+    return v if v else None
+
+
+def _parse_time(market: str, text: str) -> str | None:
+    """行情时间统一成带时区的 ISO 字符串。"""
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        if market == "CN":
+            dt = datetime.strptime(text[:14], "%Y%m%d%H%M%S").replace(tzinfo=CN_TZ)
+        elif market == "HK":
+            dt = datetime.strptime(text, "%Y/%m/%d %H:%M:%S").replace(tzinfo=HK_TZ)
+        else:
+            dt = datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=US_TZ)
+    except ValueError:
+        return None
+    return dt.isoformat(timespec="seconds")
+
+
+def _parse_quote(var: str, body: str) -> dict | None:
+    f = body.split("~")
+    if len(f) < 40:
+        return None
+    prefix = var[:2].lower()
+    try:
+        if prefix in ("sh", "sz", "bj"):
+            sym = Symbol(f[2], prefix.upper())
+        elif prefix == "hk":
+            code = f[2].upper()
+            sym = Symbol(code.zfill(5) if code.isdigit() else code, "HK")
+        elif prefix == "us":
+            sym = from_tencent("us" + f[2])
+            _us_full_code[sym.code] = f[2]
+        else:
+            return None
+    except (SymbolError, IndexError):
+        return None
+    market = sym.market
+    price = _f(f, 3)
+    prev_close = _f(f, 4)
+    q: dict = {
+        "symbol": sym.canonical,
+        "name": f[1],
+        "market": market,
+        "kind": sym.kind,
+        "price": price,
+        "prev_close": prev_close,
+        "open": _nz(_f(f, 5)),
+        "high": _nz(_f(f, 33)),
+        "low": _nz(_f(f, 34)),
+        "change": _f(f, 31),
+        "change_pct": _f(f, 32),
+        "time": _parse_time(market, f[30]),
+        "amplitude_pct": _nz(_f(f, 43)),
+    }
+    if market == "CN":
+        vol = _f(f, 36)
+        amt = _f(f, 37)
+        q.update({
+            "currency": "CNY",
+            "volume": vol * 100 if vol is not None else None,       # 手 -> 股
+            "amount": amt * 1e4 if amt is not None else None,       # 万元 -> 元
+            "turnover_pct": _nz(_f(f, 38)),
+            "pe_ttm": _nz(_f(f, 39)),
+            "pb": _nz(_f(f, 46)),
+            "market_cap": (_f(f, 45) or 0) * 1e8 or None,
+            "float_market_cap": (_f(f, 44) or 0) * 1e8 or None,
+            "limit_up": _f(f, 47) if (_f(f, 47) or 0) > 0 else None,
+            "limit_down": _f(f, 48) if (_f(f, 48) or 0) > 0 else None,
+            "volume_ratio": _nz(_f(f, 49)),
+            "high_52w": _nz(_f(f, 67)),
+            "low_52w": _nz(_f(f, 68)),
+            "lot_size": 100,
+        })
+    elif market == "HK":
+        lot = _f(f, 60)
+        q.update({
+            "currency": "HKD",
+            "name_en": f[46] if len(f) > 46 else None,
+            "volume": _f(f, 36),
+            "amount": _f(f, 37),
+            "pe_ttm": _nz(_f(f, 39)),
+            "pb": _nz(_f(f, 58)),
+            "dividend_yield_pct": _nz(_f(f, 47)),
+            "market_cap": (_f(f, 45) or 0) * 1e8 or None,
+            "float_market_cap": (_f(f, 44) or 0) * 1e8 or None,
+            "high_52w": _nz(_f(f, 48)),
+            "low_52w": _nz(_f(f, 49)),
+            "lot_size": int(lot) if lot else None,
+        })
+    else:
+        q.update({
+            "currency": f[35] or "USD",
+            "name_en": f[46] if len(f) > 46 else None,
+            "volume": _f(f, 36),
+            "amount": _f(f, 37),
+            "turnover_pct": _nz(_f(f, 38)),
+            "pe_ttm": _nz(_f(f, 39)),
+            "pb": _nz(_f(f, 51)),
+            "market_cap": (_f(f, 45) or 0) * 1e8 or None,
+            "float_market_cap": (_f(f, 44) or 0) * 1e8 or None,
+            "high_52w": _nz(_f(f, 48)),
+            "low_52w": _nz(_f(f, 49)),
+            "lot_size": 1,
+        })
+    return q
+
+
+_RE_QUOTE = re.compile(r'v_([^=]+)="([^"]*)"')
+
+
+def quotes(symbols: list[Symbol]) -> dict[str, dict]:
+    """批量实时行情，返回 {统一代码: 行情}；查不到的代码不在结果里。"""
+    out: dict[str, dict] = {}
+    if not symbols:
+        return out
+    codes = [s.tencent for s in symbols]
+    for i in range(0, len(codes), 60):
+        chunk = codes[i:i + 60]
+        resp = http.get(QUOTE_URL + ",".join(chunk), encoding="gbk")
+        for var, body in _RE_QUOTE.findall(resp.text):
+            q = _parse_quote(var, body)
+            if q:
+                out[q["symbol"]] = q
+    return out
+
+
+def _kline_code(sym: Symbol) -> str:
+    if sym.market != "US":
+        return sym.tencent
+    full = _us_full_code.get(sym.code)
+    if not full:
+        quotes([sym])
+        full = _us_full_code.get(sym.code)
+    if not full:
+        raise DataError(f"找不到美股代码 {sym.code}，请确认代码是否正确")
+    return "us" + full
+
+
+def _decimals(text: str) -> int:
+    return len(text.split(".")[1]) if "." in text else 0
+
+
+def _kline_page(path: str, code: str, end: date | None, count: int, fq: str | None) -> list[list]:
+    parts = [code, "day", "", end.isoformat() if end else "", str(count)]
+    if fq is not None:
+        parts.append(fq)
+    data = http.get_json(KLINE_BASE + path, params={"param": ",".join(parts)}, timeout=7)
+    if not isinstance(data, dict) or data.get("code") not in (0, "0"):
+        raise DataError(f"腾讯 K 线接口返回错误：{(data or {}).get('msg') if isinstance(data, dict) else data}")
+    payload = data.get("data")
+    if not isinstance(payload, dict) or not payload:
+        return []
+    node = payload.get(code) or next(iter(payload.values()))
+    if not isinstance(node, dict):
+        return []
+    for key in ("qfqday", "day"):
+        rows = node.get(key)
+        if isinstance(rows, list) and rows:
+            return rows
+    return []
+
+
+def _collect(path: str, code: str, start: date, page: int, fq: str | None) -> tuple[list[list], bool]:
+    """从今天往前翻页，直到覆盖 start 或没有更早的数据。返回 (行, 是否已到最早一根)。"""
+    rows: list[list] = []
+    cursor: date | None = None
+    exhausted = False
+    for _ in range(12):  # 最多 12 页，日线约可回溯 25~90 年
+        page_rows = _kline_page(path, code, cursor, page, fq)
+        page_rows = [r for r in page_rows if isinstance(r, list) and len(r) >= 6]
+        if not page_rows:
+            exhausted = True
+            break
+        first = date.fromisoformat(page_rows[0][0])
+        full_page = len(page_rows) >= page - 5
+        if rows:
+            oldest = rows[0][0]
+            page_rows = [r for r in page_rows if r[0] < oldest]
+        rows = page_rows + rows
+        if not full_page:
+            exhausted = True
+            break
+        if first <= start:
+            break
+        cursor = first - timedelta(days=1)
+    return rows, exhausted
+
+
+def daily_bars(sym: Symbol, start: date) -> dict:
+    """取 start 至今的日线：未复权 OHLCV + 数据源前复权 OHLC + 除权除息标注。
+
+    返回 {"dates": [...], "raw": [[o,h,l,c]...], "vendor": [[o,h,l,c]...] | None,
+          "volume": [...], "events": {date: 描述}, "vendor_decimals": int}
+    volume 统一为"股"。vendor 为数据源自己的前复权价（加减法口径），仅用于推导复权因子。
+    """
+    code = _kline_code(sym)
+    raw_rows, exhausted = _collect("kline/kline", code, start, RAW_PAGE, None)
+    if not raw_rows:
+        raise DataError(f"没有取到 {sym.canonical} 的 K 线数据")
+    # 一页就是 8 年，通常远多于需要的；裁掉 start 之前的，后面的复权价也就不用多取
+    wanted = [r for r in raw_rows if r[0] >= start.isoformat()]
+    if wanted and len(wanted) < len(raw_rows):
+        raw_rows, exhausted = wanted, False
+    vol_mult = 100.0 if sym.market == "CN" else 1.0
+    dates, raw, volume, events = [], [], [], {}
+    for r in raw_rows:
+        try:
+            o, c, h, l = float(r[1]), float(r[2]), float(r[3]), float(r[4])
+            v = float(r[5]) * vol_mult
+        except (TypeError, ValueError):
+            continue
+        if min(o, c, h, l) <= 0:
+            continue
+        dates.append(r[0])
+        raw.append([o, h, l, c])
+        volume.append(v)
+        if len(r) > 6 and isinstance(r[6], dict):
+            text = " ".join(str(r[6].get(k) or "").strip() for k in ("FHcontent", "hgcgContent", "ggContent"))
+            text = text.strip()
+            if text:
+                events[r[0]] = text
+
+    vendor = None
+    vendor_decimals = 3
+    vendor_error = None
+    if sym.kind != "index":
+        try:
+            fq_rows, _ = _collect(_QFQ_PATH[sym.market], code, date.fromisoformat(dates[0]),
+                                  QFQ_PAGE[sym.market], "qfq")
+        except DataError as exc:
+            fq_rows = []
+            vendor_error = str(exc)      # 临时故障：上层据此缩短缓存时间，稍后重试
+        fq_map = {}
+        for r in fq_rows:
+            try:
+                fq_map[r[0]] = [float(r[1]), float(r[3]), float(r[4]), float(r[2])]
+            except (TypeError, ValueError):
+                continue
+        if fq_rows:
+            vendor_decimals = max(_decimals(str(x)) for x in fq_rows[-1][1:5])
+        if fq_map:
+            vendor = [fq_map.get(d) for d in dates]
+    return {"dates": dates, "raw": raw, "vendor": vendor, "volume": volume, "events": events,
+            "vendor_decimals": vendor_decimals, "vendor_error": vendor_error, "exhausted": exhausted}
+
+
+# ------------------------------------------------------------------ 搜索 ----
+
+_KEEP_TYPES = ("GP", "ZS", "ETF", "LOF")
+
+
+def _kind_from_type(t: str) -> str | None:
+    t = (t or "").upper()
+    if t.startswith("ZS"):
+        return "index"
+    if "ETF" in t or "LOF" in t or t.startswith("FJ"):
+        return "etf"
+    if t.startswith("GP"):
+        return "stock"
+    return None
+
+
+def search(query: str, limit: int = 10) -> list[dict]:
+    """按名称 / 代码 / 拼音搜索股票、ETF、指数（三个市场）。"""
+    query = query.strip()
+    if not query:
+        return []
+    items: list[tuple[str, str, str]] = []  # (腾讯代码, 名称, 类型)
+    first_error: DataError | None = None
+    try:  # 老接口响应快而稳定，优先用
+        resp = http.get(SEARCH_URL_LEGACY, params={"v": 2, "q": query, "t": "all", "c": 1},
+                        timeout=4, retries=0)
+        m = re.search(r'v_hint="(.*)"', resp.text)
+        hint = m.group(1) if m else ""
+        if "\\u" in hint:
+            try:
+                hint = json.loads('"' + hint + '"')
+            except ValueError:
+                pass
+        for part in hint.split("^"):
+            seg = part.split("~")
+            if len(seg) >= 5 and seg[0] in ("sh", "sz", "bj", "hk", "us"):
+                items.append((seg[0] + seg[1], seg[2], seg[4]))
+    except DataError as exc:
+        first_error = exc
+    if not any(_kind_from_type(t) for _, _, t in items):
+        try:
+            data = http.get_json(SEARCH_URL, params={"stockFlag": 1, "fundFlag": 0,
+                                                     "app": "official_website", "query": query},
+                                 timeout=3.5, retries=0)      # 这个接口偶尔很慢，不值得久等
+            for it in (data.get("stock") or []) if isinstance(data, dict) else []:
+                items.append((it.get("code") or "", it.get("name") or "", it.get("type") or ""))
+        except DataError as exc:
+            if first_error is not None:
+                raise exc from None
+    results, seen = [], set()
+    for code, name, typ in items:
+        kind = _kind_from_type(typ)
+        if not kind:
+            continue
+        try:
+            sym = from_tencent(code)
+        except SymbolError:
+            continue
+        if sym.canonical in seen:
+            continue
+        seen.add(sym.canonical)
+        if sym.market == "US" and "." in code[2:]:
+            _us_full_code.setdefault(sym.code, code[2:].upper())
+        results.append({"symbol": sym.canonical, "name": name, "market": sym.market, "kind": kind})
+        if len(results) >= limit:
+            break
+    return results
+
+
+# ------------------------------------------------------------------ 新闻 ----
+
+def stock_news(sym: Symbol, limit: int = 20) -> list[dict]:
+    code = _kline_code(sym)
+    data = http.get_json(NEWS_URL, params={"page": 1, "symbol": code, "n": min(limit, 50), "type": 2})
+    rows = ((data.get("data") or {}).get("data") or []) if isinstance(data, dict) else []
+    out = []
+    for r in rows[:limit]:
+        title = (r.get("title") or "").strip()
+        if not title:
+            continue
+        out.append({
+            "title": title,
+            "time": r.get("time"),
+            "source": r.get("src") or "腾讯自选股",
+            "summary": (r.get("summary") or "").strip(),
+            "url": r.get("url"),
+            "provider": "tencent",
+        })
+    return out
+
+
+# ------------------------------------------------------------------ 分时 ----
+
+def minute_series(sym: Symbol) -> dict:
+    """当日分时：[{time:'0930', price, volume(累计,股)}]"""
+    code = _kline_code(sym)
+    data = http.get_json(MINUTE_URL, params={"code": code})
+    node = ((data.get("data") or {}).get(code) or {}) if isinstance(data, dict) else {}
+    inner = node.get("data") or {}
+    rows = inner.get("data") or []
+    day = inner.get("date")
+    vol_mult = 100.0 if sym.market == "CN" else 1.0
+    points = []
+    for line in rows:
+        seg = str(line).split(" ")
+        if len(seg) < 3:
+            continue
+        try:
+            points.append({"time": seg[0], "price": float(seg[1]), "volume": float(seg[2]) * vol_mult})
+        except ValueError:
+            continue
+    return {"date": day, "points": points}
