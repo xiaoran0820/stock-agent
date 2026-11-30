@@ -1,0 +1,19 @@
+# 在电脑上模拟 iPhone 版的依赖组合跑测试用（见 README.md「iPhone 版的依赖」）：
+#   pip install -r packaging/ios/requirements-compat.txt && pip install --no-deps ./packaging/ios/jiter-shim
+# 和 pyproject.toml 里 iOS 的 requires 保持一致；pandas、numpy 在电脑上用普通的安装包，版本和 iPhone 上相同。
+fastapi==0.125.0
+starlette<0.51
+pydantic>=1.10,<2
+uvicorn
+anthropic==2.12.0
+requests
+pandas==3.1.1
+numpy>=2.0
+python-dateutil
+tzdata
+itsdangerous
+python-dotenv
+certifi
+pytest>=8
+httpx>=0.27
+pyyaml>=6

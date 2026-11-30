@@ -1,0 +1,6 @@
+没有找到 Python。
+
+看盘助手需要 Python 3.10 或更新的版本（推荐 3.13）：
+  1. 打开 https://www.python.org/downloads/ ，下载 Windows 安装包；
+  2. 安装时勾选窗口最下面的 "Add python.exe to PATH"；
+  3. 装好之后，重新双击 run.bat。

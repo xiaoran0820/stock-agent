@@ -1,0 +1,4 @@
+# run.bat 必须是 CRLF 换行：cmd.exe 读只有 LF 的批处理文件会出错（tests/test_launchers.py 会检查）
+*.bat text eol=crlf
+scripts/no-python.txt text eol=crlf
+*.sh text eol=lf

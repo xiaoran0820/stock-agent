@@ -1,0 +1,7 @@
+# 股票研究助手的运行环境（Claude Managed Agents）
+# 行情、新闻、回测工具都在你自己的服务器上执行，云端容器不需要联网，所以网络设为 limited 且不放行任何主机。
+name: stock-agent-env
+config:
+  type: cloud
+  networking:
+    type: limited

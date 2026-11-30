@@ -1,0 +1,337 @@
+// 助手对话。一轮对话在服务器后台运行：这里先读已保存的消息，再订阅实时事件；
+// 断线或换设备打开时，按序号续上即可。
+
+import { api, subscribe } from "../api.js";
+import { renderCard } from "../cards.js";
+import { renderMarkdown } from "../md.js";
+import { brandMark, fmtAgo, fill, h, icon, loading, openSheet, toast } from "../ui.js";
+
+const SUGGESTIONS = [
+  "回测一下贵州茅台近三年的 5/20 日双均线策略",
+  "腾讯控股最近有什么值得注意的新闻？",
+  "对比英伟达的买入持有、MACD 和唐奇安通道突破",
+  "我的自选股今天表现怎么样",
+];
+
+// 启动时发现并忽略了从别的工具继承来的模型凭据环境变量：告诉用户一声，免得以为"已经登录过了"
+function ignoredEnvNote(agent) {
+  const names = agent.ignored_env || [];
+  if (!names.length) return null;
+  return h("p", { class: "hint", style: { marginTop: "8px" } },
+    `环境里有别的工具的模型凭据设置（${names.join("、")}），本应用没有使用它们。`);
+}
+
+export class ChatView {
+  constructor(app) {
+    this.app = app;
+    this.convId = null;
+    this.items = new Map();          // 消息 id -> 节点
+    this.running = false;
+    this.partialText = "";
+    this.partialEl = null;
+    this.waitEl = null;              // "正在思考"的占位：这一轮在进行、但眼下既没有文字在输出也没有工具在跑
+    this.unsub = null;
+    this.seq = 0;
+    this.pinned = true;
+    this.loaded = false;
+
+    this.title = h("h1", {}, "助手");
+    this.inner = h("div", { class: "chat-inner" });
+    this.scroll = h("div", { class: "chat-scroll", onScroll: () => {
+      const s = this.scroll;
+      this.pinned = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    } }, this.inner);
+    this.input = h("textarea", { rows: "1", placeholder: "问行情、新闻，或让它回测策略", "aria-label": "输入消息",
+      enterkeyhint: "send", onInput: () => this.fitInput(), onKeydown: (e) => {
+        // 输入法还在组字时按回车是确认输入，不是发送（Safari 这时 isComposing 是 false，要看 keyCode 229）
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); this.submit(); }
+      } });
+    this.sendBtn = h("button", { class: "send", type: "button", "aria-label": "发送", dataset: { mode: "send" },
+      onClick: () => this.submit() }, icon("send", { width: "2" }));
+    this.el = h("section", { class: "chat" },
+      h("header", { class: "chat-head" },
+        h("button", { class: "icon-btn", type: "button", "aria-label": "历史对话", onClick: () => this.openList() }, icon("list")),
+        this.title,
+        h("button", { class: "icon-btn", type: "button", "aria-label": "新对话", onClick: () => this.newConversation() }, icon("plus"))),
+      this.scroll,
+      h("footer", { class: "composer" },
+        h("div", { class: "composer-box" }, this.input, this.sendBtn),
+        h("p", { class: "composer-hint" }, "内容仅供研究参考，不构成投资建议")));
+  }
+
+  // ---------------------------------------------------------------- 加载 ----
+  async ensureLoaded() {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      const { items } = await api.conversations();
+      if (items.length) await this.open(items[0].id);
+      else this.renderEmpty();
+    } catch (e) {
+      fill(this.inner, h("div", { class: "error-box" }, e.message));
+    }
+  }
+
+  async open(id) {
+    this.detach();
+    this.convId = id;
+    this.items.clear();
+    fill(this.inner, loading("读取对话"));
+    let view;
+    try {
+      view = await api.conversation(id);
+    } catch (e) {
+      if (e.status === 404) { this.convId = null; this.renderEmpty(); return; }
+      fill(this.inner, h("div", { class: "error-box" }, e.message));
+      return;
+    }
+    if (this.convId !== id) return;
+    this.title.textContent = view.conversation.title;
+    fill(this.inner, );
+    if (!view.messages.length) this.renderEmpty();
+    for (const m of view.messages) this.upsert(m);
+    this.setRunning(view.turn.active);
+    if (view.turn.active) {
+      if (view.turn.partial) this.addDelta(view.turn.partial);
+      this.attach(view.turn.seq);
+    }
+    this.pinned = true;
+    this.toBottom();
+  }
+
+  renderEmpty() {
+    const agent = this.app.status.agent || { ready: false, missing: [] };
+    const blocks = [brandMark(), h("h2", {}, "想研究哪只股票？"),
+      h("p", {}, "可以问行情和新闻，也可以直接描述一个交易策略，让它用历史数据回测。")];
+    if (agent.mode === "demo") {
+      blocks.push(h("div", { class: "notice-box", style: { marginBottom: "14px" } },
+        "当前是演示模式：没有连接大模型，回复由固定脚本生成，用来预览界面。"));
+    }
+    if (agent.ready) {
+      blocks.push(h("div", { class: "suggest" }, ...SUGGESTIONS.map((s) =>
+        h("button", { type: "button", onClick: () => this.submit(s) }, s))));
+    } else {
+      blocks.push(h("div", { class: "panel setup" },
+        h("h3", {}, "还没有接入 AI 模型"),
+        h("p", {}, "助手对话默认是关闭的。在设置里填上你自己的 API（Claude、DeepSeek、通义千问、智谱等都可以），就可以开始提问。"),
+        h("a", { class: "btn btn-primary btn-small", href: "#/settings" }, "去设置里接入"),
+        ignoredEnvNote(agent),
+        h("p", { class: "hint", style: { marginTop: "10px" } }, "行情、回测、快讯三个页面不需要这一步，现在就能用。")));
+    }
+    fill(this.inner, h("div", { class: "chat-empty" }, ...blocks));
+  }
+
+  /** 在设置页接上或断开了 AI 接口：空白页上的提示要跟着换。 */
+  onAgentChange() {
+    if (this.inner.querySelector(".chat-empty")) this.renderEmpty();
+  }
+
+  // ---------------------------------------------------------------- 渲染 ----
+  /** live：这一轮刚到的消息（不是打开对话时读出来的历史），新出现的要浮上来。 */
+  upsert(msg, live) {
+    this.inner.querySelector(".chat-empty")?.remove();
+    const node = this.build(msg);
+    const old = this.items.get(msg.id);
+    // 正在打字的那段换成定稿时不再动一次；工具从"运行中"变成"完成"时，只让新出现的结果卡片浮上来
+    const settled = msg.kind === "text" && msg.role === "assistant" && this.partialEl;
+    if (live && !settled) {
+      if (!old) node.classList.add("msg-in");
+      else if (!old.querySelector(".card")) node.querySelector(".card")?.classList.add("card-in");
+    }
+    const tail = this.partialEl || (this.waitEl && this.waitEl.isConnected ? this.waitEl : null);
+    if (old) old.replaceWith(node);
+    else if (tail && msg.role !== "user") this.inner.insertBefore(node, tail);
+    else this.inner.append(node);
+    this.items.set(msg.id, node);
+    if (msg.kind === "text" && msg.role === "assistant") this.clearPartial();
+    this.syncWaiting();
+    this.toBottom();
+  }
+
+  /** 有的模型开口前要想上十几秒：这段时间给个提示，免得看起来像卡住了。 */
+  syncWaiting() {
+    const want = this.running && !this.partialEl && !this.inner.querySelector('.msg-tool[data-status="running"]');
+    if (!want) {
+      this.waitEl?.remove();
+      this.waitEl = null;
+      return;
+    }
+    if (!this.waitEl) {
+      this.waitEl = h("div", { class: "msg msg-wait msg-in", role: "status" },
+        h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), "模型正在思考");
+    }
+    if (this.inner.lastElementChild !== this.waitEl) this.inner.append(this.waitEl);
+  }
+
+  build(msg) {
+    const c = msg.content || {};
+    if (msg.role === "user") return h("article", { class: "msg msg-user" }, h("div", { class: "bubble" }, c.text));
+    if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
+    if (msg.kind === "tool") {
+      const mark = c.status === "running" ? h("span", { class: "spinner" }) : icon(c.status === "error" ? "alert" : "check");
+      const line = h("div", { class: "tool-line" }, mark,
+        h("span", {}, c.title || c.name, c.status === "error" && c.error ? `：${c.error}` : ""));
+      const card = c.status === "ok" ? renderCard(c.card) : null;
+      return h("article", { class: "msg msg-tool", dataset: { status: c.status } }, line, card);
+    }
+    return h("article", { class: `msg msg-note ${msg.kind === "error" ? "error" : ""}`, role: msg.kind === "error" ? "alert" : null }, c.text);
+  }
+
+  addDelta(text) {
+    this.partialText += text;
+    if (!this.partialEl) {
+      this.partialEl = h("article", { class: "msg msg-ai msg-in" });
+      this.inner.append(this.partialEl);
+      this.syncWaiting();
+    }
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {           // 一帧最多重排一次
+      this.frame = 0;
+      if (!this.partialEl) return;
+      const md = renderMarkdown(this.partialText);
+      (md.lastElementChild || md).classList.add("cursor");
+      fill(this.partialEl, md);
+      this.toBottom();
+    });
+  }
+
+  clearPartial() {
+    this.partialText = "";
+    if (this.frame) { cancelAnimationFrame(this.frame); this.frame = 0; }
+    this.partialEl?.remove();
+    this.partialEl = null;
+    this.syncWaiting();
+  }
+
+  toBottom() {
+    if (this.pinned) this.scroll.scrollTop = this.scroll.scrollHeight;
+  }
+
+  fitInput() {
+    this.input.style.height = "auto";
+    this.input.style.height = Math.min(this.input.scrollHeight, 132) + "px";
+  }
+
+  setRunning(on) {
+    this.running = on;
+    const mode = on ? "stop" : "send";
+    if (this.sendBtn.dataset.mode !== mode) {             // 发送 ⇄ 停止：换图标时转一下（样式里输入框空着时发送键会淡下去）
+      const glyph = icon(mode, { width: "2" });
+      glyph.classList.add("swap");
+      fill(this.sendBtn, glyph);
+      this.sendBtn.dataset.mode = mode;
+    }
+    this.sendBtn.setAttribute("aria-label", on ? "停止" : "发送");
+    this.syncWaiting();
+  }
+
+  // ------------------------------------------------------------ 实时事件 ----
+  attach(after) {
+    this.detach();
+    this.seq = after;
+    const id = this.convId;
+    this.unsub = subscribe(id, after, (ev) => this.onEvent(id, ev), () => this.onDrop(id));
+  }
+
+  detach() {
+    if (this.unsub) this.unsub();
+    this.unsub = null;
+    clearTimeout(this.retry);
+    this.clearPartial();
+  }
+
+  onEvent(id, ev) {
+    if (id !== this.convId) return;
+    if (typeof ev.seq === "number") this.seq = Math.max(this.seq, ev.seq);
+    if (ev.type === "message") this.upsert(ev.message, true);
+    else if (ev.type === "delta") this.addDelta(ev.text);
+    else if (ev.type === "done") {
+      this.clearPartial();
+      this.setRunning(false);
+      this.unsub = null;
+      const u = ev.usage;
+      if (u && (u.input_tokens || u.output_tokens)) {
+        this.inner.append(h("div", { class: "usage msg-in" }, `本轮用量：输入 ${u.input_tokens.toLocaleString()}、输出 ${u.output_tokens.toLocaleString()} tokens`));
+        this.toBottom();
+      }
+    }
+  }
+
+  onDrop(id) {
+    if (id !== this.convId) return;
+    // 连接断了（手机切后台、网络抖动）：稍后重新读取对话并从最新位置续上
+    this.retry = setTimeout(() => { if (id === this.convId) this.open(id); }, 1200);
+  }
+
+  // ---------------------------------------------------------------- 操作 ----
+  async submit(preset) {
+    if (this.running && !preset) {
+      try { await api.stop(this.convId); } catch (e) { toast(e.message); }
+      return;
+    }
+    const text = (preset ?? this.input.value).trim();
+    if (!text || this.running) return;
+    const agent = this.app.status.agent;
+    if (!agent || !agent.ready) { toast("还没有接入 AI 模型，请先到设置里填写你的 API"); return; }
+    try {
+      if (!this.convId) {
+        const conv = await api.createConversation();
+        this.convId = conv.id;
+        this.items.clear();
+        fill(this.inner, );
+      }
+      this.setRunning(true);
+      const res = await api.sendMessage(this.convId, text);
+      if (!preset || this.input.value.trim() === text) { this.input.value = ""; this.fitInput(); }
+      this.pinned = true;
+      this.upsert(res.message, true);
+      if (this.title.textContent === "助手" || this.title.textContent === "新对话") this.title.textContent = text.slice(0, 24);
+      this.attach(res.seq);
+    } catch (e) {
+      this.setRunning(false);
+      toast(e.message);
+    }
+  }
+
+  /** 从其他页面带一句话过来（先放进输入框，由用户确认发送）。 */
+  ask(text) {
+    this.input.value = text;
+    this.fitInput();
+    this.input.focus();
+  }
+
+  async newConversation() {
+    if (this.running) { toast("上一条消息还在处理中"); return; }
+    this.detach();
+    this.convId = null;
+    this.items.clear();
+    this.title.textContent = "新对话";
+    this.renderEmpty();
+    this.input.focus();
+  }
+
+  async openList() {
+    const body = h("div", { class: "conv-list" }, loading());
+    const close = openSheet("历史对话", body);
+    try {
+      const { items } = await api.conversations();
+      if (!items.length) { fill(body, h("div", { class: "empty" }, "还没有对话")); return; }
+      fill(body, ...items.map((c) => {
+        const row = h("div", { class: "conv-row" },
+          h("button", { class: "conv", type: "button", "aria-current": String(c.id === this.convId), onClick: () => { close(); this.open(c.id); } },
+            h("span", { class: "t" }, c.title), h("span", { class: "w" }, fmtAgo(c.updated_at))),
+          h("button", { class: "icon-btn", type: "button", "aria-label": `删除对话：${c.title}`, onClick: async () => {
+            if (!window.confirm(`删除「${c.title}」？删除后无法恢复。`)) return;
+            try {
+              await api.deleteConversation(c.id);
+              row.remove();
+              if (c.id === this.convId) this.newConversation();
+            } catch (e) { toast(e.message); }
+          } }, icon("trash")));
+        return row;
+      }));
+    } catch (e) {
+      fill(body, h("div", { class: "error-box" }, e.message));
+    }
+  }
+}

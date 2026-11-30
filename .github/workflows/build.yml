@@ -1,0 +1,93 @@
+# 打包 Windows 安装程序，并在 GitHub 提供的 Windows 机器上实际装一遍、开一遍检查。
+# 另一个任务用 iPhone 版的依赖组合（纯 Python 的 pydantic 1、jiter 替身）跑全部测试，免得改代码时把 iPhone 版弄坏。
+# Mac 版和 iPhone 版在 Mac 上打：packaging/desktop/build_mac.sh、packaging/ios/README.md。
+name: 打包
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: 运行测试（同时检查 run.bat 和 scripts/bootstrap.py 在 Windows 上能用）
+        shell: cmd
+        run: run.bat test < NUL
+
+      - name: 用 PyInstaller 打包
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r packaging/desktop/requirements.txt
+          python packaging/make_icons.py
+          pyinstaller packaging/desktop/kanpan.spec --noconfirm --distpath dist --workpath build/pyinstaller
+
+      - name: 检查打好的程序：服务能启动、页面文件齐全
+        shell: pwsh
+        run: |
+          $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data"
+          $p = Start-Process dist\Kanpan\Kanpan.exe -ArgumentList '--self-check', "$env:RUNNER_TEMP\self-check.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\self-check.json"
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\kanpan-data\desktop.log" -ErrorAction SilentlyContinue; exit 1 }
+
+      - name: 打开窗口检查（WebView2）：页面真的显示出来
+        shell: pwsh
+        run: |
+          $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data"
+          $p = Start-Process dist\Kanpan\Kanpan.exe -ArgumentList '--smoke-test', "$env:RUNNER_TEMP\smoke.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\smoke.json" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\kanpan-data\desktop.log" -ErrorAction SilentlyContinue; exit 1 }
+
+      - name: 做安装程序（Inno Setup）
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+            $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
+          }
+          iscc packaging\desktop\installer.iss
+          Get-ChildItem dist\*.exe
+
+      - name: 静默安装，再从安装位置检查一次
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\*-windows-setup.exe | Select-Object -First 1
+          $dir = "$env:RUNNER_TEMP\kanpan-installed"
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data2"
+          $p = Start-Process "$dir\Kanpan.exe" -ArgumentList '--self-check', "$env:RUNNER_TEMP\installed.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\installed.json"
+          exit $p.ExitCode
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kanpan-windows-setup
+          path: dist/*-windows-setup.exe
+          if-no-files-found: error
+
+  ios-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 装 iPhone 版的依赖组合
+        run: |
+          python -m pip install --disable-pip-version-check -r packaging/ios/requirements-compat.txt
+          python -m pip uninstall -y jiter
+          python -m pip install --disable-pip-version-check --no-deps ./packaging/ios/jiter-shim
+          python -c "import pydantic, jiter; assert pydantic.VERSION.startswith('1.'), pydantic.VERSION; print('pydantic', pydantic.VERSION, 'jiter', jiter.__version__)"
+      - name: 运行测试
+        run: python -m pytest tests -q --deselect tests/test_jiter_shim.py

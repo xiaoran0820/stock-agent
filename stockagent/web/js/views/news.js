@@ -1,0 +1,115 @@
+// 7×24 财经快讯：财联社 + 东方财富，可按关键词筛选。
+
+import { api } from "../api.js";
+import { debounce, errorBox, fill, h, skeleton } from "../ui.js";
+
+const KEYWORDS = ["美联储", "央行", "半导体", "人工智能", "新能源", "房地产", "港股", "美股"];
+
+export class NewsView {
+  constructor(app) {
+    this.app = app;
+    this.keyword = "";
+    this.important = false;
+    this.feed = h("div", { class: "feed" });
+    this.chipEls = [];
+    const chip = (label, onClick) => {
+      const b = h("button", { class: "chip", type: "button", "aria-pressed": "false", onClick: () => onClick(b) }, label);
+      this.chipEls.push(b);
+      return b;
+    };
+    this.allChip = chip("全部", () => this.setFilter("", false));
+    this.importantChip = chip("只看重要", () => this.setFilter("", true));
+    this.input = h("input", { class: "input", type: "search", placeholder: "筛选关键词，如 降息、芯片", "aria-label": "筛选关键词",
+      onInput: debounce(() => this.setFilter(this.input.value.trim(), false, true), 350) });
+    this.el = h("section", { class: "view view-news" },
+      h("header", { class: "view-head" }, h("h1", {}, "快讯"), h("span", { class: "grow" }),
+        h("span", { class: "hint" }, "每分钟自动更新")),
+      h("div", { class: "filters" },
+        h("div", { class: "chips" }, this.allChip, this.importantChip,
+          ...KEYWORDS.map((k) => chip(k, () => this.setFilter(k, false)))),
+        this.input),
+      this.feed);
+    this.paintChips();
+  }
+
+  paintChips() {
+    for (const b of this.chipEls) {
+      const t = b.textContent;
+      const on = t === "全部" ? !this.keyword && !this.important : t === "只看重要" ? this.important : t === this.keyword;
+      b.setAttribute("aria-pressed", String(on));
+    }
+  }
+
+  setFilter(keyword, important, fromInput) {
+    this.keyword = keyword;
+    this.important = important;
+    if (!fromInput) this.input.value = KEYWORDS.includes(keyword) ? "" : keyword;
+    this.paintChips();
+    this.load();
+  }
+
+  show() {
+    if (!this.started) { this.started = true; fill(this.feed, skeleton("feed")); }
+    this.load(true);
+    clearInterval(this.timer);
+    this.timer = setInterval(() => { if (!document.hidden && this.el.isConnected) this.load(true); }, 60000);
+  }
+
+  hide() {
+    clearInterval(this.timer);
+  }
+
+  async load(quiet) {
+    const ticket = (this.ticket = (this.ticket || 0) + 1);
+    if (!quiet) this.feed.style.opacity = "0.5";
+    try {
+      const data = await api.marketNews(60, this.keyword || undefined, this.important);
+      if (ticket !== this.ticket) return;
+      this.render(data);
+    } catch (e) {
+      if (ticket === this.ticket && (!quiet || !this.feed.querySelector(".feed-item"))) {
+        fill(this.feed, errorBox(e.message, () => this.load()));
+      }
+    } finally {
+      this.feed.style.opacity = "";
+    }
+  }
+
+  render(data) {
+    // 筛选条件没变（自动刷新、回到这一页）时，上次没有的快讯算"新到的"，底色淡出一下；换了条件就不算
+    const filter = `${this.keyword}|${this.important}`;
+    const before = this.shownFilter === filter ? this.shownKeys : null;
+    this.shownFilter = filter;
+    this.shownKeys = new Set();
+    if (!data.items.length) {
+      fill(this.feed, h("div", { class: "empty" },
+        this.keyword ? `最近的快讯里没有提到「${this.keyword}」。换个关键词，或者点「全部」。` : "暂时没有快讯"));
+      return;
+    }
+    const open = new Set([...this.feed.querySelectorAll('.feed-item[data-open="1"]')].map((el) => el.dataset.key));
+    const nodes = [];
+    let day = "";
+    for (const it of data.items) {
+      const d = (it.time || "").slice(0, 10);
+      if (d && d !== day) { day = d; nodes.push(h("div", { class: "feed-day num" }, d)); }
+      const key = `${it.time}|${it.title}`;
+      this.shownKeys.add(key);
+      const fresh = before && !before.has(key) ? " is-new" : "";
+      const summary = it.summary && it.summary !== it.title ? it.summary.replace(/^【.+?】/, "") : "";
+      const item = h("article", { class: `feed-item${it.important ? " important" : ""}${fresh}`, dataset: { key, open: open.has(key) ? "1" : "0" } },
+        h("time", {}, (it.time || "").slice(11, 16)),
+        h("div", {}, h("h3", {}, it.title), summary ? h("p", {}, summary) : null,
+          h("div", { class: "meta" }, h("span", {}, it.source), it.important ? h("span", {}, "重要") : null,
+            summary.length > 90 ? h("button", { type: "button", onClick: (e) => {
+              const openNow = item.dataset.open === "1";
+              item.dataset.open = openNow ? "0" : "1";
+              e.currentTarget.textContent = openNow ? "展开" : "收起";
+            } }, open.has(key) ? "收起" : "展开") : null)));
+      nodes.push(item);
+    }
+    if (data.failed_sources && data.failed_sources.length) {
+      nodes.unshift(h("div", { class: "notice-box" }, "部分新闻源暂时连不上，当前显示的是其余来源的内容。"));
+    }
+    fill(this.feed, ...nodes);
+  }
+}

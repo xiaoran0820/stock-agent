@@ -1,0 +1,12 @@
+.venv/
+data/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+build/
+dist/
+packaging/ios/build/
+packaging/ios/logs/
+packaging/ios/wheels/*.whl

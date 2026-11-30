@@ -1,0 +1,15 @@
+# 纯 Python 的 jiter 替身，只给 iPhone 版用：真正的 jiter 是 Rust 写的，没有 iOS 版的安装包。
+# anthropic SDK 只用它的 from_json（流式接收工具参数时解析"写了一半"的 JSON），这里照着实现了这一个函数。
+# 版本号要满足 anthropic 的依赖要求（jiter>=0.4,<1）。tests/test_jiter_shim.py 拿真的 jiter 逐个前缀对照。
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jiter"
+version = "0.19.0+purepython"
+description = "Pure-Python stand-in for jiter.from_json (iOS build of 看盘助手 only)"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+packages = ["jiter"]

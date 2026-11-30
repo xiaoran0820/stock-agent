@@ -1,0 +1,4 @@
+# 打电脑版安装包要用的（在项目依赖之外）。pywebview 提供原生窗口，PyInstaller 把 Python 和依赖打成独立程序。
+-r ../../requirements.txt
+pywebview>=6.2
+pyinstaller>=6.22

@@ -1,0 +1,111 @@
+// 后端接口封装。写操作都带自定义请求头（后端据此拒绝跨站伪造的请求）。
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request(method, path, body) {
+  const init = { method, headers: {}, credentials: "same-origin" };
+  if (method !== "GET") init.headers["X-Requested-With"] = "stockagent";
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  let resp;
+  try {
+    resp = await fetch(path, init);
+  } catch (e) {
+    throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0);
+  }
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch (e) { /* 非 JSON 响应 */ }
+  if (!resp.ok) {
+    if (resp.status === 401 && path !== "/api/login") window.dispatchEvent(new Event("auth-required"));
+    let message = data && data.error;
+    if (!message && data && Array.isArray(data.detail)) message = "输入的内容不符合要求";
+    throw new ApiError(message || `请求失败（${resp.status}）`, resp.status);
+  }
+  return data;
+}
+
+const qs = (params) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") u.set(k, v);
+  return u.toString();
+};
+
+export const api = {
+  status: () => request("GET", "/api/status"),
+  login: (password) => request("POST", "/api/login", { password }),
+  logout: () => request("POST", "/api/logout"),
+
+  ai: () => request("GET", "/api/ai"),
+  aiSave: (body) => request("PUT", "/api/ai", body),          // 后端会先实际连一次，连通了才保存
+  aiClear: () => request("DELETE", "/api/ai"),
+  aiModels: (body) => request("POST", "/api/ai/models", body),  // 照表单里现填的内容问服务商有哪些模型，不保存
+
+  overview: () => request("GET", "/api/overview"),
+  search: (q) => request("GET", "/api/search?" + qs({ q })),
+  quotes: (symbols) => request("GET", "/api/quotes?" + qs({ symbols: symbols.join(",") })),
+  history: (symbol, period = "day", count = 250) => request("GET", "/api/history?" + qs({ symbol, period, count })),
+  indicators: (symbol) => request("GET", "/api/indicators?" + qs({ symbol })),
+  stockNews: (symbol, limit = 20) => request("GET", "/api/news/stock?" + qs({ symbol, limit })),
+  marketNews: (limit = 50, keyword, important) =>
+    request("GET", "/api/news/market?" + qs({ limit, keyword, important: important ? "true" : undefined })),
+  announcements: (symbol) => request("GET", "/api/announcements?" + qs({ symbol })),
+
+  watchlist: () => request("GET", "/api/watchlist"),
+  watchAdd: (symbol) => request("POST", "/api/watchlist", { symbol }),
+  watchRemove: (symbol) => request("DELETE", "/api/watchlist/" + encodeURIComponent(symbol)),
+
+  strategies: () => request("GET", "/api/strategies"),
+  backtest: (body) => request("POST", "/api/backtest", body),
+  compare: (body) => request("POST", "/api/backtest/compare", body),
+  optimize: (body) => request("POST", "/api/backtest/optimize", body),
+  rl: (body) => request("POST", "/api/backtest/rl", body),          // 强化学习：训练要几秒到十几秒
+  artifacts: (kind) => request("GET", "/api/artifacts?" + qs({ kind })),
+  artifact: (id) => request("GET", "/api/artifacts/" + encodeURIComponent(id)),
+
+  conversations: () => request("GET", "/api/conversations"),
+  createConversation: () => request("POST", "/api/conversations"),
+  conversation: (id) => request("GET", "/api/conversations/" + encodeURIComponent(id)),
+  deleteConversation: (id) => request("DELETE", "/api/conversations/" + encodeURIComponent(id)),
+  sendMessage: (id, text) => request("POST", `/api/conversations/${encodeURIComponent(id)}/messages`, { text }),
+  stop: (id) => request("POST", `/api/conversations/${encodeURIComponent(id)}/stop`),
+};
+
+/** 订阅一轮对话的实时事件（SSE）。返回取消订阅的函数。 */
+export function subscribe(conversationId, after, onEvent, onDrop) {
+  const es = new EventSource(`/api/conversations/${encodeURIComponent(conversationId)}/events?after=${after}`);
+  let closed = false;
+  es.onmessage = (e) => {
+    let event;
+    try {
+      event = JSON.parse(e.data);
+    } catch (err) {
+      return;
+    }
+    onEvent(event);
+    if (event.type === "done") {
+      closed = true;
+      es.close();
+    }
+  };
+  es.onerror = () => {
+    // 不用浏览器自带的自动重连：它会从旧的序号重放。交给上层按最新序号重新订阅。
+    es.close();
+    if (!closed) {
+      closed = true;
+      onDrop();
+    }
+  };
+  return () => {
+    closed = true;
+    es.close();
+  };
+}

@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn>=0.29
+anthropic>=2.12
+requests>=2.31
+pandas>=2.1
+numpy>=1.26
+python-dotenv>=1.0
+itsdangerous>=2.1
+tzdata; platform_system == "Windows"

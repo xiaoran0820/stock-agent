@@ -1,0 +1,49 @@
+# iPhone 版的打包配置（Briefcase）。整个看盘助手的后端都装在 App 里、在手机上运行，不需要电脑。
+# 怎么打包、为什么有些依赖和电脑版不一样，见同目录的 README.md。
+
+[tool.briefcase]
+project_name = "Kanpan"
+bundle = "com.kanpanassistant"
+version = "0.1.0"
+license = "LicenseRef-Proprietary"
+author = "看盘助手"
+
+[tool.briefcase.app.kanpan]
+formal_name = "看盘助手"
+description = "A股、港股、美股的行情、新闻、策略回测和 AI 研究助手"
+long_description = "行情、新闻、回测、强化学习实验和 AI 对话都在手机上运行，不需要电脑。不能下单，不提供买卖建议。"
+icon = "icons/kanpan"
+sources = ["src/kanpan", "../../stockagent"]
+requires = []
+
+[tool.briefcase.app.kanpan.iOS]
+min_os_version = "15.0"
+splash_background_color = "#0E131B"
+requires = [
+    "rubicon-objc>=0.5",
+    # 数据和回测：pandas 没有 iOS 版的安装包，用 build_wheels.sh 自己编译好放在 wheels/；numpy 用 BeeWare 源上现成的
+    "pandas==3.1.1",
+    "numpy>=2.0",
+    "python-dateutil",
+    "tzdata",
+    "requests",
+    # 网页服务：FastAPI 0.126 起只支持 pydantic 2，而 pydantic 2 的核心（pydantic-core）是 Rust 写的、没有 iOS 版，
+    # 所以用最后一个还支持纯 Python 版 pydantic 1 的 FastAPI。tests 在这套依赖下也要全部通过（见 README）
+    "fastapi==0.125.0",
+    "starlette<0.51",
+    "pydantic>=1.10,<2",
+    "uvicorn",
+    "itsdangerous",
+    "python-dotenv",
+    # AI 对话：anthropic SDK 依赖的 jiter 也是 Rust 写的，换成 jiter-shim/ 里的纯 Python 替身
+    "anthropic==2.12.0",
+    "jiter==0.19.0+purepython",
+    "certifi",
+]
+requirement_installer_args = ["--find-links", "./wheels", "--extra-index-url", "https://pypi.anaconda.org/beeware/simple"]
+
+[tool.briefcase.app.kanpan.iOS.info]
+# 页面由 App 里自己的服务提供（http://127.0.0.1），WKWebView 要允许访问本机地址
+NSAppTransportSecurity = { NSAllowsLocalNetworking = true }
+UIStatusBarStyle = "UIStatusBarStyleDefault"
+UIViewControllerBasedStatusBarAppearance = true
