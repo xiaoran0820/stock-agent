@@ -71,6 +71,10 @@ def write_icns(path: Path) -> None:
 
 
 def main() -> None:
+    try:
+        sys.stdout.reconfigure(errors="replace")      # Windows 的英文控制台（cp1252）打印不了中文，别因此报错
+    except (AttributeError, ValueError):
+        pass
     ios = HERE / "ios" / "icons"
     ios.mkdir(parents=True, exist_ok=True)
     for size in IOS_SIZES:

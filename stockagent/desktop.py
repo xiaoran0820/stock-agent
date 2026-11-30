@@ -152,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     folder = data_dir()
     log_path = folder / "desktop.log"
     _redirect_output(log_path)
+    from .__main__ import _prepare_output
+    _prepare_output()                                   # 控制台不支持中文时用 ? 代替，而不是在打印结果时崩溃
     server = EmbeddedServer(folder)
     report = args.self_check or args.smoke_test
     result: dict = {"ok": False}

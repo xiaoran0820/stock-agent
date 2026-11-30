@@ -55,7 +55,14 @@ jobs:
             $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
           }
           # 安装界面用简体中文：Inno Setup 6 没自带，按装好的版本从它的官方源码仓库取对应的翻译文件
-          $ver = (Get-Item (Get-Command iscc).Source).VersionInfo.ProductVersion
+          # PATH 里的 iscc 是 Chocolatey 的转发程序（版本号是 0.0.0），要读真正的 ISCC.exe；读不到就从它的帮助输出里找
+          $real = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $ver = if (Test-Path $real) { (Get-Item $real).VersionInfo.ProductVersion } else { '' }
+          if ($ver -notmatch '^[1-9]\d*\.\d+\.\d+') {
+            $m = (& iscc /? 2>&1 | Out-String) | Select-String -Pattern 'Inno Setup (\d+\.\d+\.\d+)'
+            if ($m) { $ver = $m.Matches[0].Groups[1].Value }
+          }
+          Write-Host "Inno Setup 版本：$ver"
           $tag = 'is-' + (($ver -split '\.')[0..2] -join '_')
           foreach ($dir in 'Files/Languages/Unofficial', 'Files/Languages') {
             try {
@@ -63,7 +70,7 @@ jobs:
               break
             } catch { Write-Host "没在 $tag/$dir 找到简体中文翻译" }
           }
-          if (-not (Test-Path packaging\desktop\ChineseSimplified.isl)) { Write-Warning "安装界面将是英文" }
+          if (-not (Test-Path packaging\desktop\ChineseSimplified.isl)) { Write-Error "没取到简体中文翻译，安装界面会是英文"; exit 1 }
           iscc packaging\desktop\installer.iss
           Get-ChildItem dist\*.exe
 
