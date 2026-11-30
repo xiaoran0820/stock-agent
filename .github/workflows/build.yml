@@ -55,12 +55,19 @@ jobs:
             $env:PATH = "${env:ProgramFiles(x86)}\Inno Setup 6;$env:PATH"
           }
           # 安装界面用简体中文：Inno Setup 6 没自带，按装好的版本从它的官方源码仓库取对应的翻译文件
-          # PATH 里的 iscc 是 Chocolatey 的转发程序（版本号是 0.0.0），要读真正的 ISCC.exe；读不到就从它的帮助输出里找
-          $real = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $ver = if (Test-Path $real) { (Get-Item $real).VersionInfo.ProductVersion } else { '' }
+          # 读 Inno Setup 的版本号：PATH 里的 iscc 是 Chocolatey 的转发程序，ISCC.exe 的版本信息也是 0.0.0.0，
+          # 所以先读它安装时在注册表里登记的版本；读不到就编译一个空脚本，从编译器自报的版本里找
+          $ver = ''
+          foreach ($key in 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1',
+                           'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Inno Setup 6_is1') {
+            $item = Get-ItemProperty $key -ErrorAction SilentlyContinue
+            if ($item -and $item.DisplayVersion) { $ver = $item.DisplayVersion; break }
+          }
           if ($ver -notmatch '^[1-9]\d*\.\d+\.\d+') {
-            $m = (& iscc /? 2>&1 | Out-String) | Select-String -Pattern 'Inno Setup (\d+\.\d+\.\d+)'
-            if ($m) { $ver = $m.Matches[0].Groups[1].Value }
+            $probe = "$env:RUNNER_TEMP\probe.iss"
+            Set-Content $probe "[Setup]`r`nAppName=probe`r`nAppVersion=1`r`nDefaultDirName={autopf}\probe`r`nOutputDir=$env:RUNNER_TEMP`r`n"
+            $found = [regex]::Match((& iscc $probe 2>&1 | Out-String), 'Inno Setup (\d+\.\d+\.\d+)')
+            if ($found.Success) { $ver = $found.Groups[1].Value }
           }
           Write-Host "Inno Setup 版本：$ver"
           $tag = 'is-' + (($ver -split '\.')[0..2] -join '_')
