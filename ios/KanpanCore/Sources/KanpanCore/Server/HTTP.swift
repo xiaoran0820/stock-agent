@@ -75,11 +75,17 @@ public struct HTTPRequest {
         }
     }
 
-    /// 请求体按 JSON 读（对象）。读不出来时抛出 422，和 FastAPI 校验失败一样。
+    /// 请求体按 JSON 读（对象）。读不出来时抛出 422，说法和 FastAPI 一样：没有请求体或不是对象报 body，
+    /// JSON 格式不对报出错的位置。
     public func jsonBody() throws -> JSONObject {
-        guard !body.isEmpty, let value = try? JSON.parse(body), case let .object(object) = value else {
-            throw APIError(422, "请求参数不正确")
+        guard !body.isEmpty else { throw APIError(422, "请求参数不正确：body") }
+        let value: JSON
+        do {
+            value = try JSON.parse(body)
+        } catch let error as JSONParseError {
+            throw APIError(422, "请求参数不正确：\(error.offset)")
         }
+        guard case let .object(object) = value else { throw APIError(422, "请求参数不正确：body") }
         return object
     }
 }

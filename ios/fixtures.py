@@ -1,0 +1,592 @@
+"""iPhone 版（Swift）的对照素材：录下数据源的原始返回，用 Python 版算出期望结果，Swift 测试读同一份。
+
+    .venv/bin/python ios/fixtures.py record   联网重录数据源的原始返回，录完接着算期望结果
+    .venv/bin/python ios/fixtures.py expect   不联网：用录好的返回和现在的 Python 代码算出期望结果
+    .venv/bin/python ios/fixtures.py check    不联网：存着的期望结果和现在的 Python 代码还对得上吗
+
+判定办法（docs/ios-swift-plan.md「和电脑版对得上」）：同一份原始数据，Swift 和 Python 的输出逐项一致，
+浮点数相差不超过 1e-9。改了 iPhone 版会用到的后端代码，要跑 expect 重新生成期望结果，并在 Swift 版里
+做同样的改动；tests/test_ios_fixtures.py 会跑 check，期望结果没跟上时报错。
+
+素材放在 ios/KanpanCore/Tests/KanpanCoreTests/Fixtures/：
+- recorded/*.json  数据源的原始返回（按请求地址和参数索引，去掉 req_trace 这类每次都变的参数）
+- expected/*.json  Python 版算出的结果：接口的返回（冻结在录制时刻）、数值计算的基础函数、复权、指标、市场规则
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import json
+import math
+import sys
+import tempfile
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import requests  # noqa: E402
+from requests.structures import CaseInsensitiveDict  # noqa: E402
+from requests.utils import get_encoding_from_headers  # noqa: E402
+
+FIXTURES = ROOT / "ios" / "KanpanCore" / "Tests" / "KanpanCoreTests" / "Fixtures"
+VOLATILE_PARAMS = {"req_trace", "last_time", "sign", "_"}
+TOLERANCE = 1e-9
+
+
+# --------------------------------------------------------------- 录制和回放 ----
+
+def request_key(url: str, params: dict | None) -> str:
+    """请求的索引：地址 + 按名字排好的参数（解码后的值），去掉每次都变的参数。Swift 那边算法相同。"""
+    parts = urlsplit(url)
+    pairs = parse_qsl(parts.query, keep_blank_values=True) + [(k, str(v)) for k, v in (params or {}).items()]
+    pairs = sorted((k, v) for k, v in pairs if k not in VOLATILE_PARAMS)
+    base = f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return base + ("?" + "&".join(f"{k}={v}" for k, v in pairs) if pairs else "")
+
+
+class Recorder:
+    """顶替 requests 的会话：真的去取，同时把返回记下来（同一个请求只记第一次）。"""
+
+    def __init__(self, real_get) -> None:
+        self.real_get = real_get
+        self.responses: dict[str, dict] = {}
+
+    def __call__(self, url, params=None, headers=None, timeout=None, allow_redirects=True, **kwargs):
+        resp = self.real_get(url, params=params, headers=headers, timeout=timeout,
+                             allow_redirects=allow_redirects, **kwargs)
+        key = request_key(url, params)
+        if key not in self.responses:
+            item = {"key": key, "status": resp.status_code, "content_type": resp.headers.get("Content-Type", "")}
+            if resp.headers.get("Location"):
+                item["location"] = resp.headers["Location"]
+            try:
+                item["text"] = resp.content.decode("utf-8")
+            except UnicodeDecodeError:
+                item["base64"] = base64.b64encode(resp.content).decode()
+            self.responses[key] = item
+        return resp
+
+
+class Replayer:
+    """顶替 requests 的会话：从录好的返回里找；没录到的当作连不上。"""
+
+    def __init__(self, responses: dict[str, dict]) -> None:
+        self.responses = responses
+        self.missing: list[str] = []
+
+    def __call__(self, url, params=None, headers=None, timeout=None, allow_redirects=True, **kwargs):
+        key = request_key(url, params)
+        item = self.responses.get(key)
+        if item is None:
+            self.missing.append(key)
+            raise requests.ConnectionError(f"没有录到：{key}")
+        resp = requests.Response()
+        resp.status_code = item["status"]
+        resp._content = item["text"].encode("utf-8") if "text" in item else base64.b64decode(item["base64"])
+        resp.headers = CaseInsensitiveDict({"Content-Type": item["content_type"]})
+        if item.get("location"):
+            resp.headers["Location"] = item["location"]
+        resp.url = url
+        resp.encoding = get_encoding_from_headers(resp.headers)
+        return resp
+
+
+class FrozenClock:
+    """把「现在」冻结在录制的时刻：行情的交易状态、K 线取多长都跟着它算。"""
+
+    def __init__(self, moment: datetime) -> None:
+        class Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return moment.astimezone(tz) if tz else moment.astimezone().replace(tzinfo=None)
+
+        self.cls = Frozen
+
+    @contextlib.contextmanager
+    def active(self):
+        from stockagent import markets
+        from stockagent.data import service
+        from stockagent.server import app as app_module
+        saved = (markets.datetime, service.datetime, app_module.datetime)
+        markets.datetime = service.datetime = app_module.datetime = self.cls
+        try:
+            yield
+        finally:
+            markets.datetime, service.datetime, app_module.datetime = saved
+
+
+@contextlib.contextmanager
+def network(session_get):
+    """把数据源的网络请求换成 session_get；回放时去掉限速和重试的等待。"""
+    from stockagent.data import http
+    saved = http._session.get
+    http._session.get = session_get
+    try:
+        yield
+    finally:
+        http._session.get = saved
+
+
+@contextlib.contextmanager
+def no_waiting():
+    from stockagent.data import http
+    saved_throttle, saved_sleep = http._throttle, http.time.sleep
+    http._throttle = lambda host: None
+    http.time.sleep = lambda s: None
+    try:
+        yield
+    finally:
+        http._throttle, http.time.sleep = saved_throttle, saved_sleep
+
+
+def fresh_state() -> None:
+    """每个场景开始前清掉缓存，让它自己发出需要的请求（Swift 那边每个场景也是全新的）。"""
+    from stockagent.data import service, tencent
+    service._cache.clear()
+    service._refreshing.clear()
+    tencent._us_full_code.clear()
+
+
+# ------------------------------------------------------------------ 场景 ----
+
+# 每个场景在一个全新的服务上按顺序发这些请求（自选股这类会改数据的，后面的请求看得到前面的改动）。
+# 覆盖页面用到的阶段 1 接口：概览、行情、搜索、K 线（日周月，160 / 520 根）、指标、分时、个股新闻、快讯、公告、自选股。
+STAGE1_SCENARIOS: dict[str, list[tuple]] = {
+    "overview": [("GET", "/api/overview")],
+    "quotes": [("GET", "/api/quotes?symbols=600519.SH,00700.HK,AAPL,000300.SH,510300,BRK.B,920819,ZZZZZZ"),
+               ("GET", "/api/quotes?symbols=sh600519,hk00005,usNVDA.OQ")],
+    "search": [("GET", "/api/search?q=%E8%8C%85%E5%8F%B0"),                 # 茅台
+               ("GET", "/api/search?q=%E8%85%BE%E8%AE%AF&limit=12"),        # 腾讯
+               ("GET", "/api/search?q=AAPL"),
+               ("GET", "/api/search?q=pingan"),
+               ("GET", "/api/search?q=%E6%B2%AA%E6%B7%B1300"),              # 沪深300
+               ("GET", "/api/search?q=apple"),
+               ("GET", "/api/search?q=510300")],
+    "history_600519": [("GET", "/api/history?symbol=600519&period=day&count=160"),
+                       ("GET", "/api/history?symbol=600519&period=day&count=520"),
+                       ("GET", "/api/history?symbol=600519&period=week&count=520"),
+                       ("GET", "/api/history?symbol=600519&period=month&count=520")],
+    "history_others": [("GET", "/api/history?symbol=00700.HK&period=day&count=520"),
+                       ("GET", "/api/history?symbol=AAPL&period=week&count=160"),
+                       ("GET", "/api/history?symbol=000300.SH&period=day&count=160"),
+                       ("GET", "/api/history?symbol=510300&period=day&count=160")],
+    "indicators": [("GET", "/api/indicators?symbol=600519"), ("GET", "/api/indicators?symbol=00700.HK"),
+                   ("GET", "/api/indicators?symbol=AAPL"), ("GET", "/api/indicators?symbol=000300.SH")],
+    "minute": [("GET", "/api/minute?symbol=600519"), ("GET", "/api/minute?symbol=00700"),
+               ("GET", "/api/minute?symbol=AAPL")],
+    "news_stock": [("GET", "/api/news/stock?symbol=600519&limit=25"),
+                   ("GET", "/api/news/stock?symbol=00700.HK&limit=25"),
+                   ("GET", "/api/news/stock?symbol=AAPL&limit=25")],
+    "news_market": [("GET", "/api/news/market?limit=60"),
+                    ("GET", "/api/news/market?limit=60&keyword=%E7%BE%8E%E5%85%83"),     # 美元
+                    ("GET", "/api/news/market?limit=60&important=true"),
+                    ("GET", "/api/news/market?limit=5&keyword=A%E8%82%A1%EF%BC%8C%E6%B8%AF%E8%82%A1")],  # A股，港股
+    "announcements": [("GET", "/api/announcements?symbol=600519"),
+                      ("GET", "/api/announcements?symbol=00700.HK"),
+                      ("GET", "/api/announcements?symbol=000300.SH")],
+    "watchlist": [("GET", "/api/watchlist"),
+                  ("POST", "/api/watchlist", {"symbol": "600036"}),
+                  ("POST", "/api/watchlist", {"symbol": "600036.SH"}),
+                  ("DELETE", "/api/watchlist/600519.SH"),
+                  ("DELETE", "/api/watchlist/sh600036")],
+    "errors": [("GET", "/api/history?symbol=600519&period=hour"),
+               ("GET", "/api/history?symbol=600519&count=5"),
+               ("GET", "/api/search"),
+               ("GET", "/api/search?q=x&limit=99"),
+               ("GET", "/api/quotes?symbols="),
+               ("GET", "/api/history?symbol=%24%24%24"),
+               ("GET", "/api/news/market?important=maybe"),
+               ("GET", "/api/indicators")],
+}
+
+
+def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
+    """在全新的服务上跑每个场景，返回 {场景: [{请求, 状态码, 返回}]}。"""
+    from fastapi.testclient import TestClient
+
+    from stockagent.config import Settings
+    from stockagent.server.app import create_app
+
+    out: dict[str, list[dict]] = {}
+    for name, steps in scenarios.items():
+        fresh_state()
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=Path(tmp), agent_id="",
+                                environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
+            with TestClient(create_app(settings), base_url="http://127.0.0.1:37415", client=("127.0.0.1", 50000)) as client:
+                results = []
+                for step in steps:
+                    method, path = step[0], step[1]
+                    body = step[2] if len(step) > 2 else None
+                    headers = {} if method == "GET" else {"X-Requested-With": "stockagent"}
+                    resp = client.request(method, path, json=body, headers=headers)
+                    results.append({"method": method, "path": path, "body": body, "status": resp.status_code,
+                                    "response": resp.json()})
+                out[name] = results
+    return out
+
+
+# ------------------------------------------------------- 不联网的计算素材 ----
+
+def py_round(x, digits):
+    return None if x is None or (isinstance(x, float) and math.isnan(x)) else round(x, digits)
+
+
+def clean(value):
+    """NaN、无穷大写成 null（JSON 里没有这两个值），numpy 的数换成 Python 的数。"""
+    if isinstance(value, (list, tuple, np.ndarray, pd.Series)):
+        return [clean(v) for v in list(value)]
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()}
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        v = float(value)
+        return None if math.isnan(v) or math.isinf(v) else v
+    return value
+
+
+def numerics_cases() -> dict:
+    """numpy / pandas 基础函数的结果。Swift 那边照着同样的算法写（求和顺序、补偿求和、指数平均的权重），要逐位一致。"""
+    rng = np.random.default_rng(20261201)
+    arrays = []
+    for n in (1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 64, 127, 128, 129, 130, 200, 255, 256, 257, 300, 1000):
+        arrays.append((rng.normal(0, 1, n) * 10.0 ** float(rng.integers(-3, 4))).tolist())
+    prices = (50 * np.exp(np.cumsum(rng.normal(0.0004, 0.02, 150)))).tolist()
+    flat = [10.0] * 30 + [10.5] * 12 + [10.0] * 25 + list(np.round(np.linspace(9, 11, 40), 2))
+    with_nan = [float("nan")] * 3 + prices[:60] + [float("nan")] + prices[60:90]
+    negatives = (rng.normal(0, 1, 150)).tolist()
+    series_inputs = {"prices": prices, "flat": flat, "with_nan": with_nan, "negatives": negatives,
+                     "tiny": [1e-9 * x for x in prices[:80]], "short": prices[:4]}
+
+    out: dict = {"sum": [], "mean": [], "median": [], "rolling_mean": [], "rolling_std": [], "rolling_min": [],
+                 "rolling_max": [], "ewm_span": [], "ewm_alpha": [], "series_std": [], "pct_change": [],
+                 "py_round": []}
+    for a in arrays + [prices, flat, negatives]:
+        arr = np.asarray(a)
+        out["sum"].append({"input": a, "output": float(arr.sum())})
+        out["mean"].append({"input": a, "output": float(arr.mean())})
+        out["median"].append({"input": a, "output": float(np.median(arr))})
+    for name, values in series_inputs.items():
+        s = pd.Series(values, dtype=float)
+        for n in (1, 2, 3, 5, 9, 14, 20, 60):
+            out["rolling_mean"].append({"input": name, "n": n, "output": clean(s.rolling(n, min_periods=n).mean())})
+            out["rolling_std"].append({"input": name, "n": n, "output": clean(s.rolling(n, min_periods=n).std(ddof=1))})
+            for mp in (1, n):
+                out["rolling_min"].append({"input": name, "n": n, "min_periods": mp,
+                                           "output": clean(s.rolling(n, min_periods=mp).min())})
+                out["rolling_max"].append({"input": name, "n": n, "min_periods": mp,
+                                           "output": clean(s.rolling(n, min_periods=mp).max())})
+        for span in (5, 9, 12, 26):
+            out["ewm_span"].append({"input": name, "span": span,
+                                    "output": clean(s.ewm(span=span, adjust=False).mean())})
+        for n, m in ((3, 1), (6, 1), (12, 1), (14, 1), (24, 1), (5, 2)):
+            out["ewm_alpha"].append({"input": name, "n": n, "m": m,
+                                     "output": clean(s.ewm(alpha=m / n, adjust=False).mean())})
+        out["series_std"].append({"input": name, "output": clean(s.std(ddof=1))})
+        out["pct_change"].append({"input": name, "output": clean(s.pct_change())})
+    for x in [2.675, 0.125, 0.375, 1.005, 2.5, -2.5, 1234.56785, 0.000149999, 99.995, 1e-7, 123456789.123456789]:
+        for d in (0, 1, 2, 3, 4, 6):
+            out["py_round"].append({"x": x, "digits": d, "output": round(x, d)})
+    out["series_inputs"] = clean(series_inputs)
+    return out
+
+
+def markets_cases() -> dict:
+    from stockagent.markets import (CN_TZ, US_TZ, SymbolError, default_rules, from_tencent, market_status,
+                                    parse_symbol, price_limit_pct, round_price)
+    texts = ["600519", "sh600519", "600519.SS", "000001", "300750.sz", "920819", "430047", "688981", "510300",
+             "159915", "700", "00700.HK", "hk00005", "9988.hk", "AAPL", "aapl.us", "usNVDA.OQ", "BABA.N", "BRK.B",
+             "BRK.B.N", "USB", "000300.SH", "HSI.HK", "us.DJI", "899050.BJ", "HSTECH.HK", " 600519 ", "sz000001",
+             "bj920819", "hkHSI", "SPY.AM", "TCEHY.PS", "brk-b", "500", "12345", "", "贵州茅台", "1234567",
+             "A" * 30, "600519.XX.YY", "$$$", "700000", "100000", "us", "usb", "9AAPL"]
+    parsed = []
+    for t in texts:
+        try:
+            s = parse_symbol(t)
+            parsed.append({"text": t, "canonical": s.canonical, "market": s.market, "kind": s.kind,
+                           "tencent": s.tencent})
+        except SymbolError as exc:
+            parsed.append({"text": t, "error": str(exc)})
+    tencent = []
+    for code in ["sh600519", "SZ000001", "bj920819", "hk00700", "hk700", "hkHSI", "usAAPL.OQ", "usBRK.B.N",
+                 "usDJI", "xx123", "us$$"]:
+        try:
+            tencent.append({"code": code, "canonical": from_tencent(code).canonical})
+        except SymbolError as exc:
+            tencent.append({"code": code, "error": str(exc)})
+    limits = []
+    for code, d in [("600519", "2024-01-02"), ("688981", "2024-01-02"), ("300750", "2020-08-21"),
+                    ("300750", "2020-08-24"), ("301001", "2019-01-01"), ("920819", "2024-01-02"),
+                    ("000300.SH", "2024-01-02"), ("AAPL", "2024-01-02"), ("510300", "2024-01-02"),
+                    ("00700", "2024-01-02")]:
+        limits.append({"symbol": code, "date": d, "pct": price_limit_pct(parse_symbol(code), date.fromisoformat(d))})
+    rounding = [{"x": x, "digits": dg, "output": round_price(x, dg)}
+                for x in (2.52 * 1.1, 1.05 * 1.1, 10.005, 3.3333, 2.675, 0.5049999, 7.7 * 0.9)
+                for dg in (2, 3)]
+    rules = []
+    for code, lot in [("600519", None), ("510300", None), ("00005", 400), ("00700", None), ("AAPL", None),
+                      ("000300.SH", None), ("159915", None)]:
+        r = default_rules(parse_symbol(code), lot)
+        rules.append({"symbol": code, "lot_size_arg": lot, "rules": dict(r.__dict__), "describe": r.describe()})
+    status = []
+    moments = [datetime(2026, 11, 18, h, m, tzinfo=CN_TZ) for h, m in ((9, 0), (9, 30), (10, 0), (11, 30), (12, 0),
+                                                                       (13, 0), (14, 59), (15, 0), (16, 30), (23, 0))]
+    moments += [datetime(2026, 11, 21, 10, 0, tzinfo=CN_TZ), datetime(2026, 11, 22, 23, 0, tzinfo=CN_TZ)]
+    moments += [datetime(2026, 3, 9, 9, 45, tzinfo=US_TZ), datetime(2026, 3, 6, 9, 45, tzinfo=US_TZ),     # 夏令时前后
+                datetime(2026, 11, 2, 15, 59, tzinfo=US_TZ), datetime(2026, 7, 1, 16, 0, tzinfo=US_TZ)]
+    for moment in moments:
+        for market in ("CN", "HK", "US"):
+            status.append({"now": moment.isoformat(), "market": market, "status": market_status(market, moment)})
+    return {"parse": parsed, "from_tencent": tencent, "price_limit": limits, "round_price": rounding,
+            "rules": rules, "market_status": status}
+
+
+def _synthetic(events, n=600, decimals=3, seed=1, start_price=40.0, drift=0.0003):
+    """和 tests/test_markets_and_adjust.py 一样造一段行情和「加减法前复权」口径的数据源复权价。"""
+    rng = np.random.default_rng(seed)
+    raw = np.empty((n, 4))
+    price = start_price
+    for i in range(n):
+        if i in events:
+            cash, bonus = events[i]
+            price = (price - cash) / (1 + bonus)
+        o = price * (1 + rng.normal(0, 0.004))
+        c = o * (1 + rng.normal(drift, 0.015))
+        hi = max(o, c) * (1 + abs(rng.normal(0, 0.005)))
+        lo = min(o, c) * (1 - abs(rng.normal(0, 0.005)))
+        raw[i] = np.round([o, hi, lo, c], 2)
+        price = raw[i, 3]
+    vendor = raw.copy()
+    for i in sorted(events):
+        cash, bonus = events[i]
+        vendor[:i] = (vendor[:i] - cash) / (1 + bonus)
+    return raw, np.round(vendor, decimals)
+
+
+def adjust_cases() -> list[dict]:
+    from stockagent.data.adjust import derive_factors
+    cases = []
+
+    def add(name, raw, vendor, decimals):
+        res = derive_factors(raw, vendor, decimals)
+        cases.append({"name": name, "decimals": decimals, "raw": clean(raw.tolist()),
+                      "vendor": None if vendor is None else clean(vendor.tolist()),
+                      "factor": clean(res.factor.tolist()), "events": res.events, "quality": res.quality,
+                      "note": res.note})
+
+    raw, vendor = _synthetic({120: (0.8, 0.0), 300: (0.5, 1.0), 450: (1.2, 0.0), 520: (0.0, 0.3)})
+    add("dividends_and_splits", raw, vendor, 3)
+    raw, vendor = _synthetic({200: (0.5, 0.0), 300: (1.0, 0.0), 400: (2.0, 0.0), 500: (3.0, 0.0), 560: (3.0, 0.0)},
+                             start_price=5.0, seed=3, drift=0.004)
+    add("negative_vendor_prices", raw, vendor, 3)
+    raw, vendor = _synthetic({200: (0.25, 0.0), 350: (0.0, 3.0), 500: (0.3, 0.0)}, decimals=2, start_price=400.0,
+                             seed=5)
+    add("two_decimals", raw, vendor, 2)
+    raw, vendor = _synthetic({})
+    add("no_events", raw, vendor, 3)
+    add("no_vendor", raw, None, 3)
+    raw, vendor = _synthetic({120: (0.8, 0.0), 300: (0.5, 1.0), 450: (1.2, 0.0)}, seed=7)
+    vendor[50, 2] -= 0.02
+    vendor[200, 1] += 0.1
+    vendor[400, [2, 3]] -= 0.2
+    for day in range(210, 236, 2):
+        vendor[day, day % 4] += 0.03
+    vendor[299, [0, 3]] += 0.05
+    vendor[300, 1] -= 0.04
+    vendor[301, [2, 3]] += 0.06
+    vendor[350:353, :] += 0.15
+    add("glitches", raw, vendor, 3)
+    raw, vendor = _synthetic({200: (0.05, 0.0), 400: (0.6, 0.0)}, seed=11)
+    for day in (195, 198, 202, 205):
+        vendor[day, [1, 2]] += 0.03
+    add("small_dividend_among_glitches", raw, vendor, 3)
+    raw, _ = _synthetic({})
+    add("not_piecewise_linear", raw, np.round(raw * np.linspace(0.5, 1.0, len(raw))[:, None], 3), 3)
+    raw, vendor = _synthetic({100: (0.3, 0.0), 250: (0.0, 1.0)}, n=300, seed=13)
+    vendor[40:70] = np.nan                                                 # 复权价缺了一段
+    add("missing_vendor_rows", raw, vendor, 3)
+    raw, vendor = _synthetic({100: (0.3, 0.0)}, n=300, seed=17)
+    vendor[::3] = np.nan                                                   # 缺得太多：退回未复权
+    add("vendor_mostly_missing", raw, vendor, 3)
+    raw = np.full((50, 4), 10.0)
+    vendor = raw - 0.5
+    vendor[:20] -= 0.3
+    add("flat_prices", raw, vendor, 3)
+    return cases
+
+
+def indicator_cases() -> list[dict]:
+    from stockagent import indicators as ind
+    from tests.conftest import make_frame
+    cases = []
+    rng = np.random.default_rng(42)
+    for n in (25, 30, 36, 61, 121, 251, 420):
+        close = 50 * np.exp(np.cumsum(rng.normal(0.0004, 0.02, n)))
+        open_ = close * (1 + rng.normal(0, 0.004, n))
+        high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.006, n)))
+        low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.006, n)))
+        df = make_frame(close, open_, high, low)
+        df["volume"] = rng.uniform(5e5, 5e6, n)
+        cases.append({"name": f"random_{n}", "open": open_.tolist(), "high": high.tolist(), "low": low.tolist(),
+                      "close": close.tolist(), "volume": df["volume"].tolist(), "snapshot": clean(ind.snapshot(df))})
+    flat = np.full(40, 12.0)
+    df = make_frame(flat)
+    cases.append({"name": "flat_40", "open": flat.tolist(), "high": flat.tolist(), "low": flat.tolist(),
+                  "close": flat.tolist(), "volume": df["volume"].tolist(), "snapshot": clean(ind.snapshot(df))})
+    up = np.linspace(10, 30, 300)
+    df = make_frame(up)
+    cases.append({"name": "steady_rise_300", "open": up.tolist(), "high": up.tolist(), "low": up.tolist(),
+                  "close": up.tolist(), "volume": df["volume"].tolist(), "snapshot": clean(ind.snapshot(df))})
+    return cases
+
+
+def resample_cases() -> list[dict]:
+    from stockagent.data.service import resample
+    rng = np.random.default_rng(5)
+    dates = pd.bdate_range("2019-12-16", "2021-01-15")                      # 跨过 2020 年的第 53 周
+    dates = dates[rng.random(len(dates)) > 0.08]                            # 去掉一些日子当节假日
+    n = len(dates)
+    close = 20 * np.exp(np.cumsum(rng.normal(0, 0.02, n)))
+    df = pd.DataFrame({"date": dates, "open": close * 1.01, "high": close * 1.02, "low": close * 0.98,
+                       "close": close, "volume": rng.uniform(1e5, 1e6, n), "raw_close": close / 1.1})
+    out = []
+    for period in ("day", "week", "month"):
+        r = resample(df, period)
+        out.append({"period": period, "dates": [d.strftime("%Y-%m-%d") for d in r["date"]],
+                    "open": r["open"].tolist(), "high": r["high"].tolist(), "low": r["low"].tolist(),
+                    "close": r["close"].tolist(), "volume": r["volume"].tolist(), "raw_close": r["raw_close"].tolist()})
+    return [{"dates": [d.strftime("%Y-%m-%d") for d in dates], "open": df["open"].tolist(),
+             "high": df["high"].tolist(), "low": df["low"].tolist(), "close": close.tolist(),
+             "volume": df["volume"].tolist(), "raw_close": df["raw_close"].tolist(), "results": out}]
+
+
+def news_cases() -> dict:
+    """新闻正文读取：白名单、跳转逐跳检查（不联网，和 tests/test_news.py 的用例一样）。"""
+    from stockagent.data import news
+    return {"article_targets": [{"url": u, "target": news._article_target(u)} for u in [
+        "http://finance.eastmoney.com/a/1.html?from=list", "https://example.com/a/1.html",
+        "https://finance.eastmoney.com.evil.example/a/1.html", "https://evil.example/finance.eastmoney.com/a/1.html",
+        "http://127.0.0.1:8000/api/status", "file:///etc/passwd", "ftp://finance.eastmoney.com/a/1.html",
+        "https://WAP.EastMoney.com:8443/a/2.html?x=1#y", "https://stock.eastmoney.com/a/3.html", "http://[::1"]],
+        "clean": [{"input": s, "output": news._clean(s)} for s in [
+            "<b>标题</b>&amp;更多", "  多个　空格\n换行  ", "<a href='x'>链接</a>&lt;tag&gt;", "", None,
+            "&nbsp;不换行&#12288;全角", "【重要】内容<br/>第二行"]]}
+
+
+# ------------------------------------------------------------------ 命令 ----
+
+def recorded_path(stage: str) -> Path:
+    return FIXTURES / "recorded" / f"{stage}.json"
+
+
+def expected_path(name: str) -> Path:
+    return FIXTURES / "expected" / f"{name}.json"
+
+
+COMPACT = {"numerics", "adjust", "indicators", "resample"}      # 几乎全是数字，不缩进，省地方
+
+
+def write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    compact = path.stem in COMPACT
+    text = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=None if compact else 1,
+                      separators=(",", ":") if compact else None)
+    path.write_text(text + "\n", encoding="utf-8")
+
+
+def compute_all() -> dict[str, object]:
+    """不联网算出全部期望结果。"""
+    out: dict[str, object] = {
+        "numerics": numerics_cases(), "markets": markets_cases(), "adjust": adjust_cases(),
+        "indicators": indicator_cases(), "resample": resample_cases(), "news": news_cases(),
+    }
+    recording = json.loads(recorded_path("stage1").read_text(encoding="utf-8"))
+    moment = datetime.fromisoformat(recording["now"])
+    replay = Replayer({r["key"]: r for r in recording["responses"]})
+    with network(replay), no_waiting(), FrozenClock(moment).active():
+        scenarios = run_scenarios(STAGE1_SCENARIOS)
+    out["stage1"] = {"now": recording["now"], "scenarios": scenarios, "missing_requests": sorted(set(replay.missing))}
+    return out
+
+
+def record() -> None:
+    from stockagent.data import http
+    moment = datetime.now().astimezone().replace(microsecond=0)
+    recorder = Recorder(http._session.get)
+    with network(recorder), FrozenClock(moment).active():
+        run_scenarios(STAGE1_SCENARIOS)
+    write_json(recorded_path("stage1"), {"now": moment.isoformat(), "responses": list(recorder.responses.values())})
+    print(f"录了 {len(recorder.responses)} 个请求的返回（{moment.isoformat()}）")
+
+
+def expect() -> None:
+    for name, data in compute_all().items():
+        write_json(expected_path(name), data)
+    missing = json.loads(expected_path("stage1").read_text(encoding="utf-8"))["missing_requests"]
+    if missing:
+        print("回放时有这些请求没录到（当作连不上，期望结果里就是连不上的样子）：")
+        for key in missing:
+            print("  " + key)
+    print("期望结果已更新：" + str(FIXTURES / "expected"))
+
+
+def diff(a, b, path="") -> list[str]:
+    """两份 JSON 的差异：浮点数相差不超过 TOLERANCE 算一样。"""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return [] if a == b else [f"{path}: {a!r} != {b!r}"]
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return [] if abs(a - b) <= TOLERANCE * max(1.0, abs(a), abs(b)) else [f"{path}: {a!r} != {b!r}"]
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for k in sorted(set(a) | set(b)):
+            if k not in a or k not in b:
+                out.append(f"{path}/{k}: 只有一边有")
+            else:
+                out += diff(a[k], b[k], f"{path}/{k}")
+        return out
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return [f"{path}: 长度 {len(a)} != {len(b)}"]
+        out = []
+        for i, (x, y) in enumerate(zip(a, b)):
+            out += diff(x, y, f"{path}[{i}]")
+        return out
+    return [] if a == b else [f"{path}: {a!r} != {b!r}"]
+
+
+def check() -> list[str]:
+    problems = []
+    for name, data in compute_all().items():
+        path = expected_path(name)
+        if not path.exists():
+            problems.append(f"{path.name}：还没有生成")
+            continue
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        found = diff(stored, json.loads(json.dumps(data, ensure_ascii=False, allow_nan=False)), name)
+        problems += found[:20]
+    return problems
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    if command == "record":
+        record()
+        expect()
+    elif command == "expect":
+        expect()
+    elif command == "check":
+        found = check()
+        print("\n".join(found) if found else "期望结果和现在的 Python 代码一致")
+        sys.exit(1 if found else 0)
+    else:
+        print(__doc__)
+        sys.exit(2)

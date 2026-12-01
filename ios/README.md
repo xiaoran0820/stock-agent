@@ -32,6 +32,25 @@ xcodebuild -project ios/Kanpan.xcodeproj -scheme Kanpan -configuration Release -
 xcrun simctl install "iPhone 16" ios/build/Build/Products/Release-iphonesimulator/Kanpan.app && xcrun simctl launch "iPhone 16" com.kanpanassistant.kanpan
 ```
 
+和 Python 版对照（不联网，用录好的数据源返回）：Swift 测试读 `KanpanCore/Tests/KanpanCoreTests/Fixtures` 里的素材，
+素材由 `ios/fixtures.py` 用 Python 版生成。改了 iPhone 版会用到的 Python 代码，要重新生成并在 Swift 版里做同样的改动：
+
+```bash
+.venv/bin/python ios/fixtures.py expect
+```
+
+重新录数据源的原始返回（联网，会改变期望结果；腾讯的复权接口取得太密会被限流一小时，别频繁录）：
+
+```bash
+.venv/bin/python ios/fixtures.py record
+```
+
+走真实网络对照两边的接口（两边都用临时数据目录起服务，会加删自选股）：
+
+```bash
+.venv/bin/python ios/compare_live.py --python http://127.0.0.1:8101 --swift http://127.0.0.1:8100
+```
+
 量启动耗时：加上环境变量启动，系统日志里「看盘助手启动」开头的几行是从进程启动算起的时间线。
 
 ```bash

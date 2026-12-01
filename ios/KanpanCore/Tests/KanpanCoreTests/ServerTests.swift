@@ -75,7 +75,7 @@ final class ServerTests: XCTestCase {
         let status = try RawHTTP.get(port: running.port, "/api/status", headers: ["Host: evil.example:\(running.port)"])
         XCTAssertEqual(status.json?["authenticated"], false)
         XCTAssertNil(status.json?["agent"])
-        let blocked = try RawHTTP.get(port: running.port, "/api/overview", headers: ["Host: evil.example"])
+        let blocked = try RawHTTP.get(port: running.port, "/api/watchlist", headers: ["Host: evil.example"])
         XCTAssertEqual(blocked.status, 403)
         for host in ["localhost", "127.0.0.1", "[::1]:1234", "app.localhost"] {
             XCTAssertEqual(try RawHTTP.get(port: running.port, "/api/status", headers: ["Host: \(host)"]).json?["authenticated"],
@@ -85,12 +85,16 @@ final class ServerTests: XCTestCase {
 
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
-        let pending = try RawHTTP.get(port: running.port, "/api/overview")
+        let pending = try RawHTTP.get(port: running.port, "/api/strategies")
         XCTAssertEqual(pending.status, 501)
-        XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（市场概览）")
-        let withParam = try RawHTTP.request(port: running.port, "DELETE", "/api/watchlist/AAPL.US",
+        XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（回测）")
+        let withParam = try RawHTTP.request(port: running.port, "DELETE", "/api/conversations/abc",
                                             headers: ["X-Requested-With: stockagent"])
         XCTAssertEqual(withParam.status, 501)
+        // 数据源连不上时：502 和一句说明（这里的数据源是空的回放，什么都取不到）
+        let offline = try RawHTTP.get(port: running.port, "/api/quotes?symbols=600519")
+        XCTAssertEqual(offline.status, 502)
+        XCTAssertEqual(offline.json?["error"], "无法连接数据源 qt.gtimg.cn：ConnectionError")
         let unknown = try RawHTTP.get(port: running.port, "/api/no/such/thing")
         XCTAssertEqual(unknown.status, 404)
         XCTAssertEqual(unknown.json?["error"], "接口不存在")
@@ -137,7 +141,10 @@ final class ServerTests: XCTestCase {
 
         // 不许换端口时直接报错
         let web = TempDir(), data = TempDir()
-        let service = try KanpanService(config: KanpanConfig(dataDirectory: data.url, webDirectory: web.url))
+        var config = KanpanConfig(dataDirectory: data.url, webDirectory: web.url)
+        config.transport = ReplayTransport(.object([:]))
+        config.warmUp = false
+        let service = try KanpanService(config: config)
         let done = expectation(description: "start")
         service.start(preferredPort: first.port, allowFallback: false) { result in
             if case .success = result { XCTFail("端口被占用时不该启动成功") }

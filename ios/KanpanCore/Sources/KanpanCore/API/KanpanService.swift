@@ -16,6 +16,12 @@ public struct KanpanConfig {
     public var webDirectory: URL
     /// 只对 Claude Managed Agents 有意义，iPhone 上用不到；/api/status 照 Python 版的默认值给
     public var sessionBudgetUSD: Double = 2.0
+    /// 访问数据源的方式（测试里换成回放录好的返回）
+    public var transport: DataTransport?
+    /// 现在的时刻（测试里冻结）
+    public var clock: () -> Date = Date.init
+    /// 启动时在后台预取首页要用的数据（概览、快讯、自选股行情）
+    public var warmUp = true
 
     public init(dataDirectory: URL, webDirectory: URL) {
         self.dataDirectory = dataDirectory
@@ -34,10 +40,14 @@ public final class KanpanService {
     public init(config: KanpanConfig) throws {
         try FileManager.default.createDirectory(at: config.dataDirectory, withIntermediateDirectories: true)
         self.config = config
-        let api = KanpanAPI(config: config)
+        let api = try KanpanAPI(config: config)
         self.api = api
         server = HTTPServer { request in await api.handle(request) }
+        if config.warmUp { api.warmUp() }
     }
+
+    /// 数据服务（测试里用来清缓存、去掉等待）
+    public var data: DataService { api.data }
 
     /// 页面地址（http://127.0.0.1:端口/）；服务没在运行时是 nil。
     public var url: URL? {

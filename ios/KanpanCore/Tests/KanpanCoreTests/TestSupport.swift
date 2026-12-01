@@ -33,7 +33,11 @@ final class RunningService {
         web.write("js/main.js", "console.log('hi')")
         web.write("css/app.css", "body{}")
         web.write("third_party/lib.js", "var lib")
-        service = try KanpanService(config: KanpanConfig(dataDirectory: data.url, webDirectory: web.url))
+        var config = KanpanConfig(dataDirectory: data.url, webDirectory: web.url)
+        config.transport = ReplayTransport(.object([:]))          // 测试不联网：数据源一律连不上
+        config.warmUp = false
+        service = try KanpanService(config: config)
+        service.data.disableWaiting()
         let done = DispatchSemaphore(value: 0)
         var result: Result<URL, Error>?
         service.start(preferredPort: preferredPort) { r in
@@ -151,4 +155,139 @@ enum RawHTTP {
         guard let first = parse(data).first else { throw POSIXError(.EBADMSG) }
         return first
     }
+}
+
+/// 对照素材（ios/fixtures.py 生成）：Tests/KanpanCoreTests/Fixtures 下的 JSON。
+enum Fixture {
+    static let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
+    private static var cache: [String: JSON] = [:]
+    private static let lock = NSLock()
+
+    static func load(_ name: String) -> JSON {
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = cache[name] { return hit }
+        let url = directory.appendingPathComponent(name + ".json")
+        guard let data = try? Data(contentsOf: url), let value = try? JSON.parse(data) else {
+            fatalError("读不到对照素材 \(url.path)，先跑 ios/fixtures.py expect")
+        }
+        cache[name] = value
+        return value
+    }
+}
+
+/// 两份 JSON 的差异：浮点数相差不超过 tolerance（按两者中较大的绝对值、至少 1 来算相对误差）算一样，1 和 1.0 算一样。
+func jsonDifferences(_ actual: JSON?, _ expected: JSON?, path: String = "", tolerance: Double = 1e-9,
+                     limit: Int = 20) -> [String] {
+    var out: [String] = []
+    func walk(_ a: JSON?, _ b: JSON?, _ path: String) {
+        guard out.count < limit else { return }
+        switch (a, b) {
+        case (nil, nil): return
+        case (nil, _), (_, nil):
+            out.append("\(path)：只有一边有（实际 \(a.map { $0.description } ?? "无")，期望 \(b.map { $0.description } ?? "无")）")
+        case let (.some(x), .some(y)):
+            if let dx = x.doubleValue, let dy = y.doubleValue, x.boolValue == nil, y.boolValue == nil {
+                if dx.isNaN && dy.isNaN { return }
+                if abs(dx - dy) > tolerance * max(1, abs(dx), abs(dy)) || dx.isNaN != dy.isNaN {
+                    out.append("\(path)：\(dx) ≠ \(dy)")
+                }
+                return
+            }
+            switch (x, y) {
+            case let (.array(p), .array(q)):
+                if p.count != q.count {
+                    out.append("\(path)：长度 \(p.count) ≠ \(q.count)")
+                    return
+                }
+                for i in p.indices { walk(p[i], q[i], "\(path)[\(i)]") }
+            case let (.object(p), .object(q)):
+                for key in Set(p.keys).union(q.keys).sorted() { walk(p[key], q[key], "\(path)/\(key)") }
+            default:
+                if x != y { out.append("\(path)：\(x.description.prefix(200)) ≠ \(y.description.prefix(200))") }
+            }
+        }
+    }
+    walk(actual, expected, path)
+    return out
+}
+
+func XCTAssertJSONClose(_ actual: JSON?, _ expected: JSON?, _ message: String = "", tolerance: Double = 1e-9,
+                        file: StaticString = #filePath, line: UInt = #line) {
+    let found = jsonDifferences(actual, expected, tolerance: tolerance)
+    if !found.isEmpty {
+        XCTFail("\(message)\n" + found.joined(separator: "\n"), file: file, line: line)
+    }
+}
+
+extension JSON {
+    /// 数组里的数（null 是 NaN）
+    var doubles: [Double] { arrayValue?.map { $0.doubleValue ?? .nan } ?? [] }
+
+    static func doubles(_ values: [Double]) -> JSON {
+        .array(values.map { $0.isNaN || $0.isInfinite ? .null : .double($0) })
+    }
+}
+
+/// 回放录好的数据源返回（ios/fixtures.py record 录的）。没录到的请求当作连不上。
+final class ReplayTransport: DataTransport {
+    private let responses: [String: JSON]
+    private let lock = NSLock()
+    private(set) var missing: [String] = []
+    private(set) var requested: [String] = []
+
+    init(_ recording: JSON) {
+        var map: [String: JSON] = [:]
+        for item in recording["responses"]?.arrayValue ?? [] {
+            if let key = item["key"]?.stringValue { map[key] = item }
+        }
+        responses = map
+    }
+
+    func fetch(_ request: URLRequest, followRedirects: Bool) async throws -> FetchedResponse {
+        let key = DataHTTP.requestKey(request.url!)
+        let item: JSON? = lock.withLock {
+            requested.append(key)
+            let item = responses[key]
+            if item == nil { missing.append(key) }
+            return item
+        }
+        guard let item else { throw TransportError("ConnectionError") }
+        let body: Data
+        if let text = item["text"]?.stringValue {
+            body = Data(text.utf8)
+        } else {
+            body = Data(base64Encoded: item["base64"]?.stringValue ?? "") ?? Data()
+        }
+        var headers = ["content-type": item["content_type"]?.stringValue ?? ""]
+        if let location = item["location"]?.stringValue { headers["location"] = location }
+        return FetchedResponse(status: item["status"]?.intValue ?? 200, headers: headers, body: body, url: request.url!)
+    }
+}
+
+/// 冻结在录制时刻、数据源换成回放的 Swift 版服务（不联网、不等）。
+func replayService(_ recording: JSON) throws -> (KanpanService, ReplayTransport, TempDir) {
+    let data = TempDir("kanpan-replay")
+    let transport = ReplayTransport(recording)
+    var config = KanpanConfig(dataDirectory: data.url, webDirectory: data.url)
+    config.transport = transport
+    let moment = ISO8601DateFormatter().date(from: recording["now"]!.stringValue!)!
+    config.clock = { moment }
+    config.warmUp = false
+    let service = try KanpanService(config: config)
+    service.data.disableWaiting()
+    return (service, transport, data)
+}
+
+/// 像页面那样调一次接口，返回 (状态码, JSON)。
+func callAPI(_ service: KanpanService, _ method: String, _ path: String, body: JSON? = nil) async -> (Int, JSON?) {
+    var headers = HTTPHeaders([("host", "127.0.0.1:37415")])
+    if method != "GET" { headers.add("x-requested-with", "stockagent") }
+    var data = Data()
+    if let body {
+        data = body.data()
+        headers.add("content-type", "application/json")
+    }
+    let response = await service.handle(HTTPRequest(method: method, target: path, headers: headers, body: data))
+    return (response.status, response.bodyData.flatMap { try? JSON.parse($0) })
 }

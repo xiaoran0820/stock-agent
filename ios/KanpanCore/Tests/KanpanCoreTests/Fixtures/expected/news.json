@@ -1,0 +1,74 @@
+{
+ "article_targets": [
+  {
+   "url": "http://finance.eastmoney.com/a/1.html?from=list",
+   "target": "https://finance.eastmoney.com/a/1.html"
+  },
+  {
+   "url": "https://example.com/a/1.html",
+   "target": null
+  },
+  {
+   "url": "https://finance.eastmoney.com.evil.example/a/1.html",
+   "target": null
+  },
+  {
+   "url": "https://evil.example/finance.eastmoney.com/a/1.html",
+   "target": null
+  },
+  {
+   "url": "http://127.0.0.1:8000/api/status",
+   "target": null
+  },
+  {
+   "url": "file:///etc/passwd",
+   "target": null
+  },
+  {
+   "url": "ftp://finance.eastmoney.com/a/1.html",
+   "target": null
+  },
+  {
+   "url": "https://WAP.EastMoney.com:8443/a/2.html?x=1#y",
+   "target": "https://wap.eastmoney.com/a/2.html"
+  },
+  {
+   "url": "https://stock.eastmoney.com/a/3.html",
+   "target": "https://stock.eastmoney.com/a/3.html"
+  },
+  {
+   "url": "http://[::1",
+   "target": null
+  }
+ ],
+ "clean": [
+  {
+   "input": "<b>标题</b>&amp;更多",
+   "output": "标题&更多"
+  },
+  {
+   "input": "  多个　空格\n换行  ",
+   "output": "多个 空格 换行"
+  },
+  {
+   "input": "<a href='x'>链接</a>&lt;tag&gt;",
+   "output": "链接<tag>"
+  },
+  {
+   "input": "",
+   "output": ""
+  },
+  {
+   "input": null,
+   "output": ""
+  },
+  {
+   "input": "&nbsp;不换行&#12288;全角",
+   "output": "不换行 全角"
+  },
+  {
+   "input": "【重要】内容<br/>第二行",
+   "output": "【重要】内容第二行"
+  }
+ ]
+}

@@ -7,11 +7,19 @@ final class KanpanAPI {
     let config: KanpanConfig
     let router = Router()
     let files: StaticFiles
+    let store: Store
+    let data: DataService
 
-    init(config: KanpanConfig) {
+    init(config: KanpanConfig) throws {
         self.config = config
         files = StaticFiles(root: config.webDirectory)
+        store = try Store(path: config.dataDirectory.appendingPathComponent("stockagent.db").path)
+        data = DataService(transport: config.transport ?? URLSessionTransport(), clock: config.clock)
         registerRoutes()
+    }
+
+    func warmUp() {
+        data.warmUp(((try? store.watchlist()) ?? []).compactMap { $0["symbol"]?.stringValue })
     }
 
     func handle(_ request: HTTPRequest) async -> HTTPResponse {
@@ -35,6 +43,10 @@ final class KanpanAPI {
             return try await handler(request, params)
         } catch let error as APIError {
             return .error(error.message, status: error.status)
+        } catch let error as DataError {
+            return .error(error.message, status: 502)
+        } catch let error as SymbolError {
+            return .error(error.message, status: 400)
         } catch {
             return .error("服务内部出错（\(type(of: error))）", status: 500)
         }
@@ -46,12 +58,6 @@ final class KanpanAPI {
     static let pending: [(String, String, String)] = [
         ("GET", "/api/ai", "AI 接口设置"), ("PUT", "/api/ai", "AI 接口设置"), ("DELETE", "/api/ai", "AI 接口设置"),
         ("POST", "/api/ai/models", "读取模型列表"),
-        ("GET", "/api/overview", "市场概览"), ("GET", "/api/search", "搜索"), ("GET", "/api/quotes", "行情"),
-        ("GET", "/api/history", "K 线"), ("GET", "/api/minute", "分时走势"), ("GET", "/api/indicators", "技术指标"),
-        ("GET", "/api/news/stock", "个股新闻"), ("GET", "/api/news/market", "快讯"),
-        ("GET", "/api/announcements", "公告"),
-        ("GET", "/api/watchlist", "自选股"), ("POST", "/api/watchlist", "自选股"),
-        ("DELETE", "/api/watchlist/{symbol}", "自选股"),
         ("GET", "/api/strategies", "回测"), ("POST", "/api/backtest", "回测"),
         ("POST", "/api/backtest/compare", "策略对比"), ("POST", "/api/backtest/optimize", "参数寻优"),
         ("POST", "/api/backtest/rl", "强化学习实验"),
@@ -74,6 +80,8 @@ final class KanpanAPI {
             return .json(["ok": true])
         }
         router.post("/api/logout") { _, _ in .json(["ok": true]) }
+
+        registerMarketRoutes()
 
         for (method, pattern, feature) in KanpanAPI.pending {
             router.add([method], pattern) { _, _ in
