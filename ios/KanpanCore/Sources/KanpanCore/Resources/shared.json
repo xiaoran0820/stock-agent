@@ -1,0 +1,518 @@
+{
+ "_comment": "由 ios/shared_data.py 从 Python 版导出，不要手改；改 Python 那边再重新导出。",
+ "version": "0.1.0",
+ "strategies": [
+  {
+   "name": "buy_hold",
+   "title": "买入持有",
+   "summary": "区间开始时买入并一直持有，常用作对照基准。",
+   "params": []
+  },
+  {
+   "name": "ma_cross",
+   "title": "双均线交叉",
+   "summary": "快线在慢线上方时持有（金叉买入、死叉卖出），趋势跟随。",
+   "params": [
+    {
+     "name": "fast",
+     "label": "快线周期",
+     "type": "int",
+     "default": 5,
+     "min": 2,
+     "max": 250
+    },
+    {
+     "name": "slow",
+     "label": "慢线周期",
+     "type": "int",
+     "default": 20,
+     "min": 3,
+     "max": 500
+    },
+    {
+     "name": "ma_type",
+     "label": "均线类型",
+     "type": "choice",
+     "default": "sma",
+     "choices": [
+      "sma",
+      "ema"
+     ],
+     "help": "sma 简单均线 / ema 指数均线"
+    }
+   ]
+  },
+  {
+   "name": "ma_trend",
+   "title": "单均线趋势",
+   "summary": "收盘价站上 N 日均线持有，跌破卖出。",
+   "params": [
+    {
+     "name": "period",
+     "label": "均线周期",
+     "type": "int",
+     "default": 20,
+     "min": 2,
+     "max": 500
+    },
+    {
+     "name": "ma_type",
+     "label": "均线类型",
+     "type": "choice",
+     "default": "sma",
+     "choices": [
+      "sma",
+      "ema"
+     ],
+     "help": "sma 简单均线 / ema 指数均线"
+    }
+   ]
+  },
+  {
+   "name": "macd",
+   "title": "MACD 金叉死叉",
+   "summary": "DIF 在 DEA 上方时持有；可要求 DIF 同时在零轴上方。",
+   "params": [
+    {
+     "name": "fast",
+     "label": "快线周期",
+     "type": "int",
+     "default": 12,
+     "min": 2,
+     "max": 100
+    },
+    {
+     "name": "slow",
+     "label": "慢线周期",
+     "type": "int",
+     "default": 26,
+     "min": 3,
+     "max": 250
+    },
+    {
+     "name": "signal",
+     "label": "信号线周期",
+     "type": "int",
+     "default": 9,
+     "min": 2,
+     "max": 100
+    },
+    {
+     "name": "above_zero",
+     "label": "仅零轴上方",
+     "type": "bool",
+     "default": false,
+     "help": "为真时只在 DIF>0 时持有"
+    }
+   ]
+  },
+  {
+   "name": "rsi",
+   "title": "RSI 超卖反弹",
+   "summary": "RSI 低于买入阈值时买入，高于卖出阈值时卖出，均值回归。",
+   "params": [
+    {
+     "name": "period",
+     "label": "RSI 周期",
+     "type": "int",
+     "default": 14,
+     "min": 2,
+     "max": 100
+    },
+    {
+     "name": "buy_below",
+     "label": "买入阈值",
+     "type": "float",
+     "default": 30,
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "sell_above",
+     "label": "卖出阈值",
+     "type": "float",
+     "default": 70,
+     "min": 40,
+     "max": 99
+    }
+   ]
+  },
+  {
+   "name": "kdj",
+   "title": "KDJ 金叉死叉",
+   "summary": "K 上穿 D 买入、下穿卖出；可限定只在低位金叉时买。",
+   "params": [
+    {
+     "name": "n",
+     "label": "RSV 周期",
+     "type": "int",
+     "default": 9,
+     "min": 2,
+     "max": 100
+    },
+    {
+     "name": "m1",
+     "label": "K 平滑",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 20
+    },
+    {
+     "name": "m2",
+     "label": "D 平滑",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 20
+    },
+    {
+     "name": "buy_below",
+     "label": "金叉时 K 上限",
+     "type": "float",
+     "default": 100,
+     "min": 5,
+     "max": 100,
+     "help": "设 100 表示不限制；如 30 表示只做低位金叉"
+    }
+   ]
+  },
+  {
+   "name": "bollinger",
+   "title": "布林带",
+   "summary": "reversion：跌破下轨买入、回到中轨（或上轨）卖出；breakout：突破上轨买入、跌破中轨卖出。",
+   "params": [
+    {
+     "name": "period",
+     "label": "周期",
+     "type": "int",
+     "default": 20,
+     "min": 5,
+     "max": 250
+    },
+    {
+     "name": "k",
+     "label": "标准差倍数",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.5,
+     "max": 4.0
+    },
+    {
+     "name": "mode",
+     "label": "模式",
+     "type": "choice",
+     "default": "reversion",
+     "choices": [
+      "reversion",
+      "breakout"
+     ]
+    },
+    {
+     "name": "exit_at",
+     "label": "回归模式卖点",
+     "type": "choice",
+     "default": "mid",
+     "choices": [
+      "mid",
+      "upper"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "donchian",
+   "title": "唐奇安通道突破（海龟）",
+   "summary": "收盘价突破前 N 日最高价买入，跌破前 M 日最低价卖出。",
+   "params": [
+    {
+     "name": "entry",
+     "label": "入场通道周期",
+     "type": "int",
+     "default": 20,
+     "min": 2,
+     "max": 250
+    },
+    {
+     "name": "exit",
+     "label": "出场通道周期",
+     "type": "int",
+     "default": 10,
+     "min": 2,
+     "max": 250
+    }
+   ]
+  },
+  {
+   "name": "momentum",
+   "title": "动量",
+   "summary": "过去 N 日涨幅高于阈值时持有，否则空仓。",
+   "params": [
+    {
+     "name": "lookback",
+     "label": "回看天数",
+     "type": "int",
+     "default": 60,
+     "min": 2,
+     "max": 500
+    },
+    {
+     "name": "threshold_pct",
+     "label": "涨幅阈值(%)",
+     "type": "float",
+     "default": 0.0,
+     "min": -50,
+     "max": 200
+    }
+   ]
+  },
+  {
+   "name": "grid",
+   "title": "网格交易",
+   "summary": "以区间起点价格为基准持半仓，每下跌一格加仓、每上涨一格减仓，适合震荡行情。",
+   "params": [
+    {
+     "name": "step_pct",
+     "label": "格距(%)",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.5,
+     "max": 30
+    },
+    {
+     "name": "levels",
+     "label": "单侧格数",
+     "type": "int",
+     "default": 4,
+     "min": 1,
+     "max": 20,
+     "help": "基准价上下各多少格；跌满格数满仓，涨满格数清仓"
+    }
+   ]
+  },
+  {
+   "name": "custom",
+   "title": "自定义条件",
+   "summary": "用条件表达式定义买入和卖出条件（见表达式语法）。",
+   "params": [
+    {
+     "name": "buy_when",
+     "label": "买入条件",
+     "type": "expr",
+     "default": "",
+     "help": "例：cross_above(ma(close,5), ma(close,20)) and volume > 1.5*ma(volume,20)"
+    },
+    {
+     "name": "sell_when",
+     "label": "卖出条件",
+     "type": "expr",
+     "default": "",
+     "help": "例：close < ma(close,20) or rsi(14) > 80"
+    }
+   ]
+  }
+ ],
+ "expression": {
+  "help": "可用序列：open high low close volume（可简写 O H L C V）\n可用函数（N 为正整数周期）：\n  ma(x,N) / sma(x,N) 简单均线    ema(x,N) 指数均线    std(x,N) 标准差\n  highest(x,N) / hhv(x,N) N 日最高    lowest(x,N) / llv(x,N) N 日最低\n  ref(x,N) N 日前的值    pct_change(x,N) N 日涨跌幅(小数)\n  rsi(N)    atr(N)\n  macd_dif(快,慢) macd_dea(快,慢,信号) macd_hist(快,慢,信号)，参数可省略(12,26,9)\n  kdj_k(N,M1,M2) kdj_d(...) kdj_j(...)，参数可省略(9,3,3)\n  boll_upper(N,K) boll_mid(N) boll_lower(N,K)，参数可省略(20,2)\n  cross_above(a,b) / cross(a,b) a 上穿 b    cross_below(a,b) a 下穿 b\n  abs(x) max(a,b) min(a,b)\n运算符：+ - * /  > >= < <= == !=  and or not（也可用 & |），可加括号",
+  "max_len": 600,
+  "max_nodes": 300,
+  "max_window": 2000
+ },
+ "rl": {
+  "default_preset": "steady",
+  "presets": [
+   {
+    "id": "steady",
+    "title": "淡定猴（默认）",
+    "summary": "和少动猴一样训练时把手续费和滑点按 8 倍算、逼它少买卖；但持仓亏损超过 4% 也不加倍罚，不急着割肉。",
+    "lesson": "第二次调奖惩挑出来的：在 16 只从没用过的股票上检验，测试期夏普比率 0.42，少动猴 0.32，买入持有 0.75。4% 的红线对股票太紧，平常的波动就会碰到，卖了又得买回来；去掉它多数年份更好，只在 2022 年那样一路下跌时稍差。",
+    "realized": false,
+    "default": true,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 1.0,
+     "red_mult": 1.0,
+     "cost_mult": 8.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   },
+   {
+    "id": "calm",
+    "title": "少动猴",
+    "summary": "和赛博猴一样每天按账户涨跌给奖惩、持仓亏损超过 4% 还不卖再亏加倍罚；但训练时把手续费和滑点按 8 倍算，逼它少买卖。",
+    "lesson": "第一次调奖惩挑出来的：22 只股票三年的测试期里，交易从 100 多笔降到 10 笔左右，手续费从初始资金的一成多降到 0.3%，夏普比率从 0.1 左右升到 0.3 多。跟随机猴子比只是一半对一半——省下的是手续费，不是学会了择时。",
+    "realized": false,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 1.0,
+     "red_mult": 2.0,
+     "cost_mult": 8.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   },
+   {
+    "id": "cyber",
+    "title": "赛博猴（视频版）",
+    "summary": "每天按账户涨跌给奖惩（赚 1% 奖 1 分，亏 1% 罚 1 分），买卖扣手续费和滑点；持仓亏损超过 4% 还不卖，再亏就加倍罚。",
+    "lesson": "视频最后的改法：每天盯住真实盈亏、算上交易成本、回撤超线重罚。实测它买卖太勤，三年测试期平均交易 100 多笔，看看手续费。",
+    "realized": false,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 1.0,
+     "red_mult": 2.0,
+     "cost_mult": 1.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   },
+   {
+    "id": "champion",
+    "title": "验证期冠军",
+    "summary": "亏 1% 罚 2 分（赚 1% 奖 1 分），不设红线；买卖按 8 倍成本罚；空仓时股票涨了也罚（涨 1% 罚 0.5 分）；看得更远（0.98）。",
+    "lesson": "调参过拟合的样子：96 组奖惩里按验证期挑出的第一名。验证期那几年多在下跌，它学会了少买，占了便宜；测试期多数在涨，22 只股票里有 14 只它一股没买。看看持仓时间和同期买入持有。",
+    "realized": false,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 2.0,
+     "red_mult": 1.0,
+     "cost_mult": 8.0,
+     "risk": 0.0,
+     "miss": 0.5,
+     "gamma": 0.98
+    }
+   },
+   {
+    "id": "realized",
+    "title": "只在卖出时结算",
+    "summary": "卖出时这笔交易赚了奖 1 根香蕉、亏了电 1 下；没卖出去的浮亏不算。",
+    "lesson": "视频里被钻了空子的旧规则：猴子会学成赚一点就跑、亏了死扛（奖励作弊）。看看亏损的交易是不是拿得比赚钱的久。",
+    "realized": true,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 1.0,
+     "red_mult": 1.0,
+     "cost_mult": 1.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   },
+   {
+    "id": "free",
+    "title": "不计交易成本",
+    "summary": "每天按账户涨跌给奖惩，但训练时假装买卖不花钱。",
+    "lesson": "视频里狂拍按钮的那只：训练时不算手续费，检验时按真实费用一扣就露馅。看看交易次数和手续费。",
+    "realized": false,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 1.0,
+     "red_mult": 1.0,
+     "cost_mult": 0.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   },
+   {
+    "id": "scared",
+    "title": "亏损重罚",
+    "summary": "每天按账户涨跌给奖惩，但亏 1% 的惩罚是赚 1% 奖励的 10 倍。",
+    "lesson": "视频里第 300 天的那只：罚得太狠，干脆不买，空仓收益 0%。看看持仓时间。",
+    "realized": false,
+    "default": false,
+    "reward": {
+     "sharpe": 0.0,
+     "loss_mult": 10.0,
+     "red_mult": 1.0,
+     "cost_mult": 1.0,
+     "risk": 0.0,
+     "miss": 0.0,
+     "gamma": 0.9
+    }
+   }
+  ],
+  "custom": {
+   "id": "custom",
+   "title": "自定义奖惩",
+   "lesson": "自己调的奖惩规则。看测试期（猴子没见过的行情）有没有比默认方案、买入持有和随机猴子好；在一只股票上反复调出来的好结果，很可能只是碰巧。",
+   "knobs": [
+    {
+     "key": "sharpe",
+     "name": "奖惩依据",
+     "min": 0.0,
+     "max": 1.0,
+     "step": 1.0,
+     "choices": [
+      [
+       0.0,
+       "账户涨跌"
+      ],
+      [
+       1.0,
+       "夏普比率的变化"
+      ]
+     ],
+     "help": "账户涨跌：赚 1% 奖 1 分。夏普比率的变化：每天看这一天让账户的夏普比率（收益 ÷ 波动）变好还是变差，就是视频里说的「把奖励改成长期夏普」。其它旋钮在两种依据下都起作用。"
+    },
+    {
+     "key": "loss_mult",
+     "name": "亏损惩罚",
+     "min": 0.5,
+     "max": 20.0,
+     "step": 0.05,
+     "help": "亏 1% 罚几分（赚 1% 奖 1 分）。大于 1 就是更怕亏，太大会干脆不买。"
+    },
+    {
+     "key": "red_mult",
+     "name": "红线加罚",
+     "min": 1.0,
+     "max": 10.0,
+     "step": 0.5,
+     "help": "持仓亏损超过 4% 还不卖，再亏时惩罚再乘几倍；1 表示不加罚。"
+    },
+    {
+     "key": "cost_mult",
+     "name": "成本倍数",
+     "min": 0.0,
+     "max": 20.0,
+     "step": 0.5,
+     "help": "训练时把手续费和滑点按几倍算，越大越不爱买卖；0 表示假装不花钱。检验时一律按真实费用。"
+    },
+    {
+     "key": "risk",
+     "name": "波动惩罚",
+     "min": 0.0,
+     "max": 20.0,
+     "step": 0.5,
+     "help": "持仓时每天再按涨跌幅的平方扣分，越大越怕大起大落；0 表示不罚。"
+    },
+    {
+     "key": "miss",
+     "name": "踏空惩罚",
+     "min": 0.0,
+     "max": 2.0,
+     "step": 0.05,
+     "help": "空仓时股票涨了，涨 1% 罚几分。越大越怕错过上涨，太大就会一直拿着。"
+    },
+    {
+     "key": "gamma",
+     "name": "眼光长短",
+     "min": 0.0,
+     "max": 0.99,
+     "step": 0.01,
+     "help": "对以后的奖惩看重多少：0 只看下一天，越接近 1 看得越远。"
+    }
+   ]
+  }
+ }
+}

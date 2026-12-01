@@ -39,6 +39,12 @@ xcrun simctl install "iPhone 16" ios/build/Build/Products/Release-iphonesimulato
 .venv/bin/python ios/fixtures.py expect
 ```
 
+和电脑版共用的数据表（策略说明和参数、强化学习方案等）由 Python 版导出成 `KanpanCore/Sources/KanpanCore/Resources/shared.json`，改了这些数据要重新导出：
+
+```bash
+.venv/bin/python ios/shared_data.py export
+```
+
 重新录数据源的原始返回（联网，会改变期望结果；腾讯的复权接口取得太密会被限流一小时，别频繁录）：
 
 ```bash

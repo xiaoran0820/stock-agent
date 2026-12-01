@@ -77,6 +77,54 @@ struct Params {
         }
     }
 
+    /// 小数参数（数或数字写法的字符串）；optional 为真时 null 和缺省都是 nil。
+    mutating func float(_ name: String, default fallback: Double?, optional: Bool = false) -> Double? {
+        let raw: JSON?
+        if let body { raw = body[name] } else { raw = query(name).map(JSON.string) }
+        guard let raw else { return fallback }
+        if case .null = raw {
+            if optional { return nil }
+            bad.insert(name)
+            return fallback
+        }
+        if case .bool = raw {
+            bad.insert(name)
+            return fallback
+        }
+        guard let v = Py.float(raw), v.isFinite else {
+            bad.insert(name)
+            return fallback
+        }
+        return v
+    }
+
+    /// 对象参数（请求体里）；optional 为真时 null 是 nil。
+    mutating func object(_ name: String, required: Bool = false, optional: Bool = false) -> JSONObject? {
+        guard let raw = body?[name] else {
+            if required { bad.insert(name) }
+            return nil
+        }
+        if case let .object(o) = raw { return o }
+        if case .null = raw, optional { return nil }
+        bad.insert(name)
+        return nil
+    }
+
+    /// 数组参数（请求体里），最多 maxItems 项。
+    mutating func array(_ name: String, maxItems: Int? = nil) -> [JSON]? {
+        guard let raw = body?[name] else {
+            bad.insert(name)
+            return nil
+        }
+        guard case let .array(a) = raw, maxItems.map({ a.count <= $0 }) ?? true else {
+            bad.insert(name)
+            return nil
+        }
+        return a
+    }
+
+    mutating func markBad(_ name: String) { bad.insert(name) }
+
     func check() throws {
         if !bad.isEmpty { throw APIError(422, "请求参数不正确：" + bad.sorted().joined(separator: "、")) }
     }

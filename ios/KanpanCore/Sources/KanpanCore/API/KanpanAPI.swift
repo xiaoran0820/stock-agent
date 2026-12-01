@@ -47,6 +47,10 @@ final class KanpanAPI {
             return .error(error.message, status: 502)
         } catch let error as SymbolError {
             return .error(error.message, status: 400)
+        } catch let error as BacktestError {
+            return .error(error.message, status: 400)
+        } catch let error as StrategyError {
+            return .error(error.message, status: 400)
         } catch {
             return .error("服务内部出错（\(type(of: error))）", status: 500)
         }
@@ -58,10 +62,7 @@ final class KanpanAPI {
     static let pending: [(String, String, String)] = [
         ("GET", "/api/ai", "AI 接口设置"), ("PUT", "/api/ai", "AI 接口设置"), ("DELETE", "/api/ai", "AI 接口设置"),
         ("POST", "/api/ai/models", "读取模型列表"),
-        ("GET", "/api/strategies", "回测"), ("POST", "/api/backtest", "回测"),
-        ("POST", "/api/backtest/compare", "策略对比"), ("POST", "/api/backtest/optimize", "参数寻优"),
         ("POST", "/api/backtest/rl", "强化学习实验"),
-        ("GET", "/api/artifacts", "回测记录"), ("GET", "/api/artifacts/{aid}", "回测记录"),
         ("GET", "/api/conversations", "AI 对话"), ("POST", "/api/conversations", "AI 对话"),
         ("GET", "/api/conversations/{cid}", "AI 对话"), ("DELETE", "/api/conversations/{cid}", "AI 对话"),
         ("POST", "/api/conversations/{cid}/messages", "AI 对话"), ("POST", "/api/conversations/{cid}/stop", "AI 对话"),
@@ -82,6 +83,7 @@ final class KanpanAPI {
         router.post("/api/logout") { _, _ in .json(["ok": true]) }
 
         registerMarketRoutes()
+        registerBacktestRoutes()
 
         for (method, pattern, feature) in KanpanAPI.pending {
             router.add([method], pattern) { _, _ in

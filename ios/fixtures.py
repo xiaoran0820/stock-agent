@@ -111,14 +111,15 @@ class FrozenClock:
     @contextlib.contextmanager
     def active(self):
         from stockagent import markets
+        from stockagent.backtest import runner
         from stockagent.data import service
         from stockagent.server import app as app_module
-        saved = (markets.datetime, service.datetime, app_module.datetime)
-        markets.datetime = service.datetime = app_module.datetime = self.cls
+        saved = (markets.datetime, service.datetime, app_module.datetime, runner.datetime)
+        markets.datetime = service.datetime = app_module.datetime = runner.datetime = self.cls
         try:
             yield
         finally:
-            markets.datetime, service.datetime, app_module.datetime = saved
+            markets.datetime, service.datetime, app_module.datetime, runner.datetime = saved
 
 
 @contextlib.contextmanager
@@ -206,6 +207,222 @@ STAGE1_SCENARIOS: dict[str, list[tuple]] = {
 }
 
 
+def normalize_ids(value):
+    """结果记录的编号是随机的、创建时间是当时的：对照时换成固定的占位。Swift 测试做同样的替换。"""
+    if isinstance(value, dict):
+        return {k: ("<id>" if k == "id" and isinstance(v, str) else 0 if k == "created_at" else normalize_ids(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [normalize_ids(v) for v in value]
+    return value
+
+
+CUSTOM_RULE = {"buy_when": "cross_above(ma(close, 5), ma(close, 20)) and volume > 0.5 * ma(volume, 20)",
+               "sell_when": "close < ma(close, 20) or rsi(14) > 80"}
+
+# 用阶段 1 录好的茅台日线（整段历史都录了）走一遍回测接口；会存结果记录，{last_id} 换成上一步返回的编号
+STAGE2_SCENARIOS: dict[str, list[tuple]] = {
+    "strategies": [("GET", "/api/strategies")],
+    "backtest": [
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "ma_cross"}),
+        ("GET", "/api/artifacts/{last_id}"),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "macd", "params": {"above_zero": True},
+                                   "start": "2020-01-01", "stop_loss_pct": 8, "trailing_stop_pct": 12}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "grid", "start": "2023-01-01",
+                                   "initial_capital": 500000, "execution": "close"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "custom", "params": CUSTOM_RULE,
+                                   "start": "2018-01-01", "end": "2024-06-30"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "rsi",
+                                   "params": {"period": 6, "buy_below": 25, "sell_above": 75},
+                                   "take_profit_pct": 15, "commission_rate_pct": 0.01, "slippage_pct": 0.1,
+                                   "label": "RSI 反弹"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "buy_hold", "start": "2010-01-01",
+                                   "initial_capital": 10000}),
+        ("GET", "/api/artifacts"),
+        ("GET", "/api/artifacts?kind=backtest&limit=2"),
+        ("GET", "/api/artifacts/nope"),
+    ],
+    "compare": [
+        ("POST", "/api/backtest/compare", {"symbols": ["600519"], "variants": [
+            {"strategy": "buy_hold"}, {"strategy": "ma_cross", "params": {"fast": 10, "slow": 60}},
+            {"strategy": "bollinger", "label": "布林回归", "stop_loss_pct": 6}, {"strategy": "bogus"}],
+            "start": "2021-01-01"}),
+        ("POST", "/api/backtest/compare", {"symbols": ["600519"], "variants": [{"strategy": "ma_trend"},
+                                                                               {"strategy": "donchian"}]}),
+    ],
+    "optimize": [
+        ("POST", "/api/backtest/optimize", {"symbol": "600519", "strategy": "ma_cross",
+                                            "grid": {"fast": [3, 5, 10, 30], "slow": [20, 30, 60]},
+                                            "start": "2019-01-01"}),
+        ("POST", "/api/backtest/optimize", {"symbol": "600519", "strategy": "rsi", "objective": "calmar",
+                                            "grid": {"buy_below": [20, 30], "sell_above": [70, 80]},
+                                            "fixed_params": {"period": 6}, "train_ratio": 0.6, "top_n": 3}),
+    ],
+    "backtest_errors": [
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "nope"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "ma_cross", "params": {"fast": 50, "slow": 20}}),
+        ("POST", "/api/backtest", {"symbol": "600519", "initial_capital": 10}),
+        ("POST", "/api/backtest", {"symbol": "600519", "execution": "now"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "stop_loss_pct": 500}),
+        ("POST", "/api/backtest", {"symbol": "600519", "start": "2030-01-01", "end": "2029-01-01"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "start": "not-a-date"}),
+        ("POST", "/api/backtest", {"strategy": "ma_cross"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "slippage_pct": "abc"}),
+        ("POST", "/api/backtest", {"symbol": "600519", "strategy": "custom", "params": {"buy_when": "close > 1"}}),
+        ("POST", "/api/backtest/compare", {"symbols": [], "variants": [{"strategy": "buy_hold"}]}),
+        ("POST", "/api/backtest/optimize", {"symbol": "600519", "strategy": "ma_cross", "grid": {}}),
+        ("POST", "/api/backtest/optimize", {"symbol": "600519", "strategy": "ma_cross", "objective": "x",
+                                            "grid": {"fast": [5]}}),
+    ],
+}
+
+
+def offline_frame():
+    """和 tests/conftest.py 的 random_frame 一样造一段 420 根的行情（不联网）。"""
+    from tests.conftest import make_frame
+    rng = np.random.default_rng(7)
+    n = 420
+    close = 50 * np.exp(np.cumsum(rng.normal(0.0004, 0.02, n)))
+    open_ = close * (1 + rng.normal(0, 0.004, n))
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.006, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.006, n)))
+    df = make_frame(close, open_, high, low)
+    df["volume"] = rng.uniform(5e5, 5e6, n)
+    # 造几天涨跌停，让涨跌停顺延也有用例
+    for i, flag in ((150, "up_open"), (151, "up_close"), (230, "dn_open"), (231, "dn_close"), (300, "dn_close")):
+        df.loc[i, flag] = True
+    df.loc[300, "high"] = df.loc[300, "low"]          # 一字跌停
+    return df
+
+
+OFFLINE_EVENTS = [{"date": "2024-06-03", "ratio": 0.98, "text": "10派5元"}]
+
+
+@contextlib.contextmanager
+def offline_runner(df):
+    from stockagent.backtest import runner
+    from stockagent.data.service import History
+    from stockagent.markets import parse_symbol
+    sym = parse_symbol("600000")
+    hist = History(sym, df, "total_return", "", OFFLINE_EVENTS)
+    saved = (runner.ds.resolve, runner.ds.get_history, runner.ds.get_quote)
+    runner.ds.resolve = lambda s: sym
+    runner.ds.get_history = lambda *a, **k: hist
+    runner.ds.get_quote = lambda s: {"name": "测试股份", "lot_size": 100}
+    try:
+        yield
+    finally:
+        runner.ds.resolve, runner.ds.get_history, runner.ds.get_quote = saved
+
+
+def backtest_cases() -> dict:
+    """不联网的回测素材：合成行情上跑每种策略和各种设置、参数校验、表达式、对比、寻优。"""
+    from stockagent.backtest import expr, runner
+    from stockagent.backtest.strategies import STRATEGIES, StrategyError, describe, normalize_params, warmup_bars
+    df = offline_frame()
+    d100 = df["date"].iloc[100].date().isoformat()
+    frame = {"dates": [d.strftime("%Y-%m-%d") for d in df["date"]],
+             **{k: clean(df[k].tolist()) for k in ("open", "high", "low", "close", "volume", "factor")},
+             **{k: [bool(x) for x in df[k]] for k in ("up_open", "dn_open", "up_close", "dn_close")}}
+    specs = [
+        {"strategy": "buy_hold", "start": d100},
+        {"strategy": "buy_hold", "start": d100, "initial_capital": 1000},
+        {"strategy": "buy_hold"},
+        {"strategy": "ma_cross", "params": {"fast": 5, "slow": 20}, "start": d100},
+        {"strategy": "ma_cross", "params": {"fast": 10, "slow": 30, "ma_type": "ema"}, "start": d100, "execution": "close"},
+        {"strategy": "ma_trend", "start": d100, "stop_loss_pct": 5},
+        {"strategy": "macd", "params": {"above_zero": True}, "start": d100, "trailing_stop_pct": 8},
+        {"strategy": "rsi", "params": {"period": 6, "buy_below": 25, "sell_above": 75}, "start": d100, "take_profit_pct": 10},
+        {"strategy": "kdj", "params": {"buy_below": 30}, "start": d100},
+        {"strategy": "kdj", "start": d100, "stop_loss_pct": 3, "take_profit_pct": 6, "trailing_stop_pct": 4},
+        {"strategy": "bollinger", "start": d100},
+        {"strategy": "bollinger", "params": {"mode": "breakout", "k": 1.5, "period": 30}, "start": d100},
+        {"strategy": "bollinger", "params": {"exit_at": "upper"}, "start": d100, "execution": "close"},
+        {"strategy": "donchian", "start": d100, "slippage_pct": 0.2},
+        {"strategy": "momentum", "params": {"lookback": 20, "threshold_pct": 2}, "start": d100},
+        {"strategy": "grid", "params": {"step_pct": 3, "levels": 5}, "start": d100, "initial_capital": 300000},
+        {"strategy": "custom", "params": CUSTOM_RULE, "start": d100, "commission_rate_pct": 0.01},
+        {"strategy": "custom", "params": {"buy_when": "0.95 * hhv(high, 60) < close <= hhv(high, 60)",
+                                          "sell_when": "not (close > boll_lower(20, 2)) & (macd_hist() < 0)"},
+         "start": d100, "label": "突破"},
+        {"strategy": "ma_cross", "start": d100, "end": "2024-12-31"},
+        {"strategy": "nope"}, {"strategy": "ma_cross", "params": {"fast": 50, "slow": 20}},
+        {"strategy": "ma_cross", "initial_capital": 10}, {"strategy": "ma_cross", "execution": "now"},
+        {"strategy": "ma_cross", "stop_loss_pct": 500}, {"strategy": "ma_cross", "start": "2030-01-01", "end": "2029-01-01"},
+        {"strategy": "ma_cross", "start": "not-a-date"}, {"strategy": "ma_cross", "slippage_pct": 9},
+        {"strategy": "ma_cross", "commission_rate_pct": 5},
+        {"strategy": "custom", "params": {"buy_when": "close > ma(close, 0)", "sell_when": "close < 1"}},
+    ]
+    backtests = []
+    with offline_runner(df):
+        for spec in specs:
+            try:
+                result = runner.run_backtest(runner.BacktestSpec("600000", **spec))
+                backtests.append({"spec": spec, "result": clean(result)})
+            except runner.BacktestError as exc:
+                backtests.append({"spec": spec, "error": str(exc)})
+        start = d100
+        compare = clean(runner.compare(["600000"], [{"strategy": "buy_hold"}, {"strategy": "ma_cross", "params": {"fast": 5, "slow": 20}},
+                                                     {"strategy": "rsi", "label": "RSI 反弹"}, {"strategy": "bogus"},
+                                                     {"strategy": "macd", "foo": 1}],
+                                       {"start": start}))
+        compare_no_bh = clean(runner.compare(["600000"], [{"strategy": "ma_cross"}, {"strategy": "macd"}], {"start": start}))
+        optimize = clean(runner.optimize("600000", "ma_cross", {"fast": [3, 5, 10, 30], "slow": [20, 30]},
+                                         common={"start": start}))
+        optimize_rsi = clean(runner.optimize("600000", "rsi", {"buy_below": [20, 25, 30], "sell_above": [70, 80]},
+                                             fixed_params={"period": 10}, objective="return", train_ratio=0.5, top_n=4,
+                                             common={"start": start, "stop_loss_pct": 5}))
+    params_cases = []
+    for name, params in [("ma_cross", {"fast": "10"}), ("macd", {"above_zero": "true"}), ("macd", {"above_zero": 0}),
+                         ("ma_cross", {"fast": 1}), ("ma_cross", {"fast": 5.5}), ("ma_cross", {"nope": 3, "x": 1}),
+                         ("ma_cross", {"ma_type": "wma"}), ("ma_cross", {"slow": 9999}), ("no_such_strategy", {}),
+                         ("custom", {"buy_when": "close > 1"}), ("rsi", {"buy_below": "abc"}), ("rsi", {"buy_below": None}),
+                         ("rsi", {"buy_below": True}), ("bollinger", {"k": "1.5", "mode": "BREAKOUT"}),
+                         ("grid", {"levels": 20.0, "step_pct": 0.5}), ("buy_hold", {"x": 1}), ("momentum", {"threshold_pct": -50}),
+                         ("ma_cross", {"ma_type": None}), ("kdj", {"buy_below": "inf"})]:
+        try:
+            out = normalize_params(name, params)
+            params_cases.append({"name": name, "params": params, "output": out, "warmup": warmup_bars(name, out),
+                                 "describe": describe(name, out)})
+        except StrategyError as exc:
+            params_cases.append({"name": name, "params": params, "error": str(exc)})
+    for name in STRATEGIES:
+        p = normalize_params(name, CUSTOM_RULE if name == "custom" else {})
+        params_cases.append({"name": name, "params": None, "output": p, "warmup": warmup_bars(name, p),
+                             "describe": describe(name, p)})
+    expressions = []
+    for text in ["close > ma(close, 20)", "MA(C,5) > MA(C,20) and V > 1.5*MA(V,20)",
+                 "cross(ema(close,12), ema(close,26)) or rsi(6) < 20",
+                 "not (close < boll_lower(20, 2)) & (macd_hist() > 0)", "low <= llv(low, 20) || kdj_j() < 0",
+                 "0.95 * hhv(high, 60) < close <= hhv(high, 60)",
+                 "abs(pct_change(close, 5)) > 0.03 and max(open, close) > ref(close, 1)",
+                 "close > ma(close，20）", "rsi(close, 9) > 50 and atr(14) < 2 * std(close, 20)",
+                 "kdj_k(9, 3, 3) > kdj_d() and macd_dif(5, 35) > macd_dea(5, 35, 5)", "close / ref(close, 1) - 1 > 0.01",
+                 "min(close, 50) == close", "boll_upper(10, 1.5) - boll_mid(10) > 2 and close > lowest(low, 5) * 1.02",
+                 "true", "1 < 2 and close > 0", "(close > 50) * 2 > 1", "-close < -50", "close != close + 0",
+                 "close > hhv(high, 2000)",
+                 "__import__('os').system('id')", "close.__class__", "close[0] > 1", "(lambda: 1)()", "open('x')",
+                 "[c for c in close]", "close > 'abc'", "close ** 2 > 1", "ma(close, 0) > 1", "ma(close, 99999) > 1",
+                 "ma(close, 2.5) > 1", "ref(close, -1) > close", "foo(close) > 1", "bar > 1", "ma(close) > 1",
+                 "close + 1", "ma(close, n=5) > 1", "close > 1; import os", "", "1 +", "close > 1 if True else close < 1",
+                 "close > 1 and " * 80 + "close > 1", "close > 1 / 0", "close in [1, 2]", "close % 2 > 1",
+                 "macd_dif(26, 12) > 0", "cross(1, 2)", "rsi(close) > 1", "ma(1, 5) > 1", "boll_upper(20, close) > 1",
+                 "close > None", "(close > 1, close < 2)", "{1: 2}", "close >> 1 > 0", "ma(close, True) > 1",
+                 "close > 1 and (close < 2", "close > 1)", "收盘价 > 1", "close > 0x10", "close > 1_000",
+                 "close > 1e1 and close < 1e5", "close > .5", "close > 1j"]:
+        try:
+            value = expr.evaluate(text, df)
+            expressions.append({"text": text, "bits": "".join("1" if x else "0" for x in value)})
+        except expr.ExprError as exc:
+            expressions.append({"text": text, "error": str(exc)})
+    windows = [{"text": t, "max_window": expr.max_window(t)} for t in
+               ["ma(close, 5) > ma(close, 120) and rsi(14) < 30", "close > 1", "ref(close, -1) > 0.5",
+                "ma(close, 20.0) > 1.5", "hhv(high, 2500) > 1"]]
+    return {"frame": frame, "events": OFFLINE_EVENTS, "backtests": backtests, "compare": compare,
+            "compare_no_buy_hold": compare_no_bh, "optimize": optimize, "optimize_rsi": optimize_rsi,
+            "params": clean(params_cases), "expressions": expressions, "windows": windows}
+
+
 def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
     """在全新的服务上跑每个场景，返回 {场景: [{请求, 状态码, 返回}]}。"""
     from fastapi.testclient import TestClient
@@ -221,13 +438,17 @@ def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
                                 environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
             with TestClient(create_app(settings), base_url="http://127.0.0.1:37415", client=("127.0.0.1", 50000)) as client:
                 results = []
+                last_id = ""
                 for step in steps:
                     method, path = step[0], step[1]
                     body = step[2] if len(step) > 2 else None
                     headers = {} if method == "GET" else {"X-Requested-With": "stockagent"}
-                    resp = client.request(method, path, json=body, headers=headers)
+                    resp = client.request(method, path.replace("{last_id}", last_id), json=body, headers=headers)
+                    data = resp.json()
+                    if isinstance(data, dict) and isinstance(data.get("id"), str):
+                        last_id = data["id"]
                     results.append({"method": method, "path": path, "body": body, "status": resp.status_code,
-                                    "response": resp.json()})
+                                    "response": normalize_ids(data)})
                 out[name] = results
     return out
 
@@ -492,7 +713,7 @@ def expected_path(name: str) -> Path:
     return FIXTURES / "expected" / f"{name}.json"
 
 
-COMPACT = {"numerics", "adjust", "indicators", "resample"}      # 几乎全是数字，不缩进，省地方
+COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2"}      # 几乎全是数字，不缩进，省地方
 
 
 def write_json(path: Path, data) -> None:
@@ -515,6 +736,11 @@ def compute_all() -> dict[str, object]:
     with network(replay), no_waiting(), FrozenClock(moment).active():
         scenarios = run_scenarios(STAGE1_SCENARIOS)
     out["stage1"] = {"now": recording["now"], "scenarios": scenarios, "missing_requests": sorted(set(replay.missing))}
+    replay2 = Replayer({r["key"]: r for r in recording["responses"]})
+    with network(replay2), no_waiting(), FrozenClock(moment).active():
+        scenarios2 = run_scenarios(STAGE2_SCENARIOS)
+        out["backtest"] = backtest_cases()
+    out["stage2"] = {"now": recording["now"], "scenarios": scenarios2, "missing_requests": sorted(set(replay2.missing))}
     return out
 
 

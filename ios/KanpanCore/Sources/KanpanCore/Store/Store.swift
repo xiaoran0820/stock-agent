@@ -197,3 +197,47 @@ public final class Store {
         try run("DELETE FROM watchlist WHERE symbol=?", [.text(symbol)]) > 0
     }
 }
+
+// MARK: - 回测结果等
+
+extension Store {
+    /// 和 Python 的 secrets.token_urlsafe(8) 一样：8 个随机字节的 base64url（不带 =），11 个字符。
+    public static func newID(_ bytes: Int = 8) -> String {
+        var raw = [UInt8](repeating: 0, count: bytes)
+        for i in raw.indices { raw[i] = UInt8.random(in: 0...255) }
+        return Data(raw).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    /// 存一条结果，只留最近的 maxArtifacts 条。
+    @discardableResult
+    public func saveArtifact(kind: String, title: String, payload: JSONObject) throws -> String {
+        let id = Store.newID()
+        try run("INSERT INTO artifacts VALUES (?,?,?,?,?)",
+                [.text(id), .text(kind), .text(Py.prefix(title, 200)), .real(Date().timeIntervalSince1970),
+                 .text(JSON.object(payload).serialized())])
+        try run("DELETE FROM artifacts WHERE id NOT IN (SELECT id FROM artifacts ORDER BY created_at DESC LIMIT ?)",
+                [.int(Store.maxArtifacts)])
+        return id
+    }
+
+    public func getArtifact(_ id: String) throws -> (id: String, kind: String, title: String, createdAt: JSON, payload: JSON)? {
+        guard let row = try one("SELECT * FROM artifacts WHERE id=?", [.text(id)]) else { return nil }
+        let r = Store.json(row, ["id", "kind", "title", "created_at", "payload"])
+        let payload = (r["payload"]?.stringValue).flatMap { try? JSON.parse($0) } ?? .object([:])
+        return (r["id"]?.stringValue ?? id, r["kind"]?.stringValue ?? "", r["title"]?.stringValue ?? "",
+                r["created_at"] ?? .null, payload)
+    }
+
+    public func listArtifacts(kind: String?, limit: Int) throws -> [JSONObject] {
+        var sql = "SELECT id, kind, title, created_at FROM artifacts"
+        var args: [Value] = []
+        if let kind, !kind.isEmpty {
+            sql += " WHERE kind=?"
+            args.append(.text(kind))
+        }
+        return try all(sql + " ORDER BY created_at DESC LIMIT ?", args + [.int(limit)]).map {
+            Store.json($0, ["id", "kind", "title", "created_at"])
+        }
+    }
+}

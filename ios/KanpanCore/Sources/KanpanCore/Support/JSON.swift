@@ -109,6 +109,18 @@ public extension JSON {
     }
 }
 
+// MARK: - 数组和数
+
+public extension JSON {
+    /// 数组里的数（null 当 NaN）
+    var doubles: [Double] { arrayValue?.map { $0.doubleValue ?? .nan } ?? [] }
+
+    /// 一串数写成数组（NaN、无穷大写成 null）
+    static func doubles(_ values: [Double]) -> JSON {
+        .array(values.map { $0.isNaN || $0.isInfinite ? .null : .double($0) })
+    }
+}
+
 // MARK: - 构造
 
 public extension JSON {

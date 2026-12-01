@@ -179,3 +179,26 @@
 
 - 分时（`/api/minute`）页面没用到，只对照了接口。新闻正文读取（AI 工具用）阶段 4 接到对话里。
 - 港股、美股的复权数据在限流解除后没有再用真实网络看一遍（回放对照里有港股、美股的复权用例，都一致）。
+
+### 2026-12-01 阶段 2：回测
+
+做了什么：
+
+- 共用数据表：`ios/shared_data.py` 从 Python 版导出版本号、11 种内置策略的说明和参数、表达式语法说明、强化学习方案的说明和数值，存成 `KanpanCore/Sources/KanpanCore/Resources/shared.json` 打进 App；`tests/test_ios_shared_data.py` 检查它和 Python 代码一致。
+- `KanpanCore/Backtest`：撮合引擎（`Engine.swift`）、绩效统计（`Metrics.swift`）、策略库（`Strategies.swift`，参数校验的提示一字不差）、自定义条件（`Expr.swift`：自己写了按 Python 语法和优先级解析的解析器，不支持的写法报同样的「不支持的写法：节点名」，求值照 pandas 的规则）、回测入口（`Runner.swift`：单次回测、多策略多股票对比、参数寻优和样本外检验）。存储加了结果记录（最多留 400 条）。接口：`/api/strategies`、`/api/backtest`、`/api/backtest/compare`、`/api/backtest/optimize`、`/api/artifacts`、`/api/artifacts/{id}`，请求体按 pydantic 的规则校验。
+- 和 numpy 对齐的细节：结果里的逐日序列用的是 numpy 的 round（先乘再按一半取偶），和 Python 内置 round 不同，两种都实现了。
+
+怎么验的：
+
+- `swift test` 74 项全过。新增：`test_engine.py` 的 19 个手算样例原样照搬；合成行情（和 `tests/conftest.py` 的 random_frame 一样，另加了几天涨跌停和一字跌停）上 29 个回测（11 种策略、两种成交方式、止损止盈移动止损、滑点、佣金、资金不够一手、各种参数错误）、对比、寻优、32 组参数校验、66 个表达式（结果逐日一致，错误提示一字不差，包括 `(` 没闭合、`)` 多余这类语法错误）；用阶段 1 录好的茅台行情走接口：6 次回测、结果记录的列表和读取、两次对比、两次寻优、13 个错误请求，全部和 Python 版逐项一致。
+- 模拟器里用回测页跑了茅台的双均线回测，结果和提示正常显示；策略列表来自打进 App 的 `shared.json`（第一次打包时资源包里名叫 `Resources` 的文件夹让 iOS 的签名工具报错，改成只复制这一个文件）。
+
+和 Python 版不一样的地方：
+
+- 自定义条件有语法错误时（比如括号没闭合），Python 版在估算预热天数时抛出的 `ExprError` 没被接住，接口回 500，页面只显示「请求失败（500）」；Swift 版回 400 和「表达式语法错误：…」。建议 Python 那边在 `strategies.warmup_bars` 或 `runner.run_backtest` 里把 `ExprError` 转成 `StrategyError`（另行处理，没在这次改）。
+- 极端的非法输入（比如回测参数里传无穷大、对比方案的 params 不是对象）Python 版会回 500，Swift 版回 400 和说明。
+
+还差什么：
+
+- 强化学习的接口还是「还没做」（阶段 3）。
+- 回测结果页的图表、交易明细在手机上的样子留给阶段 5 一起看。

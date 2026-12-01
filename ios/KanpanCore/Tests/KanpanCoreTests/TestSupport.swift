@@ -220,15 +220,6 @@ func XCTAssertJSONClose(_ actual: JSON?, _ expected: JSON?, _ message: String = 
     }
 }
 
-extension JSON {
-    /// 数组里的数（null 是 NaN）
-    var doubles: [Double] { arrayValue?.map { $0.doubleValue ?? .nan } ?? [] }
-
-    static func doubles(_ values: [Double]) -> JSON {
-        .array(values.map { $0.isNaN || $0.isInfinite ? .null : .double($0) })
-    }
-}
-
 /// 回放录好的数据源返回（ios/fixtures.py record 录的）。没录到的请求当作连不上。
 final class ReplayTransport: DataTransport {
     private let responses: [String: JSON]

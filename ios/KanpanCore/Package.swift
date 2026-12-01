@@ -14,7 +14,9 @@ let package = Package(
         .executable(name: "kanpan-serve", targets: ["kanpan-serve"]),
     ],
     targets: [
-        .target(name: "KanpanCore"),
+        // Resources/shared.json：和电脑版共用的数据表（策略说明和参数等），由 ios/shared_data.py 从 Python 版导出
+        // （只复制这一个文件：iOS 的签名工具会把资源包里名叫 Resources 的文件夹当成特殊目录而报错）
+        .target(name: "KanpanCore", resources: [.copy("Resources/shared.json")]),
         .executableTarget(name: "kanpan-serve", dependencies: ["KanpanCore"]),
         .testTarget(name: "KanpanCoreTests", dependencies: ["KanpanCore"]),
     ]

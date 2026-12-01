@@ -85,9 +85,10 @@ final class ServerTests: XCTestCase {
 
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
-        let pending = try RawHTTP.get(port: running.port, "/api/strategies")
+        let pending = try RawHTTP.request(port: running.port, "POST", "/api/backtest/rl", body: "{}",
+                                          headers: ["X-Requested-With: stockagent"])
         XCTAssertEqual(pending.status, 501)
-        XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（回测）")
+        XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（强化学习实验）")
         let withParam = try RawHTTP.request(port: running.port, "DELETE", "/api/conversations/abc",
                                             headers: ["X-Requested-With: stockagent"])
         XCTAssertEqual(withParam.status, 501)
