@@ -1,6 +1,6 @@
 import Foundation
 
-/// 回测的接口（阶段 2），对应 Python 版 server/app.py 的同名接口。请求体的校验照 pydantic 的模型：
+/// 回测和强化学习的接口（阶段 2、3），对应 Python 版 server/app.py 的同名接口。请求体的校验照 pydantic 的模型：
 /// 字段类型不对、缺了必填字段时回 422「请求参数不正确：字段」。
 extension KanpanAPI {
     func registerBacktestRoutes() {
@@ -18,7 +18,7 @@ extension KanpanAPI {
             readCommon(&p, into: &spec)
             spec.label = p.string("label", required: false, maxLength: 40).map(JSON.string) ?? .null
             try p.check()
-            let result = try await Runner.runBacktest(spec, data: data)
+            let result = try await Runner.runBacktest(spec, data: backtestData)
             let title = "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))"
             let id = try store.saveArtifact(kind: "backtest", title: title, payload: result)
             return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
@@ -34,7 +34,7 @@ extension KanpanAPI {
             if let variants, variants.contains(where: { $0.objectValue == nil }) { p.markBad("variants") }
             try p.check()
             let result = try await Runner.compare(symbols!.compactMap { $0.stringValue },
-                                                  variants!.compactMap { $0.objectValue }, common, data: data)
+                                                  variants!.compactMap { $0.objectValue }, common, data: backtestData)
             var names: [String] = []
             for row in result["rows"]?.arrayValue ?? [] {
                 let name = Py.str(row["name"] ?? "")
@@ -60,8 +60,31 @@ extension KanpanAPI {
             try p.check()
             let result = try await Runner.optimize(symbol: symbol!, strategy: strategy!, grid: grid!, fixedParams: fixed,
                                                    objective: objective, trainRatio: trainRatio,
-                                                   topN: max(1, min(topN, 10)), common: common, data: data)
+                                                   topN: max(1, min(topN, 10)), common: common, data: backtestData)
             let id = try store.saveArtifact(kind: "optimize", title: "\(Py.str(result["name"] ?? "")) 参数寻优", payload: result)
+            return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
+        }
+
+        // 强化学习实验：训练几秒，结果和其它回测一样存成可以再打开的记录
+        router.post("/api/backtest/rl") { [unowned self] request, _ in
+            var p = Params(body: try request.jsonBody())
+            var spec = RL.Spec(symbol: p.string("symbol", maxLength: 40) ?? "")
+            spec.preset = .string(p.string("preset", maxLength: 20, default: RL.defaultPresetID)!)
+            spec.reward = p.object("reward", optional: true).map(JSON.object) ?? .null
+            spec.start = p.string("start", required: false).map(JSON.string) ?? .null
+            spec.end = p.string("end", required: false).map(JSON.string) ?? .null
+            spec.trainRatio = .double(p.float("train_ratio", default: 0.7)!)
+            spec.episodes = .int(p.int("episodes", default: 150))
+            spec.monkeys = .int(p.int("monkeys", default: 5))
+            spec.seed = .int(p.int("seed", default: 7))
+            spec.initialCapital = p.float("initial_capital", default: nil, optional: true).map(JSON.double) ?? .null
+            spec.execution = .string(p.string("execution", default: "next_open")!)
+            spec.slippagePct = .double(p.float("slippage_pct", default: 0.05)!)
+            spec.commissionRatePct = p.float("commission_rate_pct", default: nil, optional: true).map(JSON.double) ?? .null
+            try p.check()
+            let result = try await RL.run(spec, data: backtestData)
+            let id = try store.saveArtifact(kind: "rl", title: "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))",
+                                            payload: result)
             return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
         }
 

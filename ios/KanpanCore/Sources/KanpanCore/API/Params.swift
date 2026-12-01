@@ -50,6 +50,7 @@ struct Params {
             guard let raw = body[name] else { return fallback }
             switch raw {
             case let .int(v): parsed = v
+            case let .bool(v): parsed = v ? 1 : 0           // pydantic（1 和 2 都是）把布尔值当 1 / 0
             case let .double(v) where v.rounded() == v && v.isFinite: parsed = Int(v)
             case let .string(s): parsed = Int(Py.strip(s))
             default: parsed = nil
@@ -87,10 +88,7 @@ struct Params {
             bad.insert(name)
             return fallback
         }
-        if case .bool = raw {
-            bad.insert(name)
-            return fallback
-        }
+        if case let .bool(v) = raw { return v ? 1 : 0 }   // pydantic（1 和 2 都是）把布尔值当 1.0 / 0.0
         guard let v = Py.float(raw), v.isFinite else {
             bad.insert(name)
             return fallback

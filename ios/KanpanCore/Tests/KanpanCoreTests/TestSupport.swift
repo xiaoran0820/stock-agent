@@ -257,11 +257,12 @@ final class ReplayTransport: DataTransport {
 }
 
 /// 冻结在录制时刻、数据源换成回放的 Swift 版服务（不联网、不等）。
-func replayService(_ recording: JSON) throws -> (KanpanService, ReplayTransport, TempDir) {
+func replayService(_ recording: JSON, backtestData: BacktestData? = nil) throws -> (KanpanService, ReplayTransport, TempDir) {
     let data = TempDir("kanpan-replay")
     let transport = ReplayTransport(recording)
     var config = KanpanConfig(dataDirectory: data.url, webDirectory: data.url)
     config.transport = transport
+    config.backtestData = backtestData
     let moment = ISO8601DateFormatter().date(from: recording["now"]!.stringValue!)!
     config.clock = { moment }
     config.warmUp = false

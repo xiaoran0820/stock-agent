@@ -7,28 +7,41 @@ final class OfflineData: BacktestData {
     let hist: History
     let clock: () -> Date
 
-    init(_ fixture: JSON, now: Date) {
-        let f = fixture["frame"]!
+    convenience init(_ fixture: JSON, now: Date) {
+        self.init(frame: fixture["frame"]!, events: fixture["events"]!, now: now)
+    }
+
+    /// bars：只用前几根。frame 里没写最高、最低价时（ios/fixtures.py 的 frame_json(derived=True)），
+    /// 和 tests/conftest.py 的 make_frame 一样取开盘收盘的较大、较小者，复权因子全是 1，没有涨跌停。
+    convenience init(frame f: JSON, events: JSON, now: Date, bars: Int? = nil) {
+        let count = bars ?? f["dates"]!.arrayValue!.count
+        func column(_ k: String) -> [Double]? { f[k].map { Array($0.doubles.prefix(count)) } }
+        func flags(_ k: String) -> [Bool] {
+            f[k].map { Array($0.arrayValue!.prefix(count).map { $0.boolValue! }) } ?? [Bool](repeating: false, count: count)
+        }
         var h = History(symbol: Symbol("600000", "SH"))
-        h.dates = f["dates"]!.arrayValue!.map { $0.stringValue! }
-        h.open = f["open"]!.doubles
-        h.high = f["high"]!.doubles
-        h.low = f["low"]!.doubles
-        h.close = f["close"]!.doubles
-        h.volume = f["volume"]!.doubles
-        h.factor = f["factor"]!.doubles
+        h.dates = Array(f["dates"]!.arrayValue!.prefix(count).map { $0.stringValue! })
+        h.open = column("open")!
+        h.close = column("close")!
+        h.high = column("high") ?? zip(h.open, h.close).map { max($0, $1) }
+        h.low = column("low") ?? zip(h.open, h.close).map { min($0, $1) }
+        h.volume = column("volume")!
+        h.factor = column("factor") ?? [Double](repeating: 1, count: count)
         h.rawOpen = zip(h.open, h.factor).map { $0 / $1 }
         h.rawHigh = zip(h.high, h.factor).map { $0 / $1 }
         h.rawLow = zip(h.low, h.factor).map { $0 / $1 }
         h.rawClose = zip(h.close, h.factor).map { $0 / $1 }
-        func flags(_ k: String) -> [Bool] { f[k]!.arrayValue!.map { $0.boolValue! } }
         h.upOpen = flags("up_open")
         h.dnOpen = flags("dn_open")
         h.upClose = flags("up_close")
         h.dnClose = flags("dn_close")
         h.quality = "total_return"
-        h.events = fixture["events"]!.arrayValue!.map { $0.objectValue! }
-        hist = h
+        h.events = events.arrayValue!.map { $0.objectValue! }
+        self.init(hist: h, now: now)
+    }
+
+    init(hist: History, now: Date) {
+        self.hist = hist
         clock = { now }
     }
 

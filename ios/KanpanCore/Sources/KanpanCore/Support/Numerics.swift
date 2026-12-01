@@ -57,6 +57,38 @@ public enum NP {
         return (-0.0 + sorted[n / 2 - 1] + sorted[n / 2]) / 2
     }
 
+    /// numpy 的 quantile（默认的 linear 插值）：排好序后在 (n-1)·q 处线性插值。a 不能有 NaN。
+    public static func quantile(_ a: [Double], _ q: Double) -> Double {
+        quantile(sorted: a.sorted(), q)
+    }
+
+    /// numpy 的 percentile：先把百分数除以 100，再同 quantile。
+    public static func percentile(_ a: [Double], _ p: Double) -> Double {
+        quantile(sorted: a.sorted(), p / 100)
+    }
+
+    /// 已排好序的数组上的 quantile。插值照 numpy 的 _lerp 写：t ≥ 0.5 时从右端点往回算（b - (b-a)·(1-t)），
+    /// 否则从左端点往前算（a + (b-a)·t），结果才和 numpy 逐位一样。
+    public static func quantile(sorted s: [Double], _ q: Double) -> Double {
+        let n = s.count
+        guard n > 0 else { return .nan }
+        let virtual = Double(n - 1) * q
+        var previous = virtual.rounded(.down)
+        var left = 0, right = 0
+        if virtual >= Double(n - 1) {
+            (left, right, previous) = (n - 1, n - 1, -1)        // numpy 这时两边都取最后一个（下标 -1）
+        } else if virtual < 0 {
+            (left, right, previous) = (0, 0, 0)
+        } else {
+            left = Int(previous)
+            right = left + 1
+        }
+        let t = virtual - previous
+        let a = s[left], b = s[right]
+        let diff = b - a
+        return t >= 0.5 ? b - diff * (1 - t) : a + diff * t
+    }
+
     /// numpy 的 cumsum：顺序累加。
     public static func cumsum(_ a: [Double]) -> [Double] {
         var out = [Double](repeating: 0, count: a.count)

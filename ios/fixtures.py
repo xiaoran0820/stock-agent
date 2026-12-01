@@ -299,12 +299,12 @@ OFFLINE_EVENTS = [{"date": "2024-06-03", "ratio": 0.98, "text": "10派5元"}]
 
 
 @contextlib.contextmanager
-def offline_runner(df):
+def offline_runner(df, events=None):
     from stockagent.backtest import runner
     from stockagent.data.service import History
     from stockagent.markets import parse_symbol
     sym = parse_symbol("600000")
-    hist = History(sym, df, "total_return", "", OFFLINE_EVENTS)
+    hist = History(sym, df, "total_return", "", OFFLINE_EVENTS if events is None else events)
     saved = (runner.ds.resolve, runner.ds.get_history, runner.ds.get_quote)
     runner.ds.resolve = lambda s: sym
     runner.ds.get_history = lambda *a, **k: hist
@@ -315,15 +315,29 @@ def offline_runner(df):
         runner.ds.resolve, runner.ds.get_history, runner.ds.get_quote = saved
 
 
+def frame_json(df, derived: bool = False) -> dict:
+    """一段行情写成 JSON（Swift 测试里的 OfflineData 读它）。
+
+    derived：最高、最低价就是开盘收盘的较大、较小者，复权因子全是 1，没有涨跌停（make_frame 的默认值），
+    这几列不写，Swift 那边照样补出来，省地方。"""
+    if derived:
+        assert (df["high"] == np.maximum(df["open"], df["close"])).all() and (df["factor"] == 1).all()
+        assert (df["low"] == np.minimum(df["open"], df["close"])).all()
+        assert not df[["up_open", "dn_open", "up_close", "dn_close"]].to_numpy().any()
+        return {"dates": [d.strftime("%Y-%m-%d") for d in df["date"]],
+                **{k: clean(df[k].tolist()) for k in ("open", "close", "volume")}}
+    return {"dates": [d.strftime("%Y-%m-%d") for d in df["date"]],
+            **{k: clean(df[k].tolist()) for k in ("open", "high", "low", "close", "volume", "factor")},
+            **{k: [bool(x) for x in df[k]] for k in ("up_open", "dn_open", "up_close", "dn_close")}}
+
+
 def backtest_cases() -> dict:
     """不联网的回测素材：合成行情上跑每种策略和各种设置、参数校验、表达式、对比、寻优。"""
     from stockagent.backtest import expr, runner
     from stockagent.backtest.strategies import STRATEGIES, StrategyError, describe, normalize_params, warmup_bars
     df = offline_frame()
     d100 = df["date"].iloc[100].date().isoformat()
-    frame = {"dates": [d.strftime("%Y-%m-%d") for d in df["date"]],
-             **{k: clean(df[k].tolist()) for k in ("open", "high", "low", "close", "volume", "factor")},
-             **{k: [bool(x) for x in df[k]] for k in ("up_open", "dn_open", "up_close", "dn_close")}}
+    frame = frame_json(df)
     specs = [
         {"strategy": "buy_hold", "start": d100},
         {"strategy": "buy_hold", "start": d100, "initial_capital": 1000},
@@ -421,6 +435,161 @@ def backtest_cases() -> dict:
     return {"frame": frame, "events": OFFLINE_EVENTS, "backtests": backtests, "compare": compare,
             "compare_no_buy_hold": compare_no_bh, "optimize": optimize, "optimize_rsi": optimize_rsi,
             "params": clean(params_cases), "expressions": expressions, "windows": windows}
+
+
+# ------------------------------------------------------------ 阶段 3：强化学习 ----
+
+RL_BASE = {"symbol": "600000", "start": "2016-01-01", "end": "2030-01-01"}       # 和 tests/test_rl.py 的 train 一样
+RL_EVENTS = [{"date": "2017-03-01", "ratio": 0.98, "text": "10派5元"},           # 一个在训练期、一个在测试期
+             {"date": "2021-06-01", "ratio": 0.5, "text": "10送10股"}]
+RL_RUNS = [
+    # (行情, 只用前几根, 设置)
+    ("regime", None, {"preset": "cyber", "episodes": 60, "monkeys": 3}),
+    ("walk", None, {"preset": "realized", "episodes": 40, "monkeys": 3}),
+    ("walk", None, {"preset": "scared", "episodes": 30, "monkeys": 2}),
+    ("walk", None, {"preset": "free", "episodes": 30, "monkeys": 3, "execution": "close", "initial_capital": 200000}),
+    ("regime", None, {"preset": "custom", "reward": {"sharpe": 1, "cost_mult": 1}, "episodes": 30, "monkeys": 3}),
+    ("regime", None, {"preset": "custom", "reward": {"loss_mult": 1.25, "cost_mult": 4, "red_mult": 1, "risk": 2,
+                                                     "miss": 0.1, "gamma": 0.95}, "episodes": 30, "monkeys": 1}),
+    ("regime", None, {"preset": "champion", "train_ratio": 0.6, "seed": 123456789, "episodes": 25, "monkeys": 2,
+                      "slippage_pct": 0.1, "commission_rate_pct": 0.02}),
+    ("walk", None, {"start": None, "end": "2027-01-04", "episodes": 20, "monkeys": 1}),      # 不给开始日期：往前 10 年
+    ("regime", 300, {"preset": "cyber"}),
+    ("regime", None, {"preset": "nope"}), ("regime", None, {"preset": ""}), ("regime", None, {"preset": None}),
+    ("regime", None, {"episodes": 5}), ("regime", None, {"monkeys": 16}), ("regime", None, {"train_ratio": 0.95}),
+    ("regime", None, {"seed": -1}), ("regime", None, {"seed": 10 ** 9 + 1}), ("regime", None, {"episodes": 1.5}),
+    ("regime", None, {"episodes": "abc"}), ("regime", None, {"episodes": True}), ("regime", None, {"train_ratio": "x"}),
+    ("regime", None, {"preset": " custom ", "reward": {"nope": 1}}),
+    ("regime", None, {"preset": "custom", "reward": {"loss_mult": "abc"}}),
+    ("regime", None, {"preset": "custom", "reward": {"loss_mult": True}}),
+    ("regime", None, {"preset": "custom", "reward": {"loss_mult": 50}}),
+    ("regime", None, {"preset": "custom", "reward": {"gamma": 1.0}}),
+    ("regime", None, {"preset": "custom", "reward": {"cost_mult": -1}}),
+    ("regime", None, {"preset": "custom", "reward": {"miss": "nan"}}),
+    ("regime", None, {"preset": "custom", "reward": {"risk": None}}),
+    ("regime", None, {"preset": "custom", "reward": [1, 2]}),
+    ("regime", None, {"preset": "custom", "reward": {"sharpe": 0.5}}),
+]
+RL_TRAINS = [
+    # (方案, 自定义旋钮, 成交方式)：单只猴子练 15 轮，比 Q 表和学习曲线
+    ("cyber", None, "next_open"), ("cyber", None, "close"), ("realized", None, "next_open"),
+    ("champion", None, "next_open"), ("custom", {"sharpe": 1}, "next_open"),
+    ("custom", {"risk": 3, "miss": 0.2, "red_mult": 3, "cost_mult": 0}, "next_open"),
+]
+RL_REWARDS = [{}, {"loss_mult": 1.25, "cost_mult": 4, "red_mult": 1, "risk": 2, "miss": 0.1, "gamma": 0.95},
+              {"sharpe": 1}, {"sharpe": 1, "loss_mult": 3}, {"cost_mult": 0}, {"cost_mult": 1, "red_mult": 2.5},
+              {"risk": 0.5}, {"risk": 20}, {"gamma": 0}, {"loss_mult": " 2 "}, {"miss": 2, "gamma": 0.99}]
+
+STAGE3_SCENARIOS = {
+    "rl": [
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "start": "2016-01-01", "preset": "cyber", "episodes": 20,
+                                      "monkeys": 1}),
+        ("GET", "/api/artifacts?kind=rl"),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "preset": "nope"}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "seed": -1}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "preset": "custom", "reward": {"loss_mult": 99}}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "monkeys": True, "train_ratio": True, "preset": "nope"}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "episodes": "abc"}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "episodes": 1.5}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "reward": [1, 2]}),
+        ("POST", "/api/backtest/rl", {}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "train_ratio": "abc"}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "preset": "x" * 21}),
+        ("POST", "/api/backtest/rl", {"symbol": "600000", "preset": None}),
+    ],
+}
+
+
+def rl_frames() -> dict:
+    """tests/test_rl.py 的两段合成行情：涨跌各 60 天交替（学得到东西）、纯随机游走（学不到）。"""
+    from tests.test_rl import regime_frame, walk_frame
+    return {"regime": regime_frame(1), "walk": walk_frame(2)}
+
+
+def rl_env(df, execution: str):
+    """和 rl.run_prepared 一样准备训练环境（照抄那里的几行），给单独比 Q 表用。"""
+    from stockagent.backtest import rl, runner
+    with offline_runner(df, RL_EVENTS):
+        prep = runner._prepare(rl.backtest_spec(rl.RLSpec(**RL_BASE, execution=execution)), rl.WARMUP_BARS)
+    split = rl.split_index(prep, 0.7)
+    horizon = 2 if execution == "next_open" else 1
+    feats = rl._features(prep.hist.df)
+    env, edges = rl._build_env(prep.hist.df, feats, (prep.i0, split - 1), execution,
+                               rl._side_costs(prep.cfg.rules, prep.cfg.slippage))
+    ok = np.isfinite(feats[:, :2]).all(axis=1)
+    ta = next((t for t in range(prep.i0, split) if ok[t]), split)
+    return env, edges, feats, (ta, split - 1 - horizon), (split, prep.i1 - horizon)
+
+
+def rl_cases() -> dict:
+    """不联网的强化学习素材：随机数发生器、分位数、训练环境、单只猴子的 Q 表、完整的训练结果和参数校验。"""
+    from stockagent.backtest import rl
+    from stockagent.backtest.runner import BacktestError
+    frames = rl_frames()
+
+    rngs = []
+    for seed in (0, 1, 7, 7001, 99_998, 2 ** 32 - 1, 2 ** 32, 123_456_789_001, 10 ** 12 + 14, 2 ** 64 - 1):
+        rng = np.random.default_rng(seed)
+        raw = np.random.default_rng(seed).bit_generator.random_raw(3)
+        rngs.append({"seed": str(seed), "raw": [format(int(v), "016x") for v in raw],
+                     "random5": rng.random(5).tolist(), "bits7": rng.integers(0, 2, 7).tolist(),
+                     "random3": rng.random(3).tolist(), "bits4": rng.integers(0, 2, 4).tolist(),
+                     "scalar": float(rng.random())})
+
+    rng = np.random.default_rng(3)
+    quantiles = []
+    for n in (30, 31, 50, 97, 731):
+        x = rng.normal(0, 0.05, n)
+        quantiles.append({"x": x.tolist(), "q": [float(v) for v in np.quantile(x, [1 / 3, 2 / 3])],
+                          "p10": float(np.percentile(x, 10)), "p90": float(np.percentile(x, 90)),
+                          "median": float(np.median(x))})
+    edge_inputs = [[1.0] * 40, [1.0] * 30 + [2.0] * 5, list(range(29)), [None] * 5 + list(range(30)),
+                   [float(i % 7) for i in range(50)]]
+    edges = [{"x": x, "edges": clean(rl._edges(np.array([np.nan if v is None else v for v in x], dtype=float)))}
+             for x in edge_inputs]
+
+    env, env_edges, feats, train_span, test_span = rl_env(frames["regime"], "next_open")
+    rates = rl._rates()
+    sample = list(range(0, rl.RATE_TABLE, 97)) + [rl.RATE_TABLE - 1]
+    environment = {"features_head": clean(feats[:40].tolist()), "features_mid": clean(feats[700:740].tolist()),
+                   "edges": clean(env_edges), "market": env.market, "buy_cost": env.buy_cost,
+                   "sell_cost": env.sell_cost, "exec_px_tail": clean(env.exec_px[-3:]), "ret_tail": clean(env.ret[-3:]),
+                   "train_span": list(train_span), "test_span": list(test_span),
+                   "rates": {"index": sample, "value": [rates[i] for i in sample]}}
+
+    trains = []
+    for preset_id, reward, execution in RL_TRAINS:
+        env, _, _, train_span, test_span = rl_env(frames["regime"], execution)
+        preset = rl.custom_preset(reward) if preset_id == "custom" else rl.PRESETS[preset_id]
+        q, curve = rl._train(env, preset, train_span, 15, 7001, {5, 10, 15}, test_span)
+        trains.append({"preset": preset_id, "reward": reward, "execution": execution, "train_span": list(train_span),
+                       "test_span": list(test_span), "q": q, "curve": [list(c) for c in curve]})
+
+    random_targets = []
+    for seed, exposure, switches in ((3, 0.999, 0.002), (4, 0.5, 0.05), (5, 0.0, 0.0), (6, 0.3, 0.9)):
+        t = rl._random_targets(np.random.default_rng(seed), 40, 5, 34, exposure, switches)
+        random_targets.append({"seed": seed, "exposure": exposure, "switches": switches, "target": t.tolist()})
+
+    rewards = []
+    for reward in RL_REWARDS:
+        p = rl.custom_preset(reward)
+        rewards.append({"reward": reward, "summary": p.summary, "values": rl.knob_values(p)})
+
+    runs = []
+    for frame_name, bars, over in RL_RUNS:
+        spec = {**RL_BASE, **over}
+        df = frames[frame_name] if bars is None else frames[frame_name].iloc[:bars].reset_index(drop=True)
+        case = {"frame": frame_name, "bars": bars, "spec": {k: v for k, v in spec.items()}}
+        with offline_runner(df, RL_EVENTS):
+            try:
+                case["result"] = clean(rl.run(rl.RLSpec(**spec)))
+            except BacktestError as exc:
+                case["error"] = str(exc)
+        runs.append(case)
+    first = next(r["result"] for r in runs if "result" in r)
+    return {"frames": {k: frame_json(v, derived=True) for k, v in frames.items()}, "events": RL_EVENTS, "rng": rngs,
+            "quantiles": quantiles, "edges": edges, "environment": environment, "trains": trains,
+            "random_targets": random_targets, "rewards": rewards, "runs": runs, "summary": clean(rl.summarize(first))}
 
 
 def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
@@ -713,7 +882,7 @@ def expected_path(name: str) -> Path:
     return FIXTURES / "expected" / f"{name}.json"
 
 
-COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2"}      # 几乎全是数字，不缩进，省地方
+COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2", "rl", "stage3"}      # 几乎全是数字，不缩进，省地方
 
 
 def write_json(path: Path, data) -> None:
@@ -741,6 +910,9 @@ def compute_all() -> dict[str, object]:
         scenarios2 = run_scenarios(STAGE2_SCENARIOS)
         out["backtest"] = backtest_cases()
     out["stage2"] = {"now": recording["now"], "scenarios": scenarios2, "missing_requests": sorted(set(replay2.missing))}
+    with FrozenClock(moment).active(), offline_runner(rl_frames()["regime"], RL_EVENTS):
+        out["stage3"] = {"now": recording["now"], "scenarios": run_scenarios(STAGE3_SCENARIOS)}
+    out["rl"] = rl_cases()
     return out
 
 

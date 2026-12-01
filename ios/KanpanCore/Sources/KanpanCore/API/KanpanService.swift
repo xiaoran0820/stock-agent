@@ -20,6 +20,8 @@ public struct KanpanConfig {
     public var transport: DataTransport?
     /// 现在的时刻（测试里冻结）
     public var clock: () -> Date = Date.init
+    /// 回测、强化学习用的行情（测试里换成一段固定的行情；不给就用数据服务）
+    public var backtestData: BacktestData?
     /// 启动时在后台预取首页要用的数据（概览、快讯、自选股行情）
     public var warmUp = true
 

@@ -18,6 +18,9 @@ final class KanpanAPI {
         registerRoutes()
     }
 
+    /// 回测、强化学习用的行情
+    var backtestData: BacktestData { config.backtestData ?? data }
+
     func warmUp() {
         data.warmUp(((try? store.watchlist()) ?? []).compactMap { $0["symbol"]?.stringValue })
     }
@@ -62,7 +65,6 @@ final class KanpanAPI {
     static let pending: [(String, String, String)] = [
         ("GET", "/api/ai", "AI 接口设置"), ("PUT", "/api/ai", "AI 接口设置"), ("DELETE", "/api/ai", "AI 接口设置"),
         ("POST", "/api/ai/models", "读取模型列表"),
-        ("POST", "/api/backtest/rl", "强化学习实验"),
         ("GET", "/api/conversations", "AI 对话"), ("POST", "/api/conversations", "AI 对话"),
         ("GET", "/api/conversations/{cid}", "AI 对话"), ("DELETE", "/api/conversations/{cid}", "AI 对话"),
         ("POST", "/api/conversations/{cid}/messages", "AI 对话"), ("POST", "/api/conversations/{cid}/stop", "AI 对话"),

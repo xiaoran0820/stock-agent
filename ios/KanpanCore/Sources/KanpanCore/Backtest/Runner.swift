@@ -238,8 +238,9 @@ public enum Runner {
     }
 
     /// 把一次撮合的结果整理成网页和工具共用的形状（含逐日净值，供画图）。
+    /// events：区间内的除权除息（不给就是取到的全部，强化学习只给测试期的）。
     static func package(_ prep: Prepared, _ spec: BacktestSpec, _ res: EngineResult, _ m: JSONObject,
-                        _ strategy: JSONObject, _ label: JSON) -> JSONObject {
+                        _ strategy: JSONObject, _ label: JSON, events: [JSONObject]? = nil) -> JSONObject {
         let dd = Metrics.drawdownSeries(res.equity, prep.cfg.initialCapital)
         func rounded(_ a: [Double], _ d: Int) -> JSON { .array(a.map { .double(NP.round($0, d)) }) }
         return [
@@ -250,7 +251,7 @@ public enum Runner {
             "settings": .object(settings(prep, spec)), "metrics": .object(m),
             "yearly": .array(Metrics.yearlyReturns(res.dates, res.equity, res.benchmark, prep.cfg.initialCapital)),
             "trades": .array(res.trades.map(JSON.object)), "fills": .array(res.fills.map(JSON.object)),
-            "fees": .double(res.fees), "events": .array(prep.hist.events.map(JSON.object)),
+            "fees": .double(res.fees), "events": .array((events ?? prep.hist.events).map(JSON.object)),
             "notes": .array(runNotes(prep, res, m).map(JSON.string)),
             "series": [
                 "dates": .array(res.dates.map(JSON.string)), "equity": rounded(res.equity, 2),
