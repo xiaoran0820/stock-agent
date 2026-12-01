@@ -137,7 +137,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="python -m stockagent",
         description="启动看盘助手的网页服务。监听地址、端口、访问口令写在 .env 里（见 .env.example）。")
     parser.add_argument("--open", action="store_true",
-                        help="服务就绪后用默认浏览器打开页面（Windows 的 run.bat 默认带着它）")
+                        help="服务就绪后用默认浏览器打开页面")
     return parser.parse_args(argv)
 
 

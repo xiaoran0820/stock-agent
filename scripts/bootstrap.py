@@ -1,13 +1,12 @@
-"""准备好虚拟环境，再启动看盘助手或运行测试。Windows 的 run.bat 用系统里的 Python 运行它。
+"""准备好虚拟环境，再启动看盘助手或运行测试。Windows 上从源码运行就用它（命令里的 python 换成 py -3）。
 
-    python scripts/bootstrap.py            启动服务（其余参数原样交给 python -m stockagent，比如 --open）
+    python scripts/bootstrap.py --open     启动服务，就绪后打开浏览器（参数原样交给 python -m stockagent）
     python scripts/bootstrap.py test       运行测试（其余参数交给 pytest）
 
 做的事和 run.sh 一样：没有虚拟环境（.venv）就建一个，依赖清单变了（或从没装过）就安装，然后用虚拟环境里的
 Python 运行。另外，虚拟环境坏了（建它的那个 Python 被卸载或升级了，或者是从别的系统拷过来的）会重建。
 
 只用标准库，因为运行它的时候依赖还没装；写法也保持在老版本 Python 能读懂的范围，版本太旧时好把话说清楚。
-给用户看的中文提示都在这里输出，run.bat 里只有英文：cmd.exe 读 UTF-8 的批处理文件会出错。
 """
 
 import hashlib
@@ -90,11 +89,11 @@ def ensure_venv(root):
     return python
 
 
-def install_failed_message():
-    if os.name == "nt":
+def install_failed_message(windows=(os.name == "nt")):
+    if windows:
         steps = ("在项目文件夹的地址栏里输入 cmd 并回车，在打开的窗口里依次运行：\n"
                  "        set PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple\n"
-                 "        run.bat")
+                 "        py -3 scripts\\bootstrap.py --open")
     else:
         steps = ("先运行\n"
                  "        export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple\n"

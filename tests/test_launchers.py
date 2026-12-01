@@ -1,7 +1,5 @@
-"""启动：Windows 的 run.bat 只负责找到 Python，其余交给 scripts/bootstrap.py（在这里能测到）；
+"""启动：scripts/bootstrap.py（Windows 上从源码运行用它，做的事和 run.sh 一样）；
 python -m stockagent 的 --open、端口检查和 Windows 控制台的处理。
-
-run.bat 本身没法在这里运行，只检查它不会被 cmd.exe 读坏（纯 ASCII、CRLF 换行）、引用的文件都在。
 """
 
 from __future__ import annotations
@@ -32,29 +30,13 @@ def load_bootstrap():
 boot = load_bootstrap()
 
 
-# ------------------------------------------------------------------ run.bat ----
-def test_run_bat_stays_ascii_with_crlf_line_endings():
-    raw = (BASE_DIR / "run.bat").read_bytes()
-    raw.decode("ascii")                       # 中文提示在 bootstrap.py 和 no-python.txt 里，不放进批处理文件
-    assert raw.count(b"\n") > 10 and raw.count(b"\n") == raw.count(b"\r\n")
-
-
-def test_run_bat_points_at_files_that_exist():
-    text = (BASE_DIR / "run.bat").read_text(encoding="ascii")
-    for ref in ("scripts\\bootstrap.py", "scripts\\no-python.txt"):
-        assert ref in text
-        assert (BASE_DIR / ref.replace("\\", "/")).is_file()
-    note = (BASE_DIR / "scripts" / "no-python.txt").read_text(encoding="utf-8")
-    assert "python.org" in note and "3.10" in note
-
-
+# -------------------------------------------------------------- bootstrap ----
 def test_bootstrap_source_parses_on_old_pythons():
     """版本太旧时也要能把"请装新版本"说出来，所以 bootstrap.py 不能用新语法写。"""
     import ast
     ast.parse(BOOTSTRAP.read_text(encoding="utf-8"), feature_version=(3, 6))
 
 
-# -------------------------------------------------------------- bootstrap ----
 def test_bootstrap_modes_and_arguments():
     assert boot.parse([]) == ("run", [])
     assert boot.parse(["--open"]) == ("run", ["--open"])
@@ -96,7 +78,7 @@ def run_bootstrap(root, *args, cwd):
 def test_bootstrap_builds_the_venv_installs_once_and_runs_the_app(tmp_path):
     root = make_project(tmp_path)
     first = run_bootstrap(root, "--open", "x", cwd=tmp_path)           # 从别的目录启动也要在项目目录里运行
-    assert first.returncode == 7, first.stdout + first.stderr          # 退出码原样带回来（run.bat 靠它决定要不要暂停）
+    assert first.returncode == 7, first.stdout + first.stderr          # 退出码原样带回来
     assert "创建虚拟环境" in first.stdout and "安装依赖" in first.stdout
     ran = json.loads((root / "ran.json").read_text(encoding="utf-8"))
     assert ran["argv"] == ["--open", "x"]
@@ -116,7 +98,7 @@ def test_bootstrap_builds_the_venv_installs_once_and_runs_the_app(tmp_path):
 
 
 def test_bootstrap_waits_for_the_app_the_windows_way(tmp_path, monkeypatch):
-    """Windows 上不能"换成"子进程，只能等它结束，再把退出码交回给 run.bat。"""
+    """Windows 上不能"换成"子进程，只能等它结束，再把退出码原样交回。"""
     root = make_project(tmp_path)
     monkeypatch.chdir(tmp_path)                                         # launch() 会切到项目目录，测完换回来
     assert boot.main(["--open"], root=root, replace=False) == 7
@@ -134,6 +116,7 @@ def test_bootstrap_reports_a_failed_install_without_a_traceback(tmp_path, capsys
     assert [c[-2:] for c in calls] == [["-r", str(root / "requirements.txt")], ["--upgrade", "pip"],
                                        ["-r", str(root / "requirements.txt")]]   # 失败后升级 pip 再试一次
     assert not (root / ".venv" / ".bootstrap-run").exists()             # 没装成功就不记"装过了"
+    assert "py -3 scripts\\bootstrap.py --open" in boot.install_failed_message(windows=True)   # Windows 上照着重跑哪条命令
 
 
 # -------------------------------------------------------- python -m stockagent ----

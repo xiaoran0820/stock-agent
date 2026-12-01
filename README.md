@@ -11,7 +11,9 @@
 
 ## 快速开始
 
-需要 Python 3.10 或更新的版本（开发和测试用的是 3.13）。
+不想装 Python 的话，直接装电脑版：Mac 和 Windows 的安装包在仓库的 [Releases 页面](https://github.com/xiaoran0820/stock-agent/releases)下载，说明见下面的[安装包](#安装包电脑版和-iphone-版)。
+
+从源码运行需要 Python 3.10 或更新的版本（开发和测试用的是 3.13）。
 
 macOS / Linux：
 
@@ -19,7 +21,13 @@ macOS / Linux：
 ./run.sh
 ```
 
-Windows：双击 `run.bat`。启动好之后会自动用浏览器打开页面。那个黑色的命令行窗口要一直开着，关掉它服务就停了。电脑上还没有 Python 的话，窗口里会提示去 <https://www.python.org/downloads/> 下载（推荐 3.13），安装时勾选"Add python.exe to PATH"。（启动脚本在 GitHub 的 Windows 机器上测过；如果在你的电脑上启动不了，按下面"手动启动"的命令来。）
+Windows：先到 <https://www.python.org/downloads/> 下载安装 Python（推荐 3.13，安装时勾选"Add python.exe to PATH"），然后在项目文件夹的地址栏里输入 `cmd` 回车，在打开的窗口里运行：
+
+```
+py -3 scripts\bootstrap.py --open
+```
+
+启动好之后会自动用浏览器打开页面。这个命令行窗口要一直开着，关掉它服务就停了。（这条命令在 GitHub 的 Windows 机器上测过；如果在你的电脑上启动不了，按下面"手动启动"的命令来。）
 
 第一次运行会自动创建虚拟环境并安装依赖，大约 1～2 分钟。看到"看盘助手已启动"后，用浏览器打开 <http://localhost:8000>；想让它启动好后自动打开浏览器，用 `./run.sh --open`。
 
@@ -36,7 +44,7 @@ python3 -m venv .venv
 
 Windows（在项目文件夹的地址栏里输入 `cmd` 回车，打开命令行窗口）：
 
-```bat
+```
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 .venv\Scripts\python -m stockagent --open
@@ -70,7 +78,7 @@ py -3 -m venv .venv
    ```
 
    监听 `0.0.0.0` 时必须设置口令，否则程序拒绝启动。口令请新起一个，不要用你在别处用过的密码。
-2. 重新运行 `./run.sh`（Windows 双击 `run.bat`）。启动信息里会打印一行"手机/其他设备"的地址，形如 `http://192.168.x.x:8000`。macOS 可能弹窗询问是否允许 Python 接受传入连接，选允许；Windows 会弹出"Windows 安全中心"的防火墙提示，勾选"专用网络"后点"允许"。
+2. 重新运行 `./run.sh`（Windows 上关掉原来的命令行窗口，重新运行 `py -3 scripts\bootstrap.py --open`）。启动信息里会打印一行"手机/其他设备"的地址，形如 `http://192.168.x.x:8000`。macOS 可能弹窗询问是否允许 Python 接受传入连接，选允许；Windows 会弹出"Windows 安全中心"的防火墙提示，勾选"专用网络"后点"允许"。
 3. 手机连**同一个 Wi-Fi**，用浏览器打开那个地址，输入口令。
 4. 想要像 App 一样的图标：iPhone / iPad 在 Safari 里点"分享 → 添加到主屏幕"；安卓在 Chrome 菜单里点"添加到主屏幕"。
 
@@ -550,7 +558,7 @@ ant apply
 
 ### 遇到问题
 
-- **启动时报依赖或模块找不到**：删除项目里的 `.venv` 文件夹，重新运行 `./run.sh`（Windows 是 `run.bat`），它会重新安装。把项目文件夹搬到别处之后也建议这样做一次。
+- **启动时报依赖或模块找不到**：删除项目里的 `.venv` 文件夹，重新运行 `./run.sh`（Windows 是 `py -3 scripts\bootstrap.py --open`），它会重新安装。把项目文件夹搬到别处之后也建议这样做一次。
 - **端口被占用或没有权限**：启动时会说明是哪种情况。在 `.env` 里把 `STOCKAGENT_PORT` 改成别的数字，比如 `8010`。Windows 上装了 Hyper-V、WSL 或 Docker 之后，有些端口会被系统保留，也是换一个就行。
 - **Windows 上安装依赖失败**：窗口里会列出常见原因。网络慢可以换成国内的 PyPI 镜像再试；报错里提到 Microsoft Visual C++ 的，是 Python 版本太新、有的依赖还没有现成的安装包，改装 Python 3.13。
 - **手机打不开**：确认手机和电脑在同一个 Wi-Fi，`.env` 里设置了 `STOCKAGENT_HOST=0.0.0.0` 和口令，并且电脑的防火墙允许 Python 接受传入连接。Windows 上还要确认电脑连的这个 Wi-Fi 是"专用网络"：连的是"公用网络"时，防火墙默认挡住别的设备。
@@ -565,7 +573,7 @@ ant apply
 ./run.sh test
 ```
 
-（Windows 是 `run.bat test`。）会装上测试依赖并运行全部测试。测试不访问真实的行情接口，也不访问任何真实的模型服务：回测引擎用手工算好的小样例核对；强化学习用合成行情检验它确实在学、训练时没有用到测试期的数据，调奖惩的工具挑选时也碰不到测试期；对话部分连接本地模拟的服务——`tests/fake_llm.py` 模拟 Anthropic 和 OpenAI 兼容两种接口（包括各家形状不同的模型列表），`tests/fake_anthropic.py` 模拟 Managed Agents。
+（Windows 是 `py -3 scripts\bootstrap.py test`。）会装上测试依赖并运行全部测试。测试不访问真实的行情接口，也不访问任何真实的模型服务：回测引擎用手工算好的小样例核对；强化学习用合成行情检验它确实在学、训练时没有用到测试期的数据，调奖惩的工具挑选时也碰不到测试期；对话部分连接本地模拟的服务——`tests/fake_llm.py` 模拟 Anthropic 和 OpenAI 兼容两种接口（包括各家形状不同的模型列表），`tests/fake_anthropic.py` 模拟 Managed Agents。
 
 想在页面上手工试一遍接入流程（不花钱，不需要真实密钥），可以单独把模拟服务跑起来，再照它打印的地址和测试密钥在设置页里填：
 

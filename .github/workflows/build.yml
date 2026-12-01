@@ -19,9 +19,9 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: 运行测试（同时检查 run.bat 和 scripts/bootstrap.py 在 Windows 上能用）
+      - name: 运行测试（同时检查 scripts/bootstrap.py 在 Windows 上能建好环境）
         shell: cmd
-        run: run.bat test < NUL
+        run: py -3 scripts\bootstrap.py test
 
       - name: 用 PyInstaller 打包
         shell: pwsh
