@@ -1,0 +1,43 @@
+# iPhone 版（Swift，开发中）
+
+后端用 Swift 重写、界面沿用 `stockagent/web` 的 iPhone 版。方案、阶段和进度在 `docs/ios-swift-plan.md`。
+切换完成（阶段 6）之前，装到手机上的仍是 `packaging/ios` 里的 Python 版。
+
+- `KanpanCore/`：Swift 包，全部后端逻辑（本地服务、接口、数据源、回测、强化学习、AI 助手、存储）。只用系统自带的框架，在 Mac 上 `swift test` 就能跑全部测试。`kanpan-serve` 是开发用的命令，在 Mac 上起 Swift 版的服务。
+- `App/`：外壳。铺满全屏的网页视图，打开 App 自己的本地服务（`http://127.0.0.1:37415/`）。这个目录在 Xcode 里是「同步文件夹」，加删文件不用改工程文件。
+- `Kanpan.xcodeproj`：Xcode 工程（不用 XcodeGen，直接提交）。网页文件引用的是仓库里的 `stockagent/web`，打包时整个复制进 App。
+- `Info.plist`：App 的名字、bundle id（`com.kanpanassistant.kanpan`，和 Python 版一样，覆盖安装后数据还在）、启动画面等。
+
+## 常用命令
+
+跑测试：
+
+```bash
+swift test --package-path ios/KanpanCore
+```
+
+在 Mac 上起 Swift 版的服务（数据放在新的临时目录，不碰任何正式数据），浏览器打开它打印的地址：
+
+```bash
+swift run --package-path ios/KanpanCore kanpan-serve --port 8100
+```
+
+编译、装到模拟器（换成自己要用的模拟器）：
+
+```bash
+xcodebuild -project ios/Kanpan.xcodeproj -scheme Kanpan -configuration Release -destination 'platform=iOS Simulator,name=iPhone 16' -derivedDataPath ios/build build
+```
+
+```bash
+xcrun simctl install "iPhone 16" ios/build/Build/Products/Release-iphonesimulator/Kanpan.app && xcrun simctl launch "iPhone 16" com.kanpanassistant.kanpan
+```
+
+量启动耗时：加上环境变量启动，系统日志里「看盘助手启动」开头的几行是从进程启动算起的时间线。
+
+```bash
+SIMCTL_CHILD_KANPAN_LAUNCH_TIMING=1 xcrun simctl launch "iPhone 16" com.kanpanassistant.kanpan
+```
+
+```bash
+xcrun simctl spawn "iPhone 16" log show --last 1m --style compact --predicate 'eventMessage CONTAINS "看盘助手启动"'
+```

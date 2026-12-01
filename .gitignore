@@ -11,3 +11,8 @@ packaging/ios/build/
 packaging/ios/logs/
 packaging/ios/wheels/*.whl
 packaging/desktop/ChineseSimplified.isl
+# iPhone 版（Swift）：SwiftPM 的编译目录、Xcode 的个人设置和编译目录
+ios/KanpanCore/.build/
+ios/KanpanCore/.swiftpm/
+ios/build/
+xcuserdata/

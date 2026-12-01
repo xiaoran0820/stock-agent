@@ -1,0 +1,106 @@
+import Foundation
+
+public enum KanpanInfo {
+    /// 和 Python 版 stockagent/__init__.py 的 __version__ 一致
+    public static let version = "0.1.0"
+    /// 固定端口：页面把主题、涨跌配色存在网页视图的本地存储里，存储按「地址 + 端口」区分，端口一变设置就没了。
+    /// 和 Python 版（embedded.py）用同一个端口，换成 Swift 版后这些设置还在。
+    public static let preferredPort: UInt16 = 37415
+    public static let appName = "看盘助手"
+}
+
+public struct KanpanConfig {
+    /// 自选股、对话、回测记录（stockagent.db）和 AI 设置（ai_api.json）放在这里
+    public var dataDirectory: URL
+    /// 网页文件（stockagent/web）
+    public var webDirectory: URL
+    /// 只对 Claude Managed Agents 有意义，iPhone 上用不到；/api/status 照 Python 版的默认值给
+    public var sessionBudgetUSD: Double = 2.0
+
+    public init(dataDirectory: URL, webDirectory: URL) {
+        self.dataDirectory = dataDirectory
+        self.webDirectory = webDirectory
+    }
+}
+
+/// 整个后端：本地 HTTP 服务加上它后面的接口。App 外壳和 Mac 上的 kanpan-serve 都用它。
+public final class KanpanService {
+    public let config: KanpanConfig
+    private let api: KanpanAPI
+    private let server: HTTPServer
+    private let lock = NSLock()
+    private var currentURL: URL?
+
+    public init(config: KanpanConfig) throws {
+        try FileManager.default.createDirectory(at: config.dataDirectory, withIntermediateDirectories: true)
+        self.config = config
+        let api = KanpanAPI(config: config)
+        self.api = api
+        server = HTTPServer { request in await api.handle(request) }
+    }
+
+    /// 页面地址（http://127.0.0.1:端口/）；服务没在运行时是 nil。
+    public var url: URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentURL
+    }
+
+    /// 监听出错停下了（App 在后台被挂起时，系统可能收回监听的端口）。在内部队列上调用。
+    public var onStopped: ((Error) -> Void)? {
+        get { server.onListenerFailure }
+        set { server.onListenerFailure = newValue }
+    }
+
+    /// 启动服务。先试 preferredPort；被占用（比如 Mac 上开着电脑版，模拟器和 Mac 共用网络）时，
+    /// allowFallback 为真就让系统另给一个空闲端口：页面照常能用，只是这次的显示设置是默认的。
+    /// completion 在内部队列上调用。
+    public func start(preferredPort: UInt16 = KanpanInfo.preferredPort, allowFallback: Bool = true,
+                      completion: @escaping (Result<URL, Error>) -> Void) {
+        server.start(port: preferredPort) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case let .success(port):
+                completion(.success(self.setURL(port: port)))
+            case let .failure(error):
+                guard allowFallback, preferredPort != 0 else {
+                    completion(.failure(error))
+                    return
+                }
+                self.server.start(port: 0) { retry in
+                    completion(retry.map { self.setURL(port: $0) })
+                }
+            }
+        }
+    }
+
+    /// App 回到前台时调：服务还在监听就直接给出地址；被系统收回了就重新开，优先用原来的端口。
+    public func ensureRunning(completion: @escaping (Result<URL, Error>) -> Void) {
+        if server.isListening, let url {
+            completion(.success(url))
+            return
+        }
+        let previous = url.flatMap { UInt16(exactly: $0.port ?? 0) } ?? KanpanInfo.preferredPort
+        start(preferredPort: previous, completion: completion)
+    }
+
+    public func stop() {
+        server.stop()
+        lock.lock()
+        currentURL = nil
+        lock.unlock()
+    }
+
+    /// 不经过网络直接调接口（测试用）。
+    public func handle(_ request: HTTPRequest) async -> HTTPResponse {
+        await api.handle(request)
+    }
+
+    private func setURL(port: UInt16) -> URL {
+        let url = URL(string: "http://127.0.0.1:\(port)/")!
+        lock.lock()
+        currentURL = url
+        lock.unlock()
+        return url
+    }
+}
