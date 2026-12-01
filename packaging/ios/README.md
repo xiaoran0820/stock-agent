@@ -43,6 +43,8 @@ cd packaging/ios && ../../build/venv-briefcase/bin/briefcase create iOS && ../..
 
 `briefcase run iOS` 会让你选一个模拟器，编译、装好、启动。改了代码以后用 `briefcase run iOS -u` 把新代码带进去（前端文件也一样）。
 
+装好后约 100 MB（模拟器里实测 97.8 MB），大头是 Python 运行环境和 pandas、numpy。`pyproject.toml` 的 `cleanup_paths` 在打包时删掉运行时用不到的测试代码和开发工具（约 60 MB）；往里加删除项之前，先确认 App 运行时不会 import 它，加完在模拟器里把行情、回测、强化学习和读取模型列表都试一遍。
+
 ## 装到自己的 iPhone 上
 
 苹果不允许随便分发安装包，要用你自己的 Apple ID 签名：

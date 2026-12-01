@@ -41,6 +41,26 @@ requires = [
     "certifi",
 ]
 requirement_installer_args = ["--find-links", "./wheels", "--extra-index-url", "https://pypi.anaconda.org/beeware/simple"]
+# 瘦身：删掉 App 运行时用不到的测试和开发工具，约 60 MB（装好后 159 MB → 约 100 MB）。路径相对 build/kanpan/ios/xcode，
+# 每次 briefcase create / update 结束时删。标准库是用 rsync --delete 同步进 App 的，删了下次打包就跟着没了；
+# 测试用的 C 模块会被转成 Frameworks 里的独立框架，第一次加上这几行时要删掉旧的 .app 重打，旧框架才不会留下。
+cleanup_paths = [
+    # Python 标准库：回归测试、IDLE 编辑器、pip 安装器、help() 用的文档数据、Tk 界面（iOS 上本来就没有 Tk）、海龟画图示例
+    "Support/Python.xcframework/lib/python3.*/test",
+    "Support/Python.xcframework/lib/python3.*/idlelib",
+    "Support/Python.xcframework/lib/python3.*/ensurepip",
+    "Support/Python.xcframework/lib/python3.*/pydoc_data",
+    "Support/Python.xcframework/lib/python3.*/tkinter",
+    "Support/Python.xcframework/lib/python3.*/turtledemo",
+    # 只有上面那些测试才会加载的 C 扩展模块
+    "Support/Python.xcframework/*/lib-*/python3.*/lib-dynload/_test*",
+    "Support/Python.xcframework/*/lib-*/python3.*/lib-dynload/_ctypes_test*",
+    "Support/Python.xcframework/*/lib-*/python3.*/lib-dynload/_xxtestfuzz*",
+    "Support/Python.xcframework/*/lib-*/python3.*/lib-dynload/xx*",
+    # pandas、numpy 自带的测试
+    "{app.formal_name}/app_packages.*/pandas/tests",
+    "{app.formal_name}/app_packages.*/numpy/**/tests",
+]
 
 [tool.briefcase.app.kanpan.iOS.info]
 # 页面由 App 里自己的服务提供（http://127.0.0.1），WKWebView 要允许访问本机地址
