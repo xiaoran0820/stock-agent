@@ -70,7 +70,7 @@ if MAC:
             "CFBundleDisplayName": "看盘助手",
             "CFBundleName": "看盘助手",
             "CFBundleShortVersionString": VERSION,
-            "LSMinimumSystemVersion": "11.0",
+            "LSMinimumSystemVersion": "14.0",     # pip 在 Apple 芯片上装的 numpy 按 macOS 14 编译，更老的系统上打开就报错
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,          # 跟随系统的深色模式
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},   # 页面来自本机的 http://127.0.0.1

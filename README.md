@@ -50,11 +50,13 @@ py -3 -m venv .venv
 
 | | 是什么 | 数据放在 | 怎么打包 |
 |---|---|---|---|
-| Mac 版 | `看盘助手.app`，原生窗口，只支持 Apple 芯片的 Mac | `~/Library/Application Support/看盘助手` | `packaging/desktop/build_mac.sh`，生成 `dist/看盘助手-0.1.0-mac.dmg` |
-| Windows 版 | 安装程序，装好后从开始菜单打开，原生窗口 | `%APPDATA%\看盘助手` | GitHub Actions 自动打包（`.github/workflows/build.yml`），在仓库的 Actions 页面下载 |
+| Mac 版 | `看盘助手.app`，原生窗口，只支持 Apple 芯片、macOS 14 或更新的 Mac | `~/Library/Application Support/看盘助手` | `packaging/desktop/build_mac.sh`，生成 `dist/看盘助手-0.1.0-mac.dmg` |
+| Windows 版 | 安装程序，装好后从开始菜单打开，原生窗口，Windows 10 / 11（64 位） | `%APPDATA%\看盘助手` | GitHub Actions 自动打包（`.github/workflows/build.yml`），每次推送后在 Actions 页面下载 |
 | iPhone 版 | 整套后端都在手机上运行，不需要电脑 | App 自己的目录 | 见 [packaging/ios/README.md](packaging/ios/README.md) |
 
-- **Mac**：打开 dmg，把「看盘助手」拖进「应用程序」。安装包没有经过苹果公证（要付费的开发者证书），拷到别的 Mac 上第一次打开会被拦下，在 Finder 里右键点它 → 打开。
+发布过的版本（Mac 的 dmg 和 Windows 的安装程序）在仓库的 [Releases 页面](https://github.com/xiaoran0820/stock-agent/releases)下载。
+
+- **Mac**：打开 dmg，把「看盘助手」拖进「应用程序」。安装包没有经过苹果公证（要付费的开发者证书），从网上下载或拷到别的 Mac 上，第一次打开会被拦下：macOS 14 在 Finder 里右键点它 → 打开；macOS 15 及以后先双击一次，再到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。
 - **Windows**：安装程序没有数字签名，第一次运行时可能提示"Windows 已保护你的电脑"，点"更多信息 → 仍要运行"。不需要管理员权限，装在当前用户的目录里；卸载不会删除数据。窗口用的是系统自带的 Microsoft Edge WebView2（Windows 11 自带，Windows 10 一般也已经装了）。
 - 电脑版只在本机提供服务（127.0.0.1），手机连不上它。手机上要用，装 iPhone 版，或者按下一节用浏览器版。
 
