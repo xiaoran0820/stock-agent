@@ -3,7 +3,7 @@
 import { api } from "../api.js";
 import { klinePanel, newsList, quoteRow, symbolSearch, sweepCharts } from "../cards.js";
 import { MARKET_NAME, collapse, currencyName, dirClass, edgeFade, enter, errorBox, fmtBig, fmtPct, fmtPrice, fmtQuoteTime,
-         fmtSigned, fill, h, icon, isNum, loading, skeleton, slideMark, toast } from "../ui.js";
+         fmtSigned, fill, h, haptic, icon, isNum, loading, skeleton, slideMark, toast } from "../ui.js";
 
 export class MarketView {
   constructor(app) {
@@ -15,6 +15,10 @@ export class MarketView {
     this.seen = new Map();          // "位置:代码" -> 上次画出来的价格：自动刷新后和它比，涨了跌了闪一下
     this.rowEls = new Map();        // 自选列表里每只股票的那一行（移出时先把它收起来）
     this.rowSymbols = null;         // 上次画出来的自选股；第一次画之前是 null（那时没有"新加的"）
+    // 页面重新露出来（手机从后台回来、电脑切回这个标签页）时马上刷一次，不等下一轮
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && this.el.isConnected && this.started) this.schedule(0);
+    });
 
     this.strip = h("div", { class: "index-strip", "aria-label": "主要指数" });
     this.fadeStrip = edgeFade(this.strip);
@@ -78,9 +82,9 @@ export class MarketView {
     return price > before ? " tick-up" : " tick-down";
   }
 
-  schedule() {
+  /** delay 不给时按节奏来：有市场在交易时 5 秒一刷，否则 1 分钟。 */
+  schedule(delay = this.anyOpen ? 5000 : 60000) {
     clearTimeout(this.timer);
-    const delay = this.anyOpen ? 5000 : 60000;       // 有市场在交易时 5 秒一刷，否则 1 分钟
     this.timer = setTimeout(async () => {
       if (!document.hidden && this.el.isConnected) {
         await Promise.all([this.loadOverview(true), this.loadWatch(true), this.refreshQuote()]);
@@ -143,6 +147,7 @@ export class MarketView {
   async toggleWatch(symbol, inList) {
     try {
       const data = inList ? await api.watchRemove(symbol) : await api.watchAdd(symbol);
+      haptic("light");
       if (inList) await collapse(this.rowEls.get(symbol));      // 被移出的那一行先收起来，再重画列表
       this.watch = data.items;
       this.renderWatch();

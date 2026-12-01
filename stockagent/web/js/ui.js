@@ -260,6 +260,16 @@ export function skeleton(kind) {
   return h("div", { class: `skeleton skeleton-${kind}`, role: "status", "aria-label": "加载中" }, ...SKELETONS[kind]());
 }
 
+// ------------------------------------------------------------- iPhone 版 ----
+/** 在 iPhone 版 App 里：外壳在页面载入前放了 window.kanpanShell（见 ios/App/PageController.swift）。网页、电脑版里是 false。 */
+export const inApp = Boolean(window.kanpanShell);
+
+/** App 里轻震一下（外壳用系统的触感反馈播放，系统设置里关了「系统触感反馈」就不震；网页、电脑版里什么也不做）。
+ *  kind："light" 加减自选；"success" / "error" 回测、对比、寻优、强化学习做完 / 失败。依据见 docs/mobile-ux.md 第 5 条。 */
+export function haptic(kind) {
+  try { window.webkit.messageHandlers.kanpan.postMessage({ haptic: kind }); } catch (e) { /* 不在 App 里 */ }
+}
+
 // ------------------------------------------------------------ 提示与浮层 ----
 let toastTimer;
 export function toast(message) {

@@ -1,7 +1,10 @@
 // 设置：外观、涨跌配色、AI 接口（接入自己的 API）、退出登录、关于。
 
 import { api } from "../api.js";
-import { fill, h, icon, loading, reducedMotion, segmented, toast } from "../ui.js";
+import { fill, h, icon, inApp, loading, reducedMotion, segmented, toast } from "../ui.js";
+
+// 密钥存在哪：电脑版存在运行它的电脑的 data 文件夹，iPhone 版存在 App 自己的存储里
+const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（看盘助手自己的存储里）" : "密钥保存在运行看盘助手的电脑上（data 文件夹）";
 
 const LIST_ROWS = 200;       // 模型列表一次最多画多少行，再多就请用户筛选
 
@@ -293,12 +296,12 @@ export class SettingsView {
       models,
       listMsg,
       listBox,
-      h("p", { class: "hint" }, "密钥保存在运行看盘助手的电脑上（data 文件夹），不会显示在页面里。接入后，你的提问和工具取回的行情、新闻会发给这家服务商，费用由它向你收取。"),
+      h("p", { class: "hint" }, `${KEY_HOME}，不会显示在页面里。接入后，你的提问和工具取回的行情、新闻会发给这家服务商，费用由它向你收取。`),
       message,
       h("div", { class: "actions" }, save,
         profile ? h("button", { class: "btn btn-line", type: "button", onClick: async () => {
           if (this.busy) return;
-          if (!window.confirm("断开后，助手对话会关闭，保存的密钥会从电脑上删除。要断开吗？")) return;
+          if (!window.confirm(`断开后，助手对话会关闭，保存的密钥会从${inApp ? "这台 iPhone" : "电脑"}上删除。要断开吗？`)) return;
           setBusy(true);
           try {
             this.ai = await api.aiClear();

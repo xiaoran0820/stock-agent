@@ -204,7 +204,7 @@ export function backtestView(r, { embedded = false } = {}) {
       })))),
 
     h("h3", { class: "section-title" }, `交易明细（${r.trades.length} 笔）`),
-    r.trades.length ? h("div", { class: "panel table-wrap", style: { maxHeight: "420px", overflowY: "auto" } }, h("table", { class: "data" },
+    r.trades.length ? h("div", { class: "panel table-wrap trades-wrap" }, h("table", { class: "data trades" }, // 窄屏上每笔排成两行，见 app.css
       h("thead", {}, h("tr", {}, ...["买入日", "卖出日", "买入价", "卖出价", "收益率", "持有", "盈亏", "离场原因"].map((x) => h("th", {}, x)))),
       h("tbody", {}, ...r.trades.map((t) => h("tr", {}, h("td", { class: "num" }, t.entry_date),
         h("td", { class: "num" }, t.open ? "持仓中" : t.exit_date), h("td", { class: "num" }, fmtPrice(t.entry_price)),

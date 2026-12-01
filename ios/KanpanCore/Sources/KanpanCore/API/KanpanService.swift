@@ -40,15 +40,26 @@ public final class KanpanService {
     private let server: HTTPServer
     private let lock = NSLock()
     private var currentURL: URL?
+    private let requests = InFlight()
 
     public init(config: KanpanConfig) throws {
         try FileManager.default.createDirectory(at: config.dataDirectory, withIntermediateDirectories: true)
         self.config = config
         let api = try KanpanAPI(config: config)
         self.api = api
-        server = HTTPServer { request in await api.handle(request) }
+        let requests = self.requests
+        server = HTTPServer { request in
+            requests.begin()
+            defer { requests.end() }
+            return await api.handle(request)
+        }
         if config.warmUp { api.warmUp() }
     }
+
+    /// 手上有没有还没做完的事：正在处理的请求（回测、寻优、强化学习训练这些要算一会儿的都在里面），
+    /// 或者正在回答的对话。实时事件的长连接不算（它的请求一回应就算处理完了，后面是推送）。
+    /// App 切到后台时据此向系统多要一点时间。
+    public var isBusy: Bool { requests.count > 0 || api.chat.hasActiveTurns }
 
     /// 数据服务（测试里用来清缓存、去掉等待）
     public var data: DataService { api.data }
@@ -119,4 +130,14 @@ public final class KanpanService {
         lock.unlock()
         return url
     }
+}
+
+/// 正在处理的请求数
+private final class InFlight {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.locked { value } }
+    func begin() { lock.locked { value += 1 } }
+    func end() { lock.locked { value -= 1 } }
 }

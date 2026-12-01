@@ -37,10 +37,15 @@ export class ChatView {
 
     this.title = h("h1", {}, "助手");
     this.inner = h("div", { class: "chat-inner" });
+    let height = 0;                 // 对话区上次的高度
     this.scroll = h("div", { class: "chat-scroll", onScroll: () => {
       const s = this.scroll;
+      // 对话区变了高度时浏览器也会发一次 scroll（比下面的 ResizeObserver 早），那不是人在滚，不算离开底部
+      if (s.clientHeight !== height) { height = s.clientHeight; return; }
       this.pinned = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
     } }, this.inner);
+    // 对话区变矮变高（手机上弹出、收起键盘，转屏，输入框变高）：原来停在最新一条的，还停在最新一条
+    new ResizeObserver(() => { height = this.scroll.clientHeight; this.toBottom(); }).observe(this.scroll);
     this.input = h("textarea", { rows: "1", placeholder: "问行情、新闻，或让它回测策略", "aria-label": "输入消息",
       enterkeyhint: "send", onInput: () => this.fitInput(), onKeydown: (e) => {
         // 输入法还在组字时按回车是确认输入，不是发送（Safari 这时 isComposing 是 false，要看 keyCode 229）
@@ -76,6 +81,7 @@ export class ChatView {
     this.detach();
     this.convId = id;
     this.items.clear();
+    this.lastAsk = null;
     fill(this.inner, loading("读取对话"));
     let view;
     try {
@@ -165,7 +171,10 @@ export class ChatView {
 
   build(msg) {
     const c = msg.content || {};
-    if (msg.role === "user") return h("article", { class: "msg msg-user" }, h("div", { class: "bubble" }, c.text));
+    if (msg.role === "user") {
+      this.lastAsk = c.text;
+      return h("article", { class: "msg msg-user" }, h("div", { class: "bubble" }, c.text));
+    }
     if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
     if (msg.kind === "tool") {
       const mark = c.status === "running" ? h("span", { class: "spinner" }) : icon(c.status === "error" ? "alert" : "check");
@@ -223,6 +232,22 @@ export class ChatView {
     }
     this.sendBtn.setAttribute("aria-label", on ? "停止" : "发送");
     this.syncWaiting();
+    this.syncRetry();
+  }
+
+  /** 最近一轮（最后一句问题之后）出了错、现在又没在回答时，在这一轮的末尾给「再问一次」，把那句问题原样再发一次
+   *  （iPhone 上切到后台被系统打断、网络抖了一下、服务商临时出错，都用得上）。主动点了停止的不给。 */
+  syncRetry() {
+    this.inner.querySelector(".retry-ask")?.remove();
+    if (this.running || !this.lastAsk) return;
+    let failed = false;
+    for (let el = this.inner.lastElementChild; el && !el.matches(".msg-user"); el = el.previousElementSibling) {
+      if (el.matches(".msg-note.error")) failed = true;
+    }
+    if (!failed) return;
+    const ask = this.lastAsk;
+    this.inner.append(h("div", { class: "retry-ask" },
+      h("button", { class: "btn btn-line btn-small", type: "button", onClick: () => this.submit(ask) }, "再问一次")));
   }
 
   // ------------------------------------------------------------ 实时事件 ----
@@ -252,6 +277,7 @@ export class ChatView {
       const u = ev.usage;
       if (u && (u.input_tokens || u.output_tokens)) {
         this.inner.append(h("div", { class: "usage msg-in" }, `本轮用量：输入 ${u.input_tokens.toLocaleString()}、输出 ${u.output_tokens.toLocaleString()} tokens`));
+        this.syncRetry();                     // 「再问一次」放在这一轮的最后
         this.toBottom();
       }
     }

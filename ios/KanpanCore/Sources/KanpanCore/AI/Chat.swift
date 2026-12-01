@@ -151,6 +151,9 @@ final class ChatService {
         self.brain = brain
     }
 
+    /// 有没有正在回答的对话（App 切到后台时，据此决定要不要向系统多要一点时间把它答完）
+    var hasActiveTurns: Bool { lock.locked { turns.values.contains { !$0.isDone } } }
+
     private func turn(_ cid: String) -> ChatTurn? {
         lock.lock()
         defer { lock.unlock() }

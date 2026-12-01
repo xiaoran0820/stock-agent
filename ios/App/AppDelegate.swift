@@ -33,7 +33,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        LocalServer.shared.endBackgroundTask()
         // 在后台待久了，系统可能收回了本地服务监听的端口：没在监听就重新开，地址变了让页面重新打开
         LocalServer.shared.ensureRunning { [weak self] url in self?.page?.serverMayHaveMoved(to: url) }
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        // 回测算到一半、AI 答到一半时切走：向系统多要一点时间把它做完（行情、快讯回来再刷就是了）
+        LocalServer.shared.finishWorkInBackground()
     }
 }

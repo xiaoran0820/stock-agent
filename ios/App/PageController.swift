@@ -1,21 +1,39 @@
+import SafariServices
 import UIKit
 import WebKit
 
 /// 唯一的界面：一个铺满全屏的网页视图。刘海、底部横条处的留白由页面自己用 env(safe-area-inset-*) 处理。
-final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+/// 外壳另外做几件网页自己做不到的事（理由和依据见 docs/mobile-ux.md）：
+/// - 键盘弹出时把网页视图的底边移到键盘上沿，页面真的变矮（和安卓一样，main.js 据此收起底部导航）；
+/// - 点状态栏回到顶部（网页里滚动的是内容区，不是整页）；
+/// - 外部链接在 App 里用 Safari 视图打开；
+/// - 页面选了浅色或深色时，状态栏、键盘、弹窗跟着一致；页面要求时播放触感反馈。
+final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
     private var webView: WKWebView!
     private var pageURL: URL?
     private var firstLoad = true
+    /// 键盘（连同它上面的工具条）盖住屏幕底部的高度；没有键盘时是 0
+    private var keyboardOverlap: CGFloat = 0
+    /// 键盘升降时的一小段时间里，把整页的滚动位置钉在 0（见 pinPageScroll）
+    private var pinPageUntil = Date.distantPast
+    private var pageOffsetWatch: NSKeyValueObservation?
+    /// 只用来接「点状态栏回到顶部」的滚动视图，垫在网页下面，看不见
+    private let statusBarCatcher = UIScrollView()
 
-    /// 和页面的纸面同色（浅色 #EEF1F5、深色 #0E131B，跟着系统切换），启动画面也用它：页面出来之前不闪白
+    /// 和页面的纸面同色（浅色 #EEF1F5、深色 #0E131B，跟着外观切换），启动画面也用它：页面出来之前不闪白
     private static let paper = UIColor(named: "LaunchBackground") ?? .systemBackground
 
-    private static func makeWebView() -> WKWebView {
+    private static func makeWebView(messages: WKScriptMessageHandler) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()          // 页面的本地设置（主题、涨跌配色）要留着
+        // 页面载入前放一个标记：页面据此知道自己在 App 里（设置页的说法、连接断了时的提示，见 web/js/ui.js 的 inApp）
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.kanpanShell = { platform: 'ios' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(messages, name: "kanpan")   // 页面发来的：触感反馈、选了哪种外观
         let webView = WKWebView(frame: UIScreen.main.bounds, configuration: configuration)
         webView.scrollView.contentInsetAdjustmentBehavior = .never   // 铺满全屏，安全区由页面自己处理
         webView.scrollView.bounces = false                   // 页面本身不滚动，滚的是里面的内容区
+        webView.scrollView.scrollsToTop = false              // 点状态栏回到顶部由 statusBarCatcher 接，只能有一个
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = false
         webView.isOpaque = false
@@ -28,17 +46,122 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     override func loadView() {
-        let webView = PageController.makeWebView()
+        // 键盘的通知要比网页视图先登记：系统按登记的先后通知，我们先把网页视图缩到键盘上沿，WebKit 再看时键盘
+        // 已经不压着它，就不会去推整页。反过来的话，WebKit 先把整页往上推，我们再缩，画面会上下跳一下（逐帧录屏看到过）。
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                           name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        let root = UIView(frame: UIScreen.main.bounds)
+        root.backgroundColor = PageController.paper          // 键盘升起的那一瞬，网页视图下面露出来的也是纸面色
+        let webView = PageController.makeWebView(messages: WeakMessageHandler(self))
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        setUpStatusBarCatcher(in: root)
+        root.addSubview(webView)
         self.webView = webView
-        view = webView
+        view = root
+        pageOffsetWatch = webView.scrollView.observe(\.contentOffset) { [weak self] scrollView, _ in
+            self?.pinPageScroll(scrollView)
+        }
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         Launch.mark("网页视图已建好")
         LocalServer.shared.whenReady { [weak self] state in self?.show(state) }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds
+        let frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - keyboardOverlap))
+        if webView.frame != frame { webView.frame = frame }
+    }
+
+    // MARK: - 键盘
+
+    /// 键盘弹出、换高度（中英文、表情）、转屏时：网页视图的底边移到键盘上沿。WKWebView 自己的做法是保持页面高度、
+    /// 把整页往上推，标题栏会被推出屏幕；页面变矮以后它就不用推了（docs/mobile-ux.md 第 1 条）。
+    @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        guard isViewLoaded, let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+              let screen = view.window?.screen else { return }
+        pinPageUntil = Date().addingTimeInterval(1)
+        let frame = view.convert(end, from: screen.coordinateSpace)
+        let bottom = view.bounds.maxY
+        // 贴着屏幕底边的才让位：iPad 上浮动的小键盘、拆开的键盘不让位
+        let docked = frame.maxY >= bottom - 1 && frame.minY < bottom
+        setKeyboardOverlap(docked ? bottom - frame.minY : 0)
+    }
+
+    /// 收键盘时也按通知里键盘最后的位置算：接了实体键盘时软键盘收起，上面那条工具条还留在屏幕底部，也要让开。
+    @objc private func keyboardWillHide(_ note: Notification) {
+        keyboardWillChangeFrame(note)
+    }
+
+    private func setKeyboardOverlap(_ overlap: CGFloat) {
+        let value = max(0, overlap.rounded())
+        guard value != keyboardOverlap else { return }
+        keyboardOverlap = value
+        // 立刻换到新高度，不跟着键盘的动画走：网页视图改尺寸时页面是一次排好的，动画只会把旧画面拉伸
+        UIView.performWithoutAnimation {
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+    }
+
+    /// 网页视图刚缩完的那一下，WebKit 还按旧的尺寸以为输入框被键盘挡着，把整页往上推了一个键盘的高度，
+    /// 随后又动画着推回来：逐帧录屏看到整页掉下半屏再滑回去（记录的滚动位置先是 380 再回到 0）。
+    /// 页面本身从不滚动（滚的是里面的内容区），所以键盘升降后的 1 秒里，整页的滚动位置一变就放回 0；
+    /// 双指把页面放大了的时候不管（那时得能挪动）。
+    private func pinPageScroll(_ scrollView: UIScrollView) {
+        guard Date() < pinPageUntil, scrollView.contentOffset != .zero,
+              scrollView.zoomScale <= scrollView.minimumZoomScale + 0.001 else { return }
+        scrollView.contentOffset = .zero
+    }
+
+    // MARK: - 点状态栏回到顶部
+
+    /// 系统把「点状态栏」交给屏幕上唯一一个 scrollsToTop 的滚动视图，还要它不在最顶上才会来问。
+    /// 网页里滚动的是内容区，所以放一个自己的：比自己高一点、停在 1 的位置，被问到时转告页面，自己不动。
+    private func setUpStatusBarCatcher(in root: UIView) {
+        let catcher = statusBarCatcher
+        catcher.frame = CGRect(x: 0, y: 0, width: root.bounds.width, height: 1)
+        catcher.autoresizingMask = [.flexibleWidth]
+        catcher.contentSize = CGSize(width: 1, height: 3)
+        catcher.contentOffset = CGPoint(x: 0, y: 1)
+        catcher.showsVerticalScrollIndicator = false
+        catcher.scrollsToTop = true
+        catcher.delegate = self
+        root.addSubview(catcher)          // 先加，网页视图后加、盖在它上面
+    }
+
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard scrollView === statusBarCatcher else { return true }
+        webView.evaluateJavaScript("window.dispatchEvent(new Event('kanpan:scrolltop'))")   // 见 web/js/main.js
+        return false
+    }
+
+    // MARK: - 页面发来的消息
+
+    /// 只认自己页面发来的：{haptic: 种类} 播放触感反馈；{theme: auto/light/dark} 是设置页里选的外观。
+    fileprivate func received(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isOwnPage(url),
+              let body = message.body as? [String: Any] else { return }
+        if let kind = body["haptic"] as? String { Haptics.play(kind) }
+        if let theme = body["theme"] as? String { follow(theme: theme) }
+    }
+
+    /// 页面选了浅色或深色（不跟随系统）时，状态栏的字、键盘、弹窗、Safari 视图都按它来，
+    /// 不然系统是深色、页面是浅色时，状态栏的白字落在浅色的纸面上就看不见了。
+    private func follow(theme: String) {
+        let style: UIUserInterfaceStyle = theme == "light" ? .light : theme == "dark" ? .dark : .unspecified
+        // 设在窗口上：弹出来的（提示框、Safari 视图）和状态栏都在窗口里
+        if let window = view.window {
+            if window.overrideUserInterfaceStyle != style { window.overrideUserInterfaceStyle = style }
+        } else {
+            overrideUserInterfaceStyle = style
+        }
     }
 
     private func show(_ state: LocalServer.State) {
@@ -67,9 +190,18 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
         return url.scheme == pageURL.scheme && url.host == pageURL.host && url.port == pageURL.port
     }
 
-    /// 新闻原文等外部链接交给 Safari 打开，不在 App 里跳走。
+    /// 新闻原文等外部链接：在 App 里用 Safari 视图打开，系统默认样式，看完点「关闭」或从左边缘划回来
+    /// （docs/mobile-ux.md 第 4 条）。不是网页的链接交给系统。
     private func openOutside(_ url: URL) {
-        UIApplication.shared.open(url)
+        let scheme = url.scheme?.lowercased() ?? ""
+        guard scheme == "http" || scheme == "https" else {
+            UIApplication.shared.open(url)
+            return
+        }
+        guard presentedViewController == nil else { return }      // 已经开着一个（连点了两下）
+        let safari = SFSafariViewController(url: url)
+        safari.dismissButtonStyle = .close
+        present(safari, animated: true)
     }
 
     // MARK: - WKNavigationDelegate
@@ -170,7 +302,7 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        // target="_blank" 的链接：App 里没有「新窗口」，交给 Safari
+        // target="_blank" 的链接：App 里没有「新窗口」，用 Safari 视图打开
         if let url = navigationAction.request.url { openOutside(url) }
         return nil
     }
@@ -216,5 +348,29 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
+
+/// 页面要求的触感反馈（docs/mobile-ux.md 第 5 条）：加减自选是轻的碰撞类；回测类的事做完 / 失败是通知类的成功 / 出错
+/// （指南「Playing haptics」：通知类报告一件事的结果）。系统设置里关了「系统触感反馈」时不会震。
+enum Haptics {
+    static func play(_ kind: String) {
+        switch kind {
+        case "light": UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
+        default: break
+        }
+    }
+}
+
+/// WKUserContentController 会一直拉着收消息的对象：中间隔一层弱引用，免得网页视图和控制器互相拉住。
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var target: PageController?
+
+    init(_ target: PageController) { self.target = target }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.received(message)
     }
 }

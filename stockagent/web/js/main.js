@@ -3,7 +3,7 @@
 
 import { api } from "./api.js";
 import { sweepCharts } from "./cards.js";
-import { brandMark, enter, fill, h, icon } from "./ui.js";
+import { brandMark, enter, fill, h, icon, reducedMotion } from "./ui.js";
 import { BacktestView } from "./views/backtest.js";
 import { ChatView } from "./views/chat.js";
 import { MarketView } from "./views/market.js";
@@ -187,7 +187,8 @@ function detectClassicScrollbars() {
 const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
 
 /** 安卓上弹出软键盘时，整个页面会跟着变矮（index.html 里的 interactive-widget=resizes-content）：这时给外壳加上
- *  kb-open，样式表据此收起底部导航。iOS 的键盘盖在页面上面、页面高度不变，不会触发。 */
+ *  kb-open，样式表据此收起底部导航。iPhone 版 App 的外壳在键盘弹出时把网页视图缩到键盘上沿，效果一样；
+ *  iOS 的 Safari 不认这个设置，键盘盖在页面上面、页面高度不变，不会触发。 */
 function watchKeyboard() {
   if (!window.matchMedia("(pointer: coarse)").matches) return;
   const doc = document.documentElement;
@@ -216,8 +217,19 @@ function retheme() {
   if (c.convId && !c.running && c.el.isConnected) c.open(c.convId);
 }
 
+/** iPhone 版：点状态栏回到顶部。网页里滚动的是内容区而不是整页，系统的这个手势由 App 外壳接住，再发 kanpan:scrolltop
+ *  过来：开着浮层就滚浮层，对话页滚对话，其他页滚内容区。 */
+function watchStatusBarTap() {
+  window.addEventListener("kanpan:scrolltop", () => {
+    const target = document.querySelector(".sheet .sheet-body")
+      || (stage && stage.dataset.view === "chat" ? stage.querySelector(".chat-scroll") : stage);
+    if (target) target.scrollTo({ top: 0, behavior: reducedMotion() ? "auto" : "smooth" });
+  });
+}
+
 detectClassicScrollbars();
 watchKeyboard();
+watchStatusBarTap();
 document.addEventListener("touchstart", () => {}, { passive: true });   // iOS 要有触摸监听，按下时的 :active 样式才会生效
 
 window.addEventListener("auth-required", () => {

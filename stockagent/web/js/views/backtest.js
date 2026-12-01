@@ -2,7 +2,7 @@
 
 import { api } from "../api.js";
 import { backtestView, compareView, optimizeView, rlView, sweepCharts, symbolSearch } from "../cards.js";
-import { errorBox, fmtAgo, fill, h, loading, segmented, toast } from "../ui.js";
+import { errorBox, fmtAgo, fill, h, haptic, loading, segmented, toast } from "../ui.js";
 
 const RANGES = [["1", "近 1 年"], ["3", "近 3 年"], ["5", "近 5 年"], ["10", "近 10 年"], ["custom", "自定义"]];
 const KIND_NAME = { backtest: "回测", compare: "对比", optimize: "寻优", rl: "强化学习" };
@@ -357,8 +357,12 @@ export class BacktestView {
       this.renderResult(data, true);
       this.loadRecent();
       this.revealResult(true);
+      haptic("success");
     } catch (e) {
-      fill(this.result, errorBox(e.message));
+      // 失败的原因和「重试」放在结果区；窄屏上结果区在长表单下面，滚过去才看得见
+      fill(this.result, errorBox(e.message, () => this.run()));
+      this.revealResult(true);
+      haptic("error");
     } finally {
       this.result.style.opacity = "";
       this.submitBtn.disabled = false;

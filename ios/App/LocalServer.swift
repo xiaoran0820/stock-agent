@@ -1,5 +1,5 @@
-import Foundation
 import KanpanCore
+import UIKit
 
 /// App 里的本地服务（Swift 版后端）。只监听手机自己的 127.0.0.1，别的设备连不上。
 final class LocalServer {
@@ -14,6 +14,7 @@ final class LocalServer {
     private(set) var state: State = .starting
     private var service: KanpanService?
     private var waiters: [(State) -> Void] = []
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     /// App 沙盒里的 Library/Application Support/看盘助手：不会出现在「文件」App 里，会随 iCloud / 电脑备份。
     /// 和 Python 版是同一个目录、同样的文件（stockagent.db、ai_api.json），覆盖安装后数据都还在。
@@ -68,6 +69,32 @@ final class LocalServer {
                     callback(nil)
                 }
             }
+        }
+    }
+
+    /// App 切到后台时调（主线程）：手上还有事（回测类的计算、AI 正在回答）就向系统多要一点时间把它做完，
+    /// 每秒看一次，做完马上还给系统；时间到了也马上还，不然系统会杀掉 App（docs/mobile-ux.md 第 6 条）。
+    func finishWorkInBackground() {
+        guard let service, service.isBusy, backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "看盘助手：把手上的事做完") { [weak self] in
+            self?.endBackgroundTask("时间到了")
+        }
+        NSLog("看盘助手 后台：手上还有事，向系统多要了时间")
+        waitUntilIdle()
+    }
+
+    /// 回到前台、事情做完、时间到了时调（主线程）。
+    func endBackgroundTask(_ why: String = "回到前台") {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+        NSLog("看盘助手 后台：%@，把时间还给系统", why)
+    }
+
+    private func waitUntilIdle() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.backgroundTask != .invalid else { return }
+            if self.service?.isBusy == true { self.waitUntilIdle() } else { self.endBackgroundTask("事情做完了") }
         }
     }
 

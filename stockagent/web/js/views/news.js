@@ -53,6 +53,11 @@ export class NewsView {
     this.load(true);
     clearInterval(this.timer);
     this.timer = setInterval(() => { if (!document.hidden && this.el.isConnected) this.load(true); }, 60000);
+    if (!this.watchingVisibility) {
+      this.watchingVisibility = true;
+      // 页面重新露出来（手机从后台回来、电脑切回这个标签页）时马上刷一次，不等下一轮
+      document.addEventListener("visibilitychange", () => { if (!document.hidden && this.el.isConnected) this.load(true); });
+    }
   }
 
   hide() {

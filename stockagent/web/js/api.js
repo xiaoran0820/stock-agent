@@ -18,7 +18,9 @@ async function request(method, path, body) {
   try {
     resp = await fetch(path, init);
   } catch (e) {
-    throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0);
+    // iPhone 版的服务就在 App 里，连不上多半是切到后台时被系统暂停了，重试就好
+    throw new ApiError(window.kanpanShell ? "连接被打断了（App 切到后台时会被系统暂停），请重试"
+      : "连不上服务，请检查网络或确认服务还在运行", 0);
   }
   let data = null;
   try {

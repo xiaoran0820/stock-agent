@@ -11,6 +11,8 @@
     root.dataset.updown = read("sa-updown") === "green-up" ? "green-up" : "red-up";
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", dark ? "#0E131B" : "#EEF1F5");
+    // iPhone 版 App：告诉外壳这里选的外观，状态栏的字、键盘、弹窗跟着一致（见 ios/App/PageController.swift）
+    try { window.webkit.messageHandlers.kanpan.postMessage({ theme: pref }); } catch (e) { /* 不在 App 里 */ }
   }
   apply();
   window.__applyTheme = apply;
