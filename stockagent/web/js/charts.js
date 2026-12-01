@@ -34,7 +34,9 @@ function baseOptions(t, extra = {}) {
     autoSize: true,
     layout: {
       background: { type: lc.ColorType.Solid, color: t.surface },
-      textColor: t.ink3, fontSize: 11, fontFamily: t.fontUi, attributionLogo: true,
+      // 不在图上放 TradingView 的 logo：它压在左下角的 K 线和成交量上，挡视线。图表库的 README 要求在用户看得到的页面上
+      // 放 NOTICE 里的署名和 tradingview.com 的链接，logo 只是满足要求的一种办法；这里改放在「设置 → 关于」（settings.js）
+      textColor: t.ink3, fontSize: 11, fontFamily: t.fontUi, attributionLogo: false,
       panes: { separatorColor: t.line, separatorHoverColor: t.line, enableResize: false },
     },
     grid: { vertLines: { visible: false }, horzLines: { color: t.grid, style: lc.LineStyle.Solid } },

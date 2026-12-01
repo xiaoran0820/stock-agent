@@ -68,8 +68,9 @@ export class SettingsView {
         h("div", { class: "panel about" },
           h("p", {}, `看盘助手 ${status.version}。行情、K 线和新闻来自腾讯财经、东方财富、财联社等公开数据源，可能有延迟或差错，请以交易所和券商数据为准。`),
           h("p", {}, "这是一个研究工具：回测基于历史数据和简化的成交假设，AI 的分析可能出错。它不提供投资建议，也没有任何下单能力，买卖决定请自己做。"),
-          h("p", {}, "图表使用 ", h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer" }, "TradingView"),
-            " 开源的 Lightweight Charts。"))));
+          // 图表库要求的署名（NOTICE 原文 + 官网链接）。图上不放它的 logo，所以放在这里，见 charts.js 的 attributionLogo
+          h("p", {}, "图表使用 TradingView Lightweight Charts™（Copyright (c) 2025 TradingView, Inc.，Apache License 2.0），",
+            h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer" }, "www.tradingview.com"), "。"))));
     this.loadAi();
   }
 
