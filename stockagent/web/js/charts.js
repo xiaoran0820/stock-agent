@@ -6,7 +6,7 @@
 // · 净值图：策略是蓝色实线，买入持有是灰线；回撤在独立窗格，用中性色（红色在这里表示"涨"，不能拿来表示亏损）
 // · 多策略对比：按固定顺序取色，最多 8 种，超出的用灰色并靠图例和表格区分
 
-import { fmtBig } from "./ui.js";
+import { fmtBig, reducedMotion } from "./ui.js";
 
 const L = () => window.LightweightCharts;
 
@@ -51,6 +51,7 @@ function baseOptions(t, extra = {}) {
     },
     localization: { locale: "zh-CN", dateFormat: "yyyy-MM-dd" },
     // 滚轮和上下滑动留给页面滚动；图表用左右拖动平移、双指或拖动时间轴缩放
+    // （K 线图另外可以按住 Ctrl / ⌘ 滚动缩放，还有缩放按钮，见下面的 boundedZoom）
     handleScroll: { vertTouchDrag: false, mouseWheel: false },
     handleScale: { mouseWheel: false, axisPressedMouseMove: { time: true, price: false } },
     ...extra,
@@ -113,6 +114,7 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
 
   const n = bars.length;
   chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - visible) - 0.5, to: n - 0.5 });   // 最后一根贴着右边
+  const zoom = boundedZoom(chart, n);           // 放不下 visible 根时（窄的图），按最窄 4 像素一根，少放几根
 
   const indexOf = new Map(bars.map((b, i) => [b[0], i]));
   const info = (i) => {
@@ -131,7 +133,169 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
       onReadout(info(i === undefined ? n - 1 : i), i !== undefined);
     });
   }
-  return { destroy: () => chart.remove(), chart };
+  return { destroy: () => { zoom.dispose(); chart.remove(); }, chart, zoom };
+}
+
+// --------------------------------------------------------------- K 线缩放 ----
+// 电脑上：缩放按钮（cards.js 的 K 线面板）、按住 Ctrl（Mac 上 ⌘）滚动滚轮、触控板双指捏合、拖动底下的时间轴；
+// 手机上双指捏合。不按键的滚轮照旧滚动页面：行情页本身要上下滚，图表不能把滚轮吞掉。网页里嵌地图也是这个做法，
+// Google 地图把它叫 cooperative 手势（gestureHandling: "cooperative"：滚轮滚页面，按住 Ctrl / ⌘ 滚轮才缩放地图）。
+//
+// 上下限：
+// · 每根最窄 4 像素。图表库画 K 线时，间距在 2.5～4 像素之间一律画 3 像素宽，再窄就只剩 1～2 像素的竖线。
+//   4 像素 = 3 像素的 K 线加 1 像素空隙：空心阳线还看得出是空心的，相邻两根也不会粘在一起。
+//   图表库在左右两头都锁住时不认 minBarSpacing（直接用"宽度 ÷ 根数"），所以这个下限由这里自己守。
+//   K 线少、每根宽过 4 像素就能全部放下的，缩到正好全部放下为止。
+// · 最多放大到只剩 20 根：放到最大时，屏幕上至少还有一段 MA20 那么长的行情（日 K 约一个月），均线和形态才看得出来。
+//   图表库默认能放大到只剩两根。不到 20 根的，以正好铺满为限。
+// 步长：按钮一下 1.5 倍，从最小到最大四到六下（看图有多宽）；滚轮一格 10%，和图表库自带的滚轮缩放一样；
+// 双指捏合跟着手指走（见下面的 PINCH）。
+export const ZOOM = { minSpacing: 4, minBars: 20, step: 1.5 };
+const SPRING = 25;      // 按钮缩放的弹簧（临界阻尼，ω = 25/s）：约 190 ms 走完 95%，和 app.css 的 --t-2（200ms）同一档
+
+// Chromium、Firefox 把触控板双指捏合报成"按着 Ctrl 的滚轮"，可手并没有按 Ctrl。记下 Ctrl 是不是真按着，好分开：
+// 真按着 Ctrl / ⌘ 滚滚轮，每 100 像素 10%；捏合时 Chromium 报的增量是 −100 × ln(缩放比)，照它换算就跟着手指走。
+// 两种都按增量成比例算、不设单次上限：浏览器忙的时候会把排队的滚轮事件并成一个、增量相加，截掉就丢了
+let ctrlHeld = false;
+for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => { ctrlHeld = e.ctrlKey; }, true);
+window.addEventListener("blur", () => { ctrlHeld = false; });
+const WHEEL_NOTCH = Math.log(1.1) / 100;      // 滚轮：每 100 像素 10%，和图表库自带的滚轮缩放一样
+const PINCH = 1 / 100;                         // 捏合
+
+/** 给 K 线图加上有上下限的缩放。count：K 线根数。返回 {step(dir), onChange(fn), dispose()}，dir 为 1 放大、-1 缩小；
+ *  onChange(fn) 在能不能再放大 / 缩小变了的时候回调 fn({canIn, canOut, allVisible, few})，登记时先回调一次。
+ *  allVisible：缩到最小时全部 K 线都在屏幕上；few：一共不到 20 根，铺满就是最大。 */
+function boundedZoom(chart, count) {
+  if (!count) return { step() {}, onChange() {}, dispose() {} };
+  const ts = chart.timeScale();
+  const el = chart.chartElement();
+  const spacing = () => ts.options().barSpacing;           // 当前每根 K 线占的宽度（像素），缩放时跟着变
+  const limits = () => {
+    const w = ts.width();
+    return { min: Math.max(ZOOM.minSpacing, w / count), max: w / Math.min(ZOOM.minBars, count) };
+  };
+
+  const listeners = new Set();
+  let last = "";
+  const report = () => {
+    const w = ts.width();
+    if (!w) return;
+    const { min, max } = limits();
+    const s = spacing();
+    const state = { canIn: s < max - 0.01, canOut: s > min + 0.01, allVisible: w / count >= ZOOM.minSpacing,
+                    few: count <= ZOOM.minBars };
+    const key = JSON.stringify(state);
+    if (key === last) return;
+    last = key;
+    listeners.forEach((fn) => fn(state));
+  };
+  // 双指捏合、拖时间轴是图表库自己在缩放，缩过了头就拉回来（排在下一帧画之前，看不到越界的那一帧）。
+  // 不用图表库的 maxBarSpacing：设它时图表库会把当时的间距重新排进队列，压掉还没生效的可见范围（开场那 120 根）。
+  // 拉回要等图表库这一轮跑完（微任务）：可见范围变了的回调可能是它在画这一帧、应用别的改动时发出来的，这时排进去的
+  // 改动会被它当场合并，而合并后它这一帧原有的改动排在后面、又套一遍，把拉回盖掉（手机上开场的 70 根就盖掉过）
+  let queued = false, disposed = false;
+  const enforce = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (disposed || !ts.width()) return;                  // 图已经拆了，或者还没排版、量不到宽度
+      const { min, max } = limits();
+      const s = spacing();
+      if (s < min - 1e-3 || s > max + 1e-3) ts.applyOptions({ barSpacing: Math.min(max, Math.max(min, s)) });
+      report();
+    });
+  };
+
+  // 把间距改成 next（夹在上下限之间），x 处的那根 K 线留在原地，同图表库自己的滚轮缩放；不给 x 就是右边不动。
+  // 图表库的公开接口改间距、改滚动位置，要等下一帧画之前才生效，改完马上读回来还是旧的；同一帧里接连来的
+  // 滚轮、捏合事件要接着上一个的结果算，所以记下还没生效的值（pending），这一帧画完再以图表库的为准。
+  // 锚点用图表库的坐标换算：第 i 根在 宽 − (基准 + 右侧留白 − i + 0.5) × 间距 − 1，换间距时让 x 处的 i 不变，
+  // 右侧留白就要加上 (宽 − 1 − x) × (1 ÷ 新间距 − 1 ÷ 旧间距)
+  let pending = null;
+  const current = () => pending || { s: spacing(), offset: ts.scrollPosition() };
+  function zoomTo(next, x) {
+    const { min, max } = limits();
+    const cur = current();
+    next = Math.min(max, Math.max(min, next));
+    if (Math.abs(next - cur.s) < 1e-4) return;
+    const offset = x === undefined ? cur.offset : cur.offset + (ts.width() - 1 - x) * (1 / next - 1 / cur.s);
+    ts.applyOptions({ barSpacing: next });
+    if (offset !== cur.offset) ts.scrollToPosition(offset, false);
+    if (!pending) requestAnimationFrame(() => { pending = null; });   // 排在图表库这一帧的重画后面
+    pending = { s: next, offset };
+  }
+
+  // 按钮：在对数刻度上用临界阻尼的弹簧走过去（不回弹，免得冲过上下限）。没走完又点，就从当时的位置和速度
+  // 接着走向新的终点，所以连点两下是两步
+  let raf = 0, goal = 0, pos = 0, vel = 0, prev = 0;
+  const stop = () => { cancelAnimationFrame(raf); raf = 0; vel = 0; };
+  function frame(now) {
+    const dt = Math.max(0, Math.min(0.05, (now - prev) / 1000));
+    prev = now;
+    const d = pos - goal, c = vel + SPRING * d, e = Math.exp(-SPRING * dt);
+    pos = goal + (d + c * dt) * e;
+    vel = (vel - SPRING * c * dt) * e;
+    const done = Math.abs(pos - goal) < 1e-3 && Math.abs(vel) < 0.05;
+    zoomTo(Math.exp(done ? goal : pos));
+    if (done) stop(); else raf = requestAnimationFrame(frame);
+  }
+  function step(dir) {
+    const { min, max } = limits();
+    const target = Math.min(max, Math.max(min, (raf ? Math.exp(goal) : current().s) * ZOOM.step ** dir));
+    if (reducedMotion()) { stop(); zoomTo(target); return; }
+    goal = Math.log(target);
+    if (raf) return;                                         // 弹簧在走：只换终点
+    pos = Math.log(current().s);
+    prev = performance.now();
+    raf = requestAnimationFrame(frame);
+  }
+
+  // 按住 Ctrl / ⌘ 的滚轮，以及 Chrome、Edge、Firefox 把触控板双指捏合也报成按着 Ctrl 的滚轮
+  const at = (clientX) => Math.min(ts.width() - 1, Math.max(0, clientX - el.getBoundingClientRect().left));
+  let pinching = false, scale = 1, touches = 0, pointerX;
+  el.addEventListener("wheel", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || pinching) return;     // 不按键的滚轮留给页面滚动
+    e.preventDefault();                                     // 也挡住浏览器自己的整页缩放
+    stop();
+    const px = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 120 : 1);   // 一行算 32、一页算 120，同图表库
+    // 捏合：按着 Ctrl 而手没按 Ctrl。单个事件增量到了 50（一下缩放 65%）的不会是捏合，是没收到按键的鼠标滚轮
+    const pinch = e.ctrlKey && !e.metaKey && !ctrlHeld && Math.abs(px) < 50;
+    zoomTo(current().s * Math.exp(-px * (pinch ? PINCH : WHEEL_NOTCH)), at(e.clientX));
+  }, { passive: false });
+  // Safari 和 Mac 版窗口（WKWebView）的触控板捏合是 gesture 事件。iPhone、iPad 上双指在屏幕上捏合也会发它，
+  // 那种由图表库按触摸处理，这里跳过（有手指按在屏幕上就不管）
+  el.addEventListener("gesturestart", (e) => {
+    if (touches) return;
+    e.preventDefault();
+    stop();
+    pinching = true;
+    scale = 1;
+  }, { passive: false });
+  el.addEventListener("gesturechange", (e) => {
+    if (!pinching) return;
+    e.preventDefault();
+    const x = typeof e.clientX === "number" ? at(e.clientX) : pointerX;
+    zoomTo(current().s * (e.scale / scale), x);
+    scale = e.scale;
+  }, { passive: false });
+  el.addEventListener("gestureend", (e) => {
+    if (pinching) e.preventDefault();
+    pinching = false;
+  }, { passive: false });
+  const onTouch = (e) => { touches = e.touches.length; if (touches) stop(); };
+  for (const type of ["touchstart", "touchend", "touchcancel"]) el.addEventListener(type, onTouch, { passive: true });
+  el.addEventListener("pointermove", (e) => { pointerX = at(e.clientX); }, { passive: true });
+  el.addEventListener("pointerdown", stop, { passive: true });   // 开始拖动、捏合时，按钮的动画让路
+
+  ts.subscribeSizeChange(enforce);                          // 图变窄时上限（宽 ÷ 20）跟着变小
+  ts.subscribeVisibleLogicalRangeChange(enforce);
+  enforce();
+  return {
+    step,
+    onChange(fn) { listeners.add(fn); last = ""; report(); },
+    dispose() { disposed = true; stop(); listeners.clear(); },
+  };
 }
 
 const moneyFormat = { type: "custom", minMove: 0.01, formatter: (v) => fmtBig(v, Math.abs(v) >= 1e8 ? 2 : 1) };

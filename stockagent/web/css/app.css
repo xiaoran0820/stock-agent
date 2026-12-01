@@ -525,6 +525,12 @@ table.data td.wrap { white-space: normal; min-width: 140px; }
 
 .chart-panel { padding: 10px 6px 6px 12px; }
 .chart-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-right: 6px; }
+/* K 线面板的这一行：左边周期切换和图例（放不下时图例换到下一行），右边缩放按钮，和周期切换一样高
+   （36 = 30 + 上下各 3）、顶端对齐。缩放按钮只在有鼠标的设备上出现，触屏用双指捏合（见 charts.js 的 boundedZoom） */
+.chart-tools { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.zoom-ctl { flex: none; align-self: flex-start; display: flex; gap: 2px; }
+.zoom-ctl .icon-btn[aria-disabled="true"] { opacity: .5; cursor: default; color: var(--ink-2); background: none; transform: none; }
+@media (hover: none) { .zoom-ctl { display: none; } }
 .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); }
 .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 5px; }
 .legend i.dash { border-top-style: dashed; }
