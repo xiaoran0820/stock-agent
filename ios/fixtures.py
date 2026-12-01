@@ -1,6 +1,7 @@
 """iPhone 版（Swift）的对照素材：录下数据源的原始返回，用 Python 版算出期望结果，Swift 测试读同一份。
 
     .venv/bin/python ios/fixtures.py record   联网重录数据源的原始返回，录完接着算期望结果
+    .venv/bin/python ios/fixtures.py record-tools  联网重录助手工具要用的原始返回（recorded/stage4.json）
     .venv/bin/python ios/fixtures.py expect   不联网：用录好的返回和现在的 Python 代码算出期望结果
     .venv/bin/python ios/fixtures.py check    不联网：存着的期望结果和现在的 Python 代码还对得上吗
 
@@ -110,16 +111,16 @@ class FrozenClock:
 
     @contextlib.contextmanager
     def active(self):
-        from stockagent import markets
+        from stockagent import markets, tools
         from stockagent.backtest import runner
         from stockagent.data import service
         from stockagent.server import app as app_module
-        saved = (markets.datetime, service.datetime, app_module.datetime, runner.datetime)
-        markets.datetime = service.datetime = app_module.datetime = runner.datetime = self.cls
+        saved = (markets.datetime, service.datetime, app_module.datetime, runner.datetime, tools.datetime)
+        markets.datetime = service.datetime = app_module.datetime = runner.datetime = tools.datetime = self.cls
         try:
             yield
         finally:
-            markets.datetime, service.datetime, app_module.datetime, runner.datetime = saved
+            markets.datetime, service.datetime, app_module.datetime, runner.datetime, tools.datetime = saved
 
 
 @contextlib.contextmanager
@@ -592,6 +593,331 @@ def rl_cases() -> dict:
             "random_targets": random_targets, "rewards": rewards, "runs": runs, "summary": clean(rl.summarize(first))}
 
 
+# --------------------------------------------------------- 阶段 4：AI 助手 ----
+
+AI_KEY = "sk-test-not-a-real-key-1234"           # tests/fake_llm.py 的测试专用密钥，不是任何真实服务的密钥
+
+
+def ai_cases() -> dict:
+    """AI 助手里不联网的部分：接口地址的整理、哪些主机算本机、填写内容的校验和密钥的沿用、报错说明、
+    流式增量的合并、历史的裁剪和整理、工具调用的说明、每轮附带的环境信息。"""
+    from dataclasses import asdict
+
+    from stockagent.aiprofile import ApiProfile, ProfileError, build_profile, is_local_host, normalize_base_url
+    from stockagent.brain import direct, wire
+    from stockagent.brain.prompts import context_note
+    from stockagent.markets import CN_TZ
+    from stockagent.tools import ToolResult, describe_call
+
+    urls = ["api.deepseek.com", "https://API.DeepSeek.com/", "https://api.deepseek.com/v1/chat/completions/",
+            "https://api.deepseek.com/anthropic/v1/messages", "https://gateway.example/claude/v1",
+            "http://localhost:11434/v1", "http://192.168.1.5:8080", "http://[::1]:8000/v1", "http://nas/v1", "",
+            "   ", "http://api.example.com/v1", "ftp://api.example.com", "https://user:secret@api.example.com",
+            "https://:pw@api.example.com", "https://user@api.example.com", "https://api.example.com/v1?key=abc",
+            "https://api.example.com/v1#frag", "https://api.example.com/v1?", "https://api.example.com/v 1",
+            "https://", "https://[bad", "https://bad]", "https://api.example.com:99999", "https://api.example.com:0",
+            "https://api.example.com:443/v1", "https://api.example.com:/v1", "https://api.example.com:abc",
+            "HTTPS://Api.Example.COM/V1/Chat/Completions", "https://api.example.com/MESSAGES", "https://x.example/v1/",
+            "http://10.1.2.3/v1", "http://172.16.0.1", "http://172.32.0.1", "http://169.254.1.1", "http://100.64.0.1",
+            "http://127.0.0.1:8791/v1", "http://[fe80::1]:80", "http://[::ffff:192.168.1.1]/x", "http://[2001:db8::1]",
+            "http://[2606:4700::1111]", "https://[v1.fe80::1]", "https://[127.0.0.1]", "http://box.lan:8080",
+            "http://my.local/", "http://ollama.internal/v1", "http://router.home.arpa", "http://sub.localhost:9000",
+            "http://localhost.evil.example", "http://8.8.8.8", "http://0.0.0.0:8000", "http://255.255.255.255",
+            "http://010.1.1.1", "http://1.2.3", "https://api.example.com/v1/chat/completions/extra",
+            "https://api.example.com//v1//", "https://例子.测试/v1", "https://api.example.com/v1/%20", "x" * 301,
+            "https://api.example.com/\x01", "http://LOCALHOST:1/V1", "http://[::1]", "http://192.0.0.9",
+            "http://192.0.0.8", "http://[fc00::1]", "http://[2001:20::1]", "http://198.18.0.1"]
+    normalize = []
+    for raw in urls:
+        for fmt in ("openai", "anthropic"):
+            try:
+                normalize.append({"raw": raw, "format": fmt, "url": normalize_base_url(raw, fmt)})
+            except ProfileError as exc:
+                normalize.append({"raw": raw, "format": fmt, "error": str(exc)})
+    hosts = ["localhost", "127.0.0.1", "::1", "[::1]", "10.0.0.8", "192.168.1.5", "nas", "ollama.local", "box.lan",
+             "api.deepseek.com", "8.8.8.8", "localhost.evil.example", "", "LOCALHOST.", "x.localhost", "a.internal",
+             "a.home.arpa", "172.20.1.1", "172.15.1.1", "169.254.0.5", "100.64.0.1", "fe80::1", "fe80::1%en0",
+             "2001:db8::5", "::ffff:10.0.0.1", "::ffff:8.8.8.8", "2001:4860::8888", "0.0.0.0", "192.0.0.9", "1.1.1.1.",
+             "999.1.1.1", "01.2.3.4", "1.2.3.4.5", "[fe80::1]", "fc00::", "2001:1::1", "2001:2::1"]
+    local = [{"host": h, "local": is_local_host(h)} for h in hosts]
+
+    current = build_profile("deepseek", "", "deepseek-v4-pro", AI_KEY)
+    build_args = [
+        ("deepseek", "", " deepseek-v4-pro ", f" {AI_KEY}\n", False, "", True),
+        ("anthropic", "", "claude-opus-5-5", AI_KEY, False, "", True),
+        ("minimax", "", "MiniMax-M3", AI_KEY, False, "", True),
+        ("nope", "https://x.example", "m", AI_KEY, False, "", True),
+        (" other ", "", "m", AI_KEY, False, "", True),
+        ("deepseek", "", "  ", AI_KEY, False, "", True),
+        ("deepseek", "", "deepseek flash", AI_KEY, False, "", True),
+        ("deepseek", "", "deepseek-flash", "", False, "", True),
+        ("deepseek", "", "deepseek-flash", "sk abc", False, "", True),
+        ("deepseek", "", "m" * 121, AI_KEY, False, "", True),
+        ("deepseek", "", "m", "k" * 2001, False, "", True),
+        ("other", "https://api.example.com/v1", "m", AI_KEY, False, "", True),
+        ("other", "https://api.example.com/v1/messages", "m", AI_KEY, False, "anthropic", True),
+        ("other", "https://api.example.com", "m", AI_KEY, False, "telnet", True),
+        ("other", "https://api.example.com", "m", AI_KEY, False, " anthropic ", True),
+        ("deepseek", "", "m", AI_KEY, False, "anthropic", True),
+        ("other", "http://localhost:11434/v1", "qwen3:8b", "", False, "", True),
+        ("deepseek", "https://api.deepseek.com/v1", "deepseek-flash", "", True, "", True),
+        ("other", "https://api.deepseek.com/anthropic", "deepseek-flash", "", True, "anthropic", True),
+        ("other", "https://relay.example/v1", "deepseek-flash", "", True, "", True),
+        ("other", "https://api.deepseek.com:8443", "deepseek-flash", "", True, "", True),
+        ("other", "http://api.deepseek.com:443", "deepseek-flash", "", True, "", True),
+        ("other", "http://localhost:11434/v1", "qwen3:8b", "", True, "", True),
+        ("deepseek", "", "", AI_KEY, False, "", False),
+        ("deepseek", "", "", "", True, "", False),
+        ("other", "https://relay.example/v1", "", "", True, "", False),
+        ("deepseek", "", "", "", False, "", False),
+        ("deepseek", "", "has space", AI_KEY, False, "", False),
+        ("deepseek", "", "", AI_KEY, False, "", True),
+        ("deepseek", "", "m", "short-key", False, "", True),
+        ("deepseek", "", "m", "exactly12chr", False, "", True),
+        ("openrouter", "https://openrouter.ai/api/v1/chat/completions", "a/b", AI_KEY, False, "", True),
+    ]
+    builds = []
+    for provider, base, model, key, use_current, fmt, need_model in build_args:
+        case = {"provider": provider, "base_url": base, "model": model, "api_key": key, "current": use_current,
+                "format": fmt, "need_model": need_model}
+        try:
+            p = build_profile(provider, base, model, key, current if use_current else None, fmt, need_model=need_model)
+            case.update(profile={k: v for k, v in asdict(p).items() if k != "saved_at"}, public=p.public(),
+                        fingerprint=p.fingerprint(), official=p.is_anthropic_official, host=p.host)
+        except ProfileError as exc:
+            case["error"] = str(exc)
+        builds.append(case)
+    old = ApiProfile("openai-compatible", "openai", "https://api.example.com/v1", "m", AI_KEY)
+
+    bodies = ["", "   ", "<html><body>Bad Gateway</body></html>", "plain   text\n with  spaces", "x" * 400,
+              '{"error": {"message": "Model  not\\nfound", "type": "invalid_request_error"}}',
+              '{"error": {"type": "overloaded_error"}}', '{"error": "just a string"}', '{"error": null, "message": "m"}',
+              '{"msg": "from msg"}', '{"detail": "from detail"}', '{"detail": {"x": 1}}', '{"code": 7}', "[1, 2]", "42",
+              '"a json string"', '{"error": {"message": ""}, "message": "fallback?"}', "{not json"]
+    details = [{"body": b, "detail": wire._detail(b)} for b in bodies]
+    details += [{"body": json.loads(b), "parsed": True, "detail": wire._detail(json.loads(b))}
+                for b in bodies if b.startswith("{") and not b.startswith("{not")]
+    statuses = []
+    for status in (301, 307, 308, 400, 401, 402, 403, 404, 405, 409, 418, 422, 429, 500, 501, 502, 503, 529):
+        for said in ("", "bad thing", f"key {AI_KEY} echoed", "short key abc"):
+            for key in (AI_KEY, "abc"):
+                e = wire.status_error(status, said, key)
+                statuses.append({"status": status, "detail": said, "key": key, "message": str(e), "config": e.config})
+    zhipu = ApiProfile("zhipu", "openai", "https://open.bigmodel.cn/api/paas/v4", "", AI_KEY)
+    mine = ApiProfile("other", "openai", "https://relay.example/v1", "", AI_KEY)
+    listing_errors = []
+    for status in (400, 401, 403, 404, 405, 429, 500, 501, 307):
+        for profile, name in ((zhipu, "preset"), (mine, "custom")):
+            e = wire._listing_error(status, "said", profile)
+            listing_errors.append({"status": status, "profile": name, "message": str(e), "config": e.config,
+                                   "no_listing": isinstance(e, wire._NoListing)})
+    items = ["bare", " padded ", "", "has space", "tab\tname", "x" * 120, "x" * 121, {"id": "ok"}, {"id": 7},
+             {"model": "by-model"}, {"id": "", "model": "fallback"}, {"name": "x"}, None, 7, ["list"],
+             {"id": "models/gemini-x"}, "models/gemini-y", "models/", {"id": "ctrl\u0001x"}]
+    model_ids = [{"item": i, "strip": strip, "id": wire._model_id(i, strip)} for i in items for strip in ("", "models/")]
+    shapes = [[1], {"data": [1]}, {"models": [2]}, {"output": {"models": [3]}}, {"data": "x"}, {"output": {"x": 1}},
+              "text", 5, None, {"data": [], "models": [9]}]
+    list_items = [{"body": b, "items": wire._list_items(b)} for b in shapes]
+    tool_streams = [
+        [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "get_quotes", "arguments": ""}},
+         {"index": 0, "function": {"arguments": '{"symbols"'}}, {"index": 0, "function": {"arguments": ': ["600519"]}'}},
+         {"index": 1, "id": "call_2", "function": {"name": "b", "arguments": "{}"}}],
+        [{"type": "function", "function": {"name": "a", "arguments": ""}}, {"function": {"arguments": '{"x":'}},
+         {"function": {"arguments": " 1}"}}, {"type": "function", "function": {"name": "b", "arguments": "{}"}}],
+        [{"id": "c1", "function": {"name": "a", "arguments": "{"}}, {"id": "c1", "function": {"arguments": "}"}},
+         {"id": "c2", "function": {"name": "b"}}],
+        [{"index": 0, "id": "s1", "function": {"name": "a", "arguments": {"k": "v", "n": [1, 2]}},
+          "extra_content": {"google": {"thought_signature": "sig"}}},
+         {"index": 0, "extra_content": {"google": {"more": 1}}, "foo": None, "bar": [1]}],
+        [{"index": 40, "id": "x", "function": {"name": "too-far"}}, {"index": -1, "function": {"name": "neg"}}, "junk", None,
+         {"index": 2, "id": 99, "function": {"name": 5, "arguments": 7}}],
+    ]
+    merged = []
+    for stream in tool_streams:
+        slots = []
+        for item in stream:
+            wire._merge_tool_call(slots, item)
+        merged.append({"items": stream, "slots": slots})
+    delta_streams = [
+        [{"reasoning_content": "先"}, {"reasoning_content": "想想", "content": "x"}, {"reasoning_content": ""},
+         {"reasoning": "r1"}, {"encrypted_content": "enc-part1-"}, {"encrypted_content": "part2"}],
+        [{"reasoning_details": [{"type": "reasoning.text", "text": "先", "index": 0, "format": "fake-v1"}]},
+         {"reasoning_details": [{"type": "reasoning.text", "text": "想想", "index": 0}]},
+         {"reasoning_details": [{"type": "reasoning.text", "index": 0, "signature": "sig-details"}]},
+         {"reasoning_details": [{"type": "reasoning.summary", "summary": "s", "index": 0}, "junk",
+                                {"type": "reasoning.text", "text": "second", "index": 1}]},
+         {"reasoning_details": [{"type": "reasoning.text", "text": "x", "index": None}]}],
+        [{"extra_content": {"google": {"a": 1}}}, {"extra_content": {"google": {"b": 2}, "other": "o"}},
+         {"extra_content": "not a dict"}, {"reasoning_details": []}],
+    ]
+    extras = []
+    for stream in delta_streams:
+        acc: dict = {}
+        for delta in stream:
+            wire._collect_extras(acc, delta)
+        extras.append({"deltas": stream, "extras": acc})
+    histories = [[{"role": "user", "content": [{"type": "text", "text": "问"}, {"type": "text", "text": "环境"}]}],
+                 [{"role": "user", "content": "plain"}], [], [{"role": "user", "content": []}],
+                 [{"role": "assistant", "content": [{"type": "text", "text": "a"}]},
+                  {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "y"}, "junk"]}]]
+    cache_marks = [{"messages": h, "marked": wire._with_cache_mark(h)} for h in histories]
+
+    def turn(n: int) -> list[dict]:
+        return [{"role": "user", "content": f"问{n}" + "x" * 300},
+                {"role": "assistant", "content": [{"type": "tool_use", "id": f"t{n}", "name": "a", "input": {}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "y" * 300}]},
+                {"role": "assistant", "content": f"答{n}"}]
+    history = [m for n in range(6) for m in turn(n)] + [{"role": "user", "content": "中文" * 50}]
+    trims = [{"limit": limit, "kept": len(direct.trim_history(history, limit))}
+             for limit in (100_000, 5000, 4000, 2500, 1600, 900, 10)]
+    long = [{"role": "user", "kind": "text", "content": {"text": f"第{i}问" + "长" * 900}} for i in range(20)]
+    mixed = [{"role": "user", "kind": "text", "content": {"text": "第一问"}},
+             {"role": "assistant", "kind": "tool", "content": {"name": "get_quotes", "title": "查询实时行情：600519", "status": "ok"}},
+             {"role": "assistant", "kind": "tool", "content": {"name": "get_quotes", "status": "ok"}},
+             {"role": "assistant", "kind": "tool", "content": {"name": "x", "status": "error"}},
+             {"role": "assistant", "kind": "text", "content": {"text": "第一答"}},
+             {"role": "assistant", "kind": "error", "content": {"text": "某次出错"}},
+             {"role": "assistant", "kind": "notice", "content": {"text": "已停止。"}},
+             {"role": "user", "kind": "text", "content": {"text": ""}}]
+    digests = [{"messages": m, "digest": direct.transcript_digest(m)} for m in ([], long, mixed)]
+    clips = [{"text": t, "limit": n, "clipped": direct._clip_tail(t, n)}
+             for t, n in (("短", 10), ("一\n二\n三\n四", 3), ("abc\n", 3), ("a\nbcdef", 4), ("中" * 50, 10),
+                          ("x\n" * 20, 7), ("末尾\n", 2))]
+    calls = [("get_quotes", {"symbols": ["600519", "00700", "AAPL", "NVDA", "TSLA"]}), ("get_quotes", {"symbols": "600519"}),
+             ("get_quotes", {"symbols": []}), ("get_price_history", {"symbol": "贵州茅台"}), ("search_stock", {"query": "腾讯"}),
+             ("get_market_news", {"keyword": "降息"}), ("run_backtest", {"symbol": "600519", "strategy": "macd"}),
+             ("run_backtest", {"symbol": "600519", "strategy": "nope"}), ("optimize_strategy", {"symbol": 600519, "strategy": "rsi"}),
+             ("run_rl_experiment", {"symbol": "600519"}), ("run_rl_experiment", {"symbol": "600519", "preset": "scared"}),
+             ("run_rl_experiment", {"symbol": "600519", "reward": {"loss_mult": 2}}),
+             ("run_rl_experiment", {"symbol": "600519", "preset": "nope"}), ("compare_backtests", {"symbols": ["a"], "variants": [{}, {}]}),
+             ("get_watchlist", {}), ("unknown_tool", {"symbol": "x"}), ("get_quotes", None),
+             ("get_stock_news", {"symbol": "x" * 100}), ("update_watchlist", {"add": ["茅台"]})]
+    described = [{"name": n, "args": a, "text": describe_call(n, a)} for n, a in calls]
+    moments = ["2026-12-01T10:30:00+08:00", "2026-12-05T23:45:00+08:00", "2026-12-07T03:10:00+08:00",
+               "2026-07-01T21:40:00+08:00", "2026-03-09T22:00:00+08:00"]
+    notes = [{"now": m, "note": context_note(datetime.fromisoformat(m).astimezone(CN_TZ))} for m in moments]
+    results = [ToolResult({"quotes": [{"symbol": "600519.SH", "price": 1485.75, "name": "贵州茅台"}]}),
+               ToolResult({"error": "数据源超时"}, is_error=True)]
+    shapes_out = {}
+    for fmt in ("anthropic", "openai"):
+        w = wire.make_wire(ApiProfile("other", fmt, "http://127.0.0.1:9", "m", AI_KEY))
+        calls_ = [wire.ToolCall("c1", "get_quotes", {}), wire.ToolCall("c2", "get_technical_indicators", {})]
+        shapes_out[fmt] = {"user": [w.user_message("问题", "环境", carry) for carry in ("", "记录")],
+                           "results": w.tool_results(list(zip(calls_, results)))}
+    return {"normalize": normalize, "local": local, "builds": builds, "old_profile_public": old.public(),
+            "details": details, "statuses": statuses, "listing_errors": listing_errors, "model_ids": model_ids,
+            "list_items": list_items, "tool_calls": merged, "extras": extras, "cache_marks": cache_marks,
+            "trim": {"history": history, "cases": trims}, "digests": digests, "clips": clips, "described": described,
+            "context_notes": notes, "wire_shapes": shapes_out}
+
+
+# ------------------------------------------------------- 阶段 4：助手的工具 ----
+
+# 要联网的工具：record-tools 时真的去取、把原始返回录进 recorded/stage4.json，之后都回放
+TOOL_CALLS = [
+    ("search_stock", {"query": "茅台"}), ("search_stock", {"query": "zzzzqqq", "limit": 3}),
+    ("get_quotes", {"symbols": ["600519", "00700", "AAPL", "ZZZZZZ"]}), ("get_quotes", {"symbols": "600519，000300"}),
+    ("get_quotes", {"symbols": []}), ("get_quotes", {"symbols": 5}),
+    ("get_market_overview", {}), ("get_market_overview", {"markets": ["hk"]}),
+    ("get_price_history", {"symbol": "600519"}), ("get_price_history", {"symbol": "00700", "period": "week", "count": 12}),
+    ("get_price_history", {"symbol": "AAPL", "start": "2026-09-01", "end": "2026-11-20"}),
+    ("get_price_history", {"symbol": "600519", "period": "hour"}), ("get_price_history", {"symbol": "600519", "start": "bad"}),
+    ("get_price_history", {}), ("get_technical_indicators", {"symbol": "600519"}),
+    ("get_technical_indicators", {"symbol": "$$$"}),
+    ("get_stock_news", {"symbol": "600519", "limit": 5, "include_announcements": True}),
+    ("get_stock_news", {"symbol": "AAPL", "limit": 3}), ("get_market_news", {"limit": 5}),
+    ("get_market_news", {"keyword": "美元", "important_only": True, "limit": 3}),
+    ("read_news_article", "ARTICLE"), ("read_news_article", {"url": "https://example.com/a.html"}),
+    ("get_watchlist", {}), ("update_watchlist", {"add": ["600036", "$$$", "600519"], "remove": ["AAPL", "000001"]}),
+    ("update_watchlist", {}), ("no_such_tool", {}), ("get_quotes", None), ("get_quotes", {"symbols": ["600519"], "x": 1}),
+]
+# 不联网的工具：回测、对比、寻优用阶段 2 的合成行情，强化学习用阶段 3 的
+OFFLINE_TOOL_CALLS = [
+    ("run_backtest", {"symbol": "600000", "strategy": "ma_cross", "params": {"fast": 5, "slow": 20}, "start": "D100",
+                      "label": "均线"}),
+    ("run_backtest", {"symbol": "600000", "strategy": "rsi", "start": "D100", "stop_loss_pct": 5, "params": "bad"}),
+    ("run_backtest", {"symbol": "600000"}), ("run_backtest", {"symbol": "600000", "strategy": "nope"}),
+    ("compare_backtests", {"symbols": ["600000"], "variants": [{"strategy": "buy_hold"}, {"strategy": "macd"}], "start": "D100"}),
+    ("compare_backtests", {"symbols": ["600000"], "variants": "x"}),
+    ("optimize_strategy", {"symbol": "600000", "strategy": "ma_cross", "grid": {"fast": [5, 10], "slow": [20, 30]},
+                           "start": "D100", "top_n": 3}),
+    ("optimize_strategy", {"symbol": "600000", "strategy": "ma_cross", "grid": {"fast": [5]}, "train_ratio": "abc"}),
+    ("optimize_strategy", {"symbol": "600000", "strategy": "ma_cross", "grid": [5]}),
+]
+RL_TOOL_CALLS = [
+    ("run_rl_experiment", {"symbol": "600000", "start": "2016-01-01", "episodes": 20, "monkeys": 1, "preset": "realized"}),
+    ("run_rl_experiment", {"symbol": "600000", "start": "2016-01-01", "episodes": 20, "monkeys": 1,
+                           "reward": {"loss_mult": 1.2}}),
+    ("run_rl_experiment", {"symbol": "600000", "preset": "nope"}),
+    ("run_rl_experiment", {"symbol": "600000", "reward": {"loss_mult": 99}}),
+]
+
+
+def normalize_tool(value):
+    """结果记录的编号是随机的：对照时换成固定的占位。"""
+    if isinstance(value, dict):
+        return {k: ("<id>" if k in ("result_id", "artifact_id") and isinstance(v, str) else normalize_tool(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [normalize_tool(v) for v in value]
+    return value
+
+
+def run_tool_calls(calls, replace: dict, fresh: bool = False) -> list[dict]:
+    """fresh：每次调用前清掉缓存（缓存按真实时间过期，录制时慢、回放时快，不清的话两次发出的请求会不一样）。"""
+    from stockagent import tools
+    from stockagent.store import Store
+    ctx = tools.ToolContext(Store(":memory:"))
+    out = []
+    for name, args in calls:
+        if fresh:
+            fresh_state()
+        if args == "ARTICLE":
+            args = {"url": replace["article_url"]}
+        elif isinstance(args, dict):
+            args = {k: (replace.get(v, v) if isinstance(v, str) else v) for k, v in args.items()}
+        r = tools.execute(name, args, ctx)
+        out.append({"name": name, "args": args, "data": normalize_tool(clean(r.data)), "card": normalize_tool(clean(r.card)),
+                    "is_error": r.is_error, "text_length": len(r.text())})
+    return out
+
+
+def record_tools() -> None:
+    """联网录工具要用的原始返回。"""
+    from stockagent import tools
+    from stockagent.data import http
+    from stockagent.store import Store
+    moment = datetime.now().astimezone().replace(microsecond=0)
+    recorder = Recorder(http._session.get)
+    with network(recorder), FrozenClock(moment).active():
+        fresh_state()
+        news = tools.execute("get_stock_news", {"symbol": "600519", "limit": 5}, tools.ToolContext(Store(":memory:")))
+        urls = [n["url"] for n in news.data.get("news", []) if "eastmoney.com" in str(n.get("url"))]
+        article = urls[0] if urls else "https://finance.eastmoney.com/a/0.html"
+        run_tool_calls(TOOL_CALLS, {"article_url": article}, fresh=True)
+    write_json(recorded_path("stage4"), {"now": moment.isoformat(), "article_url": article,
+                                         "responses": list(recorder.responses.values())})
+    print(f"录了 {len(recorder.responses)} 个请求的返回（{moment.isoformat()}）")
+
+
+def tool_cases() -> dict | None:
+    path = recorded_path("stage4")
+    if not path.exists():
+        return None
+    recording = json.loads(path.read_text(encoding="utf-8"))
+    replay = Replayer({r["key"]: r for r in recording["responses"]})
+    with network(replay), no_waiting(), FrozenClock(datetime.fromisoformat(recording["now"])).active():
+        online = run_tool_calls(TOOL_CALLS, {"article_url": recording["article_url"]}, fresh=True)
+    df = offline_frame()
+    d100 = df["date"].iloc[100].date().isoformat()
+    with offline_runner(df):
+        offline = run_tool_calls(OFFLINE_TOOL_CALLS, {"D100": d100})
+    with offline_runner(rl_frames()["regime"], RL_EVENTS):
+        rl_calls = run_tool_calls(RL_TOOL_CALLS, {})
+    return {"now": recording["now"], "online": online, "offline": offline, "rl": rl_calls,
+            "missing_requests": sorted(set(replay.missing))}
+
+
 def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
     """在全新的服务上跑每个场景，返回 {场景: [{请求, 状态码, 返回}]}。"""
     from fastapi.testclient import TestClient
@@ -882,7 +1208,7 @@ def expected_path(name: str) -> Path:
     return FIXTURES / "expected" / f"{name}.json"
 
 
-COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2", "rl", "stage3"}      # 几乎全是数字，不缩进，省地方
+COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2", "rl", "stage3", "tools"}      # 几乎全是数字，不缩进，省地方
 
 
 def write_json(path: Path, data) -> None:
@@ -913,6 +1239,10 @@ def compute_all() -> dict[str, object]:
     with FrozenClock(moment).active(), offline_runner(rl_frames()["regime"], RL_EVENTS):
         out["stage3"] = {"now": recording["now"], "scenarios": run_scenarios(STAGE3_SCENARIOS)}
     out["rl"] = rl_cases()
+    out["ai"] = ai_cases()
+    tools_expected = tool_cases()
+    if tools_expected is not None:
+        out["tools"] = tools_expected
     return out
 
 
@@ -978,6 +1308,9 @@ if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else ""
     if command == "record":
         record()
+        expect()
+    elif command == "record-tools":
+        record_tools()
         expect()
     elif command == "expect":
         expect()

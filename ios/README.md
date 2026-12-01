@@ -51,6 +51,18 @@ xcrun simctl install "iPhone 16" ios/build/Build/Products/Release-iphonesimulato
 .venv/bin/python ios/fixtures.py record
 ```
 
+助手的 14 个工具另有一份录好的返回（`recorded/stage4.json`），要重录时：
+
+```bash
+.venv/bin/python ios/fixtures.py record-tools
+```
+
+AI 助手的测试（`AIBrainTests`、`AIModelListTests`、`AIServerTests`）会起一个 `tests/fake_llm.py` 的进程当模型服务，和 Python 版的测试用同一个模拟服务；Python 按顺序找 `KANPAN_PYTHON`、往上几层的 `.venv/bin/python`、系统的 `python3`，都没有时这几项跳过。在模拟器里手工试接入，先起模拟服务，再在设置页选「其他服务」，接口地址填 `http://127.0.0.1:8791/v1`，密钥照它打印的填：
+
+```bash
+.venv/bin/python -m tests.fake_llm 8791
+```
+
 走真实网络对照两边的接口（两边都用临时数据目录起服务，会加删自选股）：
 
 ```bash

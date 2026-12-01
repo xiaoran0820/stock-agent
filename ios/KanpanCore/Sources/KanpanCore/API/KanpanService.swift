@@ -22,6 +22,8 @@ public struct KanpanConfig {
     public var clock: () -> Date = Date.init
     /// 回测、强化学习用的行情（测试里换成一段固定的行情；不给就用数据服务）
     public var backtestData: BacktestData?
+    /// 对话的大脑（测试里换成可控的替身；不给就是直连用户自己接入的 API）
+    var chatBrain: ChatBrain?
     /// 启动时在后台预取首页要用的数据（概览、快讯、自选股行情）
     public var warmUp = true
 
@@ -50,6 +52,8 @@ public final class KanpanService {
 
     /// 数据服务（测试里用来清缓存、去掉等待）
     public var data: DataService { api.data }
+    /// 直连自己的 API 的大脑（测试里换掉工具的执行）
+    var brain: DirectBrain { api.brain }
 
     /// 页面地址（http://127.0.0.1:端口/）；服务没在运行时是 nil。
     public var url: URL? {

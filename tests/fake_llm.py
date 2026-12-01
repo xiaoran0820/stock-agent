@@ -30,6 +30,11 @@
 也可以单独运行，用来在页面上手工试"接入自己的 API"（不花钱、不需要真实密钥）：
     .venv/bin/python -m tests.fake_llm 8791
 然后在设置页选"其他服务"，接口地址和密钥按它打印的填。
+
+单独运行时，iPhone 版（Swift）的测试通过 /_fake/ 下的几个控制接口用它（这些请求不记进 requests）：
+    GET  /_fake/requests   收到过的请求        POST /_fake/reset    清空记录、恢复默认设置
+    POST /_fake/config     改设置（reject_stream_options、plain_json、models、page_size、model_prefix、
+                           ignore_cursor、canned）                  POST /_fake/release  放行 SLOW 剧本
 """
 
 from __future__ import annotations
@@ -140,6 +145,8 @@ class FakeLLM:
                 except ValueError:
                     body = {}
                 path = self.path.split("?")[0].rstrip("/")
+                if path.startswith("/_fake/"):
+                    return self._control(path, body)
                 headers = {k.lower(): v for k, v in self.headers.items()}
                 owner.requests.append({"method": "POST", "path": path, "headers": headers, "body": body})
                 try:
@@ -157,6 +164,8 @@ class FakeLLM:
             def do_GET(self) -> None:
                 path, _, query = self.path.partition("?")
                 path = path.rstrip("/")
+                if path.startswith("/_fake/"):
+                    return self._control(path, {})
                 params = {k: v[-1] for k, v in parse_qs(query).items()}
                 headers = {k.lower(): v for k, v in self.headers.items()}
                 owner.requests.append({"method": "GET", "path": path, "headers": headers, "body": {}, "query": params})
@@ -173,6 +182,25 @@ class FakeLLM:
                     self._models(shape, headers, params)
                 except (BrokenPipeError, ConnectionResetError, OSError):
                     self.close_connection = True
+
+            # ------------------------------------------- 控制接口（给 Swift 测试用） ----
+            def _control(self, path: str, body: dict) -> None:
+                if path == "/_fake/requests":
+                    return self._json(200, {"requests": owner.requests})
+                if path == "/_fake/reset":
+                    owner.reset()
+                elif path == "/_fake/config":
+                    for key in ("reject_stream_options", "plain_json", "models", "page_size", "model_prefix",
+                                "ignore_cursor"):
+                        if key in body:
+                            setattr(owner, key, body[key])
+                    for route, (code, answer) in (body.get("canned") or {}).items():
+                        owner.canned[route] = (int(code), answer)
+                elif path == "/_fake/release":
+                    owner.release.set()
+                else:
+                    return self._json(404, {"error": {"message": "no such control"}})
+                self._json(200, {"ok": True})
 
             # ------------------------------------------------------- 模型列表 ----
             def _models(self, shape: str, headers: dict, params: dict) -> None:
@@ -469,6 +497,17 @@ class FakeLLM:
         if "ERRCHUNK" in turn_text:
             return [("thinking", "出事了"), ("text", "说到一"), ("error", "upstream exploded")], "end"
         return [("thinking", "先想想"), ("text", M1), *[tool(n, a) for n, a in DEFAULT_CALLS]], "tools"
+
+    def reset(self) -> None:
+        """恢复成刚启动时的样子（给 /_fake/reset 用）。"""
+        with self._lock:
+            self.requests.clear()
+            self.reject_stream_options = self.plain_json = self.ignore_cursor = False
+            self.models = [dict(m) for m in MODELS]
+            self.page_size, self.model_prefix = 20, ""
+            self.canned.clear()
+            self.release.clear()
+            self._n = self._flaky_hits = 0
 
     def close(self) -> None:
         self.release.set()

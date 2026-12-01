@@ -150,16 +150,18 @@ public extension JSON {
     /// 紧凑格式，非 ASCII 字符原样输出：和 FastAPI 的 JSONResponse 一样
     /// （json.dumps(ensure_ascii=False, separators=(",", ":"))）。
     /// NaN 和无穷大输出成 null（Python 那边会直接报错，页面也读不了这两个值）。
-    func serialized() -> String {
+    ///
+    /// spaced 为真时用 Python json.dumps 的默认分隔符（", " 和 ": "），也就是 json.dumps(x, ensure_ascii=False) 的写法。
+    func serialized(spaced: Bool = false) -> String {
         var out = ""
         out.reserveCapacity(256)
-        JSON.write(self, into: &out)
+        JSON.write(self, into: &out, spaced: spaced)
         return out
     }
 
     func data() -> Data { Data(serialized().utf8) }
 
-    private static func write(_ value: JSON, into out: inout String) {
+    private static func write(_ value: JSON, into out: inout String, spaced: Bool) {
         switch value {
         case .null: out += "null"
         case let .bool(v): out += v ? "true" : "false"
@@ -169,17 +171,17 @@ public extension JSON {
         case let .array(items):
             out += "["
             for (i, item) in items.enumerated() {
-                if i > 0 { out += "," }
-                write(item, into: &out)
+                if i > 0 { out += spaced ? ", " : "," }
+                write(item, into: &out, spaced: spaced)
             }
             out += "]"
         case let .object(object):
             out += "{"
             for (i, pair) in object.pairs.enumerated() {
-                if i > 0 { out += "," }
+                if i > 0 { out += spaced ? ", " : "," }
                 writeString(pair.key, into: &out)
-                out += ":"
-                write(pair.value, into: &out)
+                out += spaced ? ": " : ":"
+                write(pair.value, into: &out, spaced: spaced)
             }
             out += "}"
         }
@@ -458,5 +460,15 @@ private struct JSONParser {
         if isInteger, let v = Int(text) { return .int(v) }
         guard let v = Double(text) else { throw fail("无法识别的数字") }
         return .double(v)
+    }
+}
+
+extension NSLocking {
+    /// 在锁里做一件事（异步函数里不能直接调 lock / unlock，改用这个同步的小函数）
+    @discardableResult
+    func locked<T>(_ body: () throws -> T) rethrows -> T {
+        lock()
+        defer { unlock() }
+        return try body()
     }
 }

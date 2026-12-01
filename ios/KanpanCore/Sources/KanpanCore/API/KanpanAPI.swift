@@ -9,12 +9,18 @@ final class KanpanAPI {
     let files: StaticFiles
     let store: Store
     let data: DataService
+    let profiles: AIProfileStore
+    let brain: DirectBrain
+    let chat: ChatService
 
     init(config: KanpanConfig) throws {
         self.config = config
         files = StaticFiles(root: config.webDirectory)
         store = try Store(path: config.dataDirectory.appendingPathComponent("stockagent.db").path)
         data = DataService(transport: config.transport ?? URLSessionTransport(), clock: config.clock)
+        profiles = AIProfileStore(directory: config.dataDirectory)
+        brain = DirectBrain(ctx: ToolContext(store: store, data: data, backtest: config.backtestData ?? data), profiles: profiles)
+        chat = ChatService(store: store, brain: config.chatBrain ?? brain)
         registerRoutes()
     }
 
@@ -61,15 +67,8 @@ final class KanpanAPI {
 
     // MARK: - 路由
 
-    /// 还没搬到 Swift 的接口：方法、路径、给用户看的功能名。搬好一个就从这里删掉一个。
-    static let pending: [(String, String, String)] = [
-        ("GET", "/api/ai", "AI 接口设置"), ("PUT", "/api/ai", "AI 接口设置"), ("DELETE", "/api/ai", "AI 接口设置"),
-        ("POST", "/api/ai/models", "读取模型列表"),
-        ("GET", "/api/conversations", "AI 对话"), ("POST", "/api/conversations", "AI 对话"),
-        ("GET", "/api/conversations/{cid}", "AI 对话"), ("DELETE", "/api/conversations/{cid}", "AI 对话"),
-        ("POST", "/api/conversations/{cid}/messages", "AI 对话"), ("POST", "/api/conversations/{cid}/stop", "AI 对话"),
-        ("GET", "/api/conversations/{cid}/events", "AI 对话"),
-    ]
+    /// 还没搬到 Swift 的接口：方法、路径、给用户看的功能名。搬好一个就从这里删掉一个（阶段 4 起全部搬完了）。
+    static let pending: [(String, String, String)] = []
 
     private func registerRoutes() {
         router.get("/api/status") { [unowned self] request, _ in .json(self.status(request)) }
@@ -86,6 +85,7 @@ final class KanpanAPI {
 
         registerMarketRoutes()
         registerBacktestRoutes()
+        registerAIRoutes()
 
         for (method, pattern, feature) in KanpanAPI.pending {
             router.add([method], pattern) { _, _ in
@@ -112,6 +112,8 @@ final class KanpanAPI {
 
     /// 对话功能现在能不能用。和 Python 版的 brain.agent_status 一样；iPhone 上只有「自己填的 API」这一条路。
     func agentStatus() -> JSON {
-        ["ready": false, "mode": "off", "missing": ["api"], "ignored_env": []]
+        guard let profile = profiles.get() else { return ["ready": false, "mode": "off", "missing": ["api"], "ignored_env": []] }
+        return ["ready": true, "mode": "custom", "missing": [], "ignored_env": [], "provider": .string(profile.providerName),
+                "model": .string(profile.model)]
     }
 }

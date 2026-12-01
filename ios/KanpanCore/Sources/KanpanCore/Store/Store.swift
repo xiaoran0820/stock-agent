@@ -30,7 +30,7 @@ public final class Store {
 
     public let path: String
     private var db: OpaquePointer?
-    private let lock = NSRecursiveLock()
+    let lock = NSRecursiveLock()
 
     public struct StoreError: Error, CustomStringConvertible {
         public let message: String
@@ -143,6 +143,13 @@ public final class Store {
 
     func one(_ sql: String, _ args: [Value] = []) throws -> [String: Value]? { try all(sql, args).first }
 
+    /// 刚插入的那一行的编号（调用方要和插入语句在同一把锁里）
+    func lastInsertID() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Int(sqlite3_last_insert_rowid(db))
+    }
+
     /// 把一行变成 JSON 对象（按给定的列顺序）。
     static func json(_ row: [String: Value], _ columns: [String]) -> JSONObject {
         var out = JSONObject()
@@ -239,5 +246,86 @@ extension Store {
         return try all(sql + " ORDER BY created_at DESC LIMIT ?", args + [.int(limit)]).map {
             Store.json($0, ["id", "kind", "title", "created_at"])
         }
+    }
+}
+
+// MARK: - 对话
+
+extension Store {
+    static let conversationColumns = ["id", "title", "created_at", "updated_at", "session_id", "session_state"]
+    static let publicConversationColumns = ["id", "title", "created_at", "updated_at"]
+
+    public func createConversation(title: String = "新对话") throws -> JSONObject {
+        let id = Store.newID(), now = Date().timeIntervalSince1970
+        try run("INSERT INTO conversations(id, title, created_at, updated_at) VALUES (?,?,?,?)",
+                [.text(id), .text(title), .real(now), .real(now)])
+        return try getConversation(id) ?? JSONObject()
+    }
+
+    public func getConversation(_ id: String) throws -> JSONObject? {
+        try one("SELECT * FROM conversations WHERE id=?", [.text(id)]).map { Store.json($0, Store.conversationColumns) }
+    }
+
+    public func listConversations(limit: Int = 100) throws -> [JSONObject] {
+        try all("SELECT id, title, created_at, updated_at FROM conversations ORDER BY updated_at DESC LIMIT ?", [.int(limit)])
+            .map { Store.json($0, Store.publicConversationColumns) }
+    }
+
+    /// 改标题（顺带更新 updated_at）；不给标题时只更新时间。
+    public func updateConversation(_ id: String, title: String? = nil) throws {
+        if let title {
+            try run("UPDATE conversations SET title=?, updated_at=? WHERE id=?",
+                    [.text(title), .real(Date().timeIntervalSince1970), .text(id)])
+        } else {
+            try run("UPDATE conversations SET updated_at=? WHERE id=?", [.real(Date().timeIntervalSince1970), .text(id)])
+        }
+    }
+
+    public func deleteConversation(_ id: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("DELETE FROM messages WHERE conversation_id=?", [.text(id)])
+        try run("DELETE FROM brain_state WHERE conversation_id=?", [.text(id)])
+        try run("DELETE FROM conversations WHERE id=?", [.text(id)])
+    }
+
+    // MARK: 模型上下文（直连自己的 API 时，发给模型的原始消息历史存在本机）
+
+    public func getBrainState(_ id: String) -> JSONObject? {
+        guard let row = try? one("SELECT data FROM brain_state WHERE conversation_id=?", [.text(id)]),
+              case let .text(text)? = row["data"], let data = try? JSON.parse(text) else { return nil }
+        return data.objectValue
+    }
+
+    public func setBrainState(_ id: String, _ data: JSONObject) {
+        _ = try? run("INSERT INTO brain_state(conversation_id, data) VALUES (?,?) "
+                     + "ON CONFLICT(conversation_id) DO UPDATE SET data=excluded.data",
+                     [.text(id), .text(JSON.object(data).serialized())])
+    }
+
+    // MARK: 消息
+
+    public func addMessage(_ id: String, role: String, kind: String, content: JSONObject) throws -> JSONObject {
+        let now = Date().timeIntervalSince1970
+        lock.lock()
+        defer { lock.unlock() }
+        try run("INSERT INTO messages(conversation_id, role, kind, content, created_at) VALUES (?,?,?,?,?)",
+                [.text(id), .text(role), .text(kind), .text(JSON.object(content).serialized()), .real(now)])
+        let mid = lastInsertID()
+        try run("UPDATE conversations SET updated_at=? WHERE id=?", [.real(now), .text(id)])
+        return ["id": .int(mid), "role": .string(role), "kind": .string(kind), "content": .object(content), "created_at": .double(now)]
+    }
+
+    public func updateMessage(_ mid: Int, _ content: JSONObject) throws {
+        try run("UPDATE messages SET content=? WHERE id=?", [.text(JSON.object(content).serialized()), .int(mid)])
+    }
+
+    public func messages(_ id: String) throws -> [JSONObject] {
+        try all("SELECT id, role, kind, content, created_at FROM messages WHERE conversation_id=? ORDER BY id", [.text(id)])
+            .map { row in
+                var m = Store.json(row, ["id", "role", "kind", "content", "created_at"])
+                m["content"] = (m["content"]?.stringValue).flatMap { try? JSON.parse($0) } ?? .object([:])
+                return m
+            }
     }
 }

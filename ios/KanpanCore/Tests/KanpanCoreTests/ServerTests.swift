@@ -85,13 +85,16 @@ final class ServerTests: XCTestCase {
 
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
-        let pending = try RawHTTP.request(port: running.port, "POST", "/api/ai/models", body: "{}",
-                                          headers: ["X-Requested-With: stockagent"])
-        XCTAssertEqual(pending.status, 501)
-        XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（读取模型列表）")
+        // 阶段 4 起所有接口都搬完了，原来回「还没做」的现在都是真接口
+        XCTAssertTrue(KanpanAPI.pending.isEmpty)
+        let models = try RawHTTP.request(port: running.port, "POST", "/api/ai/models", body: "{}",
+                                         headers: ["X-Requested-With: stockagent"])
+        XCTAssertEqual(models.status, 422)
+        XCTAssertEqual(models.json?["error"], "请求参数不正确：provider")
         let withParam = try RawHTTP.request(port: running.port, "DELETE", "/api/conversations/abc",
                                             headers: ["X-Requested-With: stockagent"])
-        XCTAssertEqual(withParam.status, 501)
+        XCTAssertEqual(withParam.status, 404)
+        XCTAssertEqual(withParam.json?["error"], "对话不存在")
         // 数据源连不上时：502 和一句说明（这里的数据源是空的回放，什么都取不到）
         let offline = try RawHTTP.get(port: running.port, "/api/quotes?symbols=600519")
         XCTAssertEqual(offline.status, 502)

@@ -3,8 +3,9 @@
     .venv/bin/python ios/shared_data.py export   重新导出
     .venv/bin/python ios/shared_data.py check    导出的文件和现在的代码一致吗（tests/test_ios_shared_data.py 也查）
 
-导出的是「数据」：版本号、内置策略的说明和参数、自定义条件的语法说明（之后阶段会加上强化学习方案的数值、
-提示词、给模型用的工具定义、AI 服务预设）。算法和各家接口的特殊处理两边各自实现。
+导出的是「数据」：版本号、内置策略的说明和参数、自定义条件的语法说明、强化学习方案的数值和说明、
+AI 服务预设（接口地址、模型、附加参数、读取模型列表的特殊做法）、系统提示词、给模型用的工具定义。
+算法和各家接口的特殊处理两边各自实现。
 文件：ios/KanpanCore/Sources/KanpanCore/Resources/shared.json
 """
 
@@ -21,11 +22,13 @@ OUTPUT = ROOT / "ios" / "KanpanCore" / "Sources" / "KanpanCore" / "Resources" / 
 
 
 def build() -> dict:
-    from stockagent import __version__
+    from stockagent import __version__, aiprofile
     from stockagent.backtest.expr import DOC as EXPR_DOC
     from stockagent.backtest.expr import MAX_LEN, MAX_NODES, MAX_WINDOW
     from stockagent.backtest import rl
     from stockagent.backtest.strategies import list_strategies
+    from stockagent.brain.prompts import SYSTEM_PROMPT
+    from stockagent.tools import TOOLS
 
     return {
         "_comment": "由 ios/shared_data.py 从 Python 版导出，不要手改；改 Python 那边再重新导出。",
@@ -33,6 +36,16 @@ def build() -> dict:
         "strategies": list_strategies(),
         "expression": {"help": EXPR_DOC, "max_len": MAX_LEN, "max_nodes": MAX_NODES, "max_window": MAX_WINDOW},
         "rl": {"default_preset": rl.DEFAULT_PRESET, "presets": rl.presets_public(), "custom": rl.custom_public()},
+        "ai": {
+            "anthropic_host": aiprofile.ANTHROPIC_HOST,
+            "limits": {"url": aiprofile.MAX_URL, "model": aiprofile.MAX_MODEL, "key": aiprofile.MAX_KEY},
+            "presets": [{"id": p.id, "name": p.name, "format": p.format, "base_url": p.base_url, "models": list(p.models),
+                         "note": p.note, "extra": p.extra, "echo_reasoning": p.echo_reasoning, "listing": p.listing}
+                        for p in aiprofile.PRESETS],
+        },
+        "system_prompt": SYSTEM_PROMPT,
+        "tools": [{"name": t.name, "title": t.title, "description": t.description, "input_schema": t.input_schema}
+                  for t in TOOLS],
     }
 
 

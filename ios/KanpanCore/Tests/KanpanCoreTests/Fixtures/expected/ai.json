@@ -1,0 +1,4231 @@
+{
+ "normalize": [
+  {
+   "raw": "api.deepseek.com",
+   "format": "openai",
+   "url": "https://api.deepseek.com"
+  },
+  {
+   "raw": "api.deepseek.com",
+   "format": "anthropic",
+   "url": "https://api.deepseek.com"
+  },
+  {
+   "raw": "https://API.DeepSeek.com/",
+   "format": "openai",
+   "url": "https://api.deepseek.com"
+  },
+  {
+   "raw": "https://API.DeepSeek.com/",
+   "format": "anthropic",
+   "url": "https://api.deepseek.com"
+  },
+  {
+   "raw": "https://api.deepseek.com/v1/chat/completions/",
+   "format": "openai",
+   "url": "https://api.deepseek.com/v1"
+  },
+  {
+   "raw": "https://api.deepseek.com/v1/chat/completions/",
+   "format": "anthropic",
+   "url": "https://api.deepseek.com/v1/chat/completions"
+  },
+  {
+   "raw": "https://api.deepseek.com/anthropic/v1/messages",
+   "format": "openai",
+   "url": "https://api.deepseek.com/anthropic/v1/messages"
+  },
+  {
+   "raw": "https://api.deepseek.com/anthropic/v1/messages",
+   "format": "anthropic",
+   "url": "https://api.deepseek.com/anthropic"
+  },
+  {
+   "raw": "https://gateway.example/claude/v1",
+   "format": "openai",
+   "url": "https://gateway.example/claude/v1"
+  },
+  {
+   "raw": "https://gateway.example/claude/v1",
+   "format": "anthropic",
+   "url": "https://gateway.example/claude"
+  },
+  {
+   "raw": "http://localhost:11434/v1",
+   "format": "openai",
+   "url": "http://localhost:11434/v1"
+  },
+  {
+   "raw": "http://localhost:11434/v1",
+   "format": "anthropic",
+   "url": "http://localhost:11434"
+  },
+  {
+   "raw": "http://192.168.1.5:8080",
+   "format": "openai",
+   "url": "http://192.168.1.5:8080"
+  },
+  {
+   "raw": "http://192.168.1.5:8080",
+   "format": "anthropic",
+   "url": "http://192.168.1.5:8080"
+  },
+  {
+   "raw": "http://[::1]:8000/v1",
+   "format": "openai",
+   "url": "http://[::1]:8000/v1"
+  },
+  {
+   "raw": "http://[::1]:8000/v1",
+   "format": "anthropic",
+   "url": "http://[::1]:8000"
+  },
+  {
+   "raw": "http://nas/v1",
+   "format": "openai",
+   "url": "http://nas/v1"
+  },
+  {
+   "raw": "http://nas/v1",
+   "format": "anthropic",
+   "url": "http://nas"
+  },
+  {
+   "raw": "",
+   "format": "openai",
+   "url": ""
+  },
+  {
+   "raw": "",
+   "format": "anthropic",
+   "url": ""
+  },
+  {
+   "raw": "   ",
+   "format": "openai",
+   "url": ""
+  },
+  {
+   "raw": "   ",
+   "format": "anthropic",
+   "url": ""
+  },
+  {
+   "raw": "http://api.example.com/v1",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://api.example.com/v1",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "ftp://api.example.com",
+   "format": "openai",
+   "error": "接口地址要以 https:// 开头，例如 https://api.deepseek.com"
+  },
+  {
+   "raw": "ftp://api.example.com",
+   "format": "anthropic",
+   "error": "接口地址要以 https:// 开头，例如 https://api.deepseek.com"
+  },
+  {
+   "raw": "https://user:secret@api.example.com",
+   "format": "openai",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://user:secret@api.example.com",
+   "format": "anthropic",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://:pw@api.example.com",
+   "format": "openai",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://:pw@api.example.com",
+   "format": "anthropic",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://user@api.example.com",
+   "format": "openai",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://user@api.example.com",
+   "format": "anthropic",
+   "error": "接口地址里不要带用户名或密码，密钥请填在 API Key 一栏。"
+  },
+  {
+   "raw": "https://api.example.com/v1?key=abc",
+   "format": "openai",
+   "error": "接口地址不要带 ? 或 # 后面的内容。"
+  },
+  {
+   "raw": "https://api.example.com/v1?key=abc",
+   "format": "anthropic",
+   "error": "接口地址不要带 ? 或 # 后面的内容。"
+  },
+  {
+   "raw": "https://api.example.com/v1#frag",
+   "format": "openai",
+   "error": "接口地址不要带 ? 或 # 后面的内容。"
+  },
+  {
+   "raw": "https://api.example.com/v1#frag",
+   "format": "anthropic",
+   "error": "接口地址不要带 ? 或 # 后面的内容。"
+  },
+  {
+   "raw": "https://api.example.com/v1?",
+   "format": "openai",
+   "url": "https://api.example.com/v1"
+  },
+  {
+   "raw": "https://api.example.com/v1?",
+   "format": "anthropic",
+   "url": "https://api.example.com"
+  },
+  {
+   "raw": "https://api.example.com/v 1",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com/v 1",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://",
+   "format": "openai",
+   "error": "接口地址要以 https:// 开头，例如 https://api.deepseek.com"
+  },
+  {
+   "raw": "https://",
+   "format": "anthropic",
+   "error": "接口地址要以 https:// 开头，例如 https://api.deepseek.com"
+  },
+  {
+   "raw": "https://[bad",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://[bad",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://bad]",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://bad]",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com:99999",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com:99999",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com:0",
+   "format": "openai",
+   "url": "https://api.example.com:0"
+  },
+  {
+   "raw": "https://api.example.com:0",
+   "format": "anthropic",
+   "url": "https://api.example.com:0"
+  },
+  {
+   "raw": "https://api.example.com:443/v1",
+   "format": "openai",
+   "url": "https://api.example.com:443/v1"
+  },
+  {
+   "raw": "https://api.example.com:443/v1",
+   "format": "anthropic",
+   "url": "https://api.example.com:443"
+  },
+  {
+   "raw": "https://api.example.com:/v1",
+   "format": "openai",
+   "url": "https://api.example.com/v1"
+  },
+  {
+   "raw": "https://api.example.com:/v1",
+   "format": "anthropic",
+   "url": "https://api.example.com"
+  },
+  {
+   "raw": "https://api.example.com:abc",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com:abc",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "HTTPS://Api.Example.COM/V1/Chat/Completions",
+   "format": "openai",
+   "url": "https://api.example.com/V1"
+  },
+  {
+   "raw": "HTTPS://Api.Example.COM/V1/Chat/Completions",
+   "format": "anthropic",
+   "url": "https://api.example.com/V1/Chat/Completions"
+  },
+  {
+   "raw": "https://api.example.com/MESSAGES",
+   "format": "openai",
+   "url": "https://api.example.com/MESSAGES"
+  },
+  {
+   "raw": "https://api.example.com/MESSAGES",
+   "format": "anthropic",
+   "url": "https://api.example.com"
+  },
+  {
+   "raw": "https://x.example/v1/",
+   "format": "openai",
+   "url": "https://x.example/v1"
+  },
+  {
+   "raw": "https://x.example/v1/",
+   "format": "anthropic",
+   "url": "https://x.example"
+  },
+  {
+   "raw": "http://10.1.2.3/v1",
+   "format": "openai",
+   "url": "http://10.1.2.3/v1"
+  },
+  {
+   "raw": "http://10.1.2.3/v1",
+   "format": "anthropic",
+   "url": "http://10.1.2.3"
+  },
+  {
+   "raw": "http://172.16.0.1",
+   "format": "openai",
+   "url": "http://172.16.0.1"
+  },
+  {
+   "raw": "http://172.16.0.1",
+   "format": "anthropic",
+   "url": "http://172.16.0.1"
+  },
+  {
+   "raw": "http://172.32.0.1",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://172.32.0.1",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://169.254.1.1",
+   "format": "openai",
+   "url": "http://169.254.1.1"
+  },
+  {
+   "raw": "http://169.254.1.1",
+   "format": "anthropic",
+   "url": "http://169.254.1.1"
+  },
+  {
+   "raw": "http://100.64.0.1",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://100.64.0.1",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://127.0.0.1:8791/v1",
+   "format": "openai",
+   "url": "http://127.0.0.1:8791/v1"
+  },
+  {
+   "raw": "http://127.0.0.1:8791/v1",
+   "format": "anthropic",
+   "url": "http://127.0.0.1:8791"
+  },
+  {
+   "raw": "http://[fe80::1]:80",
+   "format": "openai",
+   "url": "http://[fe80::1]:80"
+  },
+  {
+   "raw": "http://[fe80::1]:80",
+   "format": "anthropic",
+   "url": "http://[fe80::1]:80"
+  },
+  {
+   "raw": "http://[::ffff:192.168.1.1]/x",
+   "format": "openai",
+   "url": "http://[::ffff:192.168.1.1]/x"
+  },
+  {
+   "raw": "http://[::ffff:192.168.1.1]/x",
+   "format": "anthropic",
+   "url": "http://[::ffff:192.168.1.1]/x"
+  },
+  {
+   "raw": "http://[2001:db8::1]",
+   "format": "openai",
+   "url": "http://[2001:db8::1]"
+  },
+  {
+   "raw": "http://[2001:db8::1]",
+   "format": "anthropic",
+   "url": "http://[2001:db8::1]"
+  },
+  {
+   "raw": "http://[2606:4700::1111]",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://[2606:4700::1111]",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "https://[v1.fe80::1]",
+   "format": "openai",
+   "url": "https://[v1.fe80::1]"
+  },
+  {
+   "raw": "https://[v1.fe80::1]",
+   "format": "anthropic",
+   "url": "https://[v1.fe80::1]"
+  },
+  {
+   "raw": "https://[127.0.0.1]",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://[127.0.0.1]",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "http://box.lan:8080",
+   "format": "openai",
+   "url": "http://box.lan:8080"
+  },
+  {
+   "raw": "http://box.lan:8080",
+   "format": "anthropic",
+   "url": "http://box.lan:8080"
+  },
+  {
+   "raw": "http://my.local/",
+   "format": "openai",
+   "url": "http://my.local"
+  },
+  {
+   "raw": "http://my.local/",
+   "format": "anthropic",
+   "url": "http://my.local"
+  },
+  {
+   "raw": "http://ollama.internal/v1",
+   "format": "openai",
+   "url": "http://ollama.internal/v1"
+  },
+  {
+   "raw": "http://ollama.internal/v1",
+   "format": "anthropic",
+   "url": "http://ollama.internal"
+  },
+  {
+   "raw": "http://router.home.arpa",
+   "format": "openai",
+   "url": "http://router.home.arpa"
+  },
+  {
+   "raw": "http://router.home.arpa",
+   "format": "anthropic",
+   "url": "http://router.home.arpa"
+  },
+  {
+   "raw": "http://sub.localhost:9000",
+   "format": "openai",
+   "url": "http://sub.localhost:9000"
+  },
+  {
+   "raw": "http://sub.localhost:9000",
+   "format": "anthropic",
+   "url": "http://sub.localhost:9000"
+  },
+  {
+   "raw": "http://localhost.evil.example",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://localhost.evil.example",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://8.8.8.8",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://8.8.8.8",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://0.0.0.0:8000",
+   "format": "openai",
+   "url": "http://0.0.0.0:8000"
+  },
+  {
+   "raw": "http://0.0.0.0:8000",
+   "format": "anthropic",
+   "url": "http://0.0.0.0:8000"
+  },
+  {
+   "raw": "http://255.255.255.255",
+   "format": "openai",
+   "url": "http://255.255.255.255"
+  },
+  {
+   "raw": "http://255.255.255.255",
+   "format": "anthropic",
+   "url": "http://255.255.255.255"
+  },
+  {
+   "raw": "http://010.1.1.1",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://010.1.1.1",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://1.2.3",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://1.2.3",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "https://api.example.com/v1/chat/completions/extra",
+   "format": "openai",
+   "url": "https://api.example.com/v1/chat/completions/extra"
+  },
+  {
+   "raw": "https://api.example.com/v1/chat/completions/extra",
+   "format": "anthropic",
+   "url": "https://api.example.com/v1/chat/completions/extra"
+  },
+  {
+   "raw": "https://api.example.com//v1//",
+   "format": "openai",
+   "url": "https://api.example.com//v1"
+  },
+  {
+   "raw": "https://api.example.com//v1//",
+   "format": "anthropic",
+   "url": "https://api.example.com"
+  },
+  {
+   "raw": "https://例子.测试/v1",
+   "format": "openai",
+   "url": "https://例子.测试/v1"
+  },
+  {
+   "raw": "https://例子.测试/v1",
+   "format": "anthropic",
+   "url": "https://例子.测试"
+  },
+  {
+   "raw": "https://api.example.com/v1/%20",
+   "format": "openai",
+   "url": "https://api.example.com/v1/%20"
+  },
+  {
+   "raw": "https://api.example.com/v1/%20",
+   "format": "anthropic",
+   "url": "https://api.example.com/v1/%20"
+  },
+  {
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com/\u0001",
+   "format": "openai",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "https://api.example.com/\u0001",
+   "format": "anthropic",
+   "error": "接口地址的格式不对，请照服务商文档里的 Base URL 填写。"
+  },
+  {
+   "raw": "http://LOCALHOST:1/V1",
+   "format": "openai",
+   "url": "http://localhost:1/V1"
+  },
+  {
+   "raw": "http://LOCALHOST:1/V1",
+   "format": "anthropic",
+   "url": "http://localhost:1"
+  },
+  {
+   "raw": "http://[::1]",
+   "format": "openai",
+   "url": "http://[::1]"
+  },
+  {
+   "raw": "http://[::1]",
+   "format": "anthropic",
+   "url": "http://[::1]"
+  },
+  {
+   "raw": "http://192.0.0.9",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://192.0.0.9",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://192.0.0.8",
+   "format": "openai",
+   "url": "http://192.0.0.8"
+  },
+  {
+   "raw": "http://192.0.0.8",
+   "format": "anthropic",
+   "url": "http://192.0.0.8"
+  },
+  {
+   "raw": "http://[fc00::1]",
+   "format": "openai",
+   "url": "http://[fc00::1]"
+  },
+  {
+   "raw": "http://[fc00::1]",
+   "format": "anthropic",
+   "url": "http://[fc00::1]"
+  },
+  {
+   "raw": "http://[2001:20::1]",
+   "format": "openai",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://[2001:20::1]",
+   "format": "anthropic",
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "raw": "http://198.18.0.1",
+   "format": "openai",
+   "url": "http://198.18.0.1"
+  },
+  {
+   "raw": "http://198.18.0.1",
+   "format": "anthropic",
+   "url": "http://198.18.0.1"
+  }
+ ],
+ "local": [
+  {
+   "host": "localhost",
+   "local": true
+  },
+  {
+   "host": "127.0.0.1",
+   "local": true
+  },
+  {
+   "host": "::1",
+   "local": true
+  },
+  {
+   "host": "[::1]",
+   "local": true
+  },
+  {
+   "host": "10.0.0.8",
+   "local": true
+  },
+  {
+   "host": "192.168.1.5",
+   "local": true
+  },
+  {
+   "host": "nas",
+   "local": true
+  },
+  {
+   "host": "ollama.local",
+   "local": true
+  },
+  {
+   "host": "box.lan",
+   "local": true
+  },
+  {
+   "host": "api.deepseek.com",
+   "local": false
+  },
+  {
+   "host": "8.8.8.8",
+   "local": false
+  },
+  {
+   "host": "localhost.evil.example",
+   "local": false
+  },
+  {
+   "host": "",
+   "local": false
+  },
+  {
+   "host": "LOCALHOST.",
+   "local": true
+  },
+  {
+   "host": "x.localhost",
+   "local": true
+  },
+  {
+   "host": "a.internal",
+   "local": true
+  },
+  {
+   "host": "a.home.arpa",
+   "local": true
+  },
+  {
+   "host": "172.20.1.1",
+   "local": true
+  },
+  {
+   "host": "172.15.1.1",
+   "local": false
+  },
+  {
+   "host": "169.254.0.5",
+   "local": true
+  },
+  {
+   "host": "100.64.0.1",
+   "local": false
+  },
+  {
+   "host": "fe80::1",
+   "local": true
+  },
+  {
+   "host": "fe80::1%en0",
+   "local": true
+  },
+  {
+   "host": "2001:db8::5",
+   "local": true
+  },
+  {
+   "host": "::ffff:10.0.0.1",
+   "local": true
+  },
+  {
+   "host": "::ffff:8.8.8.8",
+   "local": false
+  },
+  {
+   "host": "2001:4860::8888",
+   "local": false
+  },
+  {
+   "host": "0.0.0.0",
+   "local": true
+  },
+  {
+   "host": "192.0.0.9",
+   "local": false
+  },
+  {
+   "host": "1.1.1.1.",
+   "local": false
+  },
+  {
+   "host": "999.1.1.1",
+   "local": false
+  },
+  {
+   "host": "01.2.3.4",
+   "local": false
+  },
+  {
+   "host": "1.2.3.4.5",
+   "local": false
+  },
+  {
+   "host": "[fe80::1]",
+   "local": true
+  },
+  {
+   "host": "fc00::",
+   "local": true
+  },
+  {
+   "host": "2001:1::1",
+   "local": false
+  },
+  {
+   "host": "2001:2::1",
+   "local": true
+  }
+ ],
+ "builds": [
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": " deepseek-v4-pro ",
+   "api_key": " sk-test-not-a-real-key-1234\n",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-v4-pro",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-v4-pro",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|deepseek-v4-pro",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "anthropic",
+   "base_url": "",
+   "model": "claude-opus-5-5",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "anthropic",
+    "format": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "model": "claude-opus-5-5",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "anthropic",
+    "provider_name": "Claude（Anthropic）",
+    "format": "anthropic",
+    "base_url": "https://api.anthropic.com",
+    "model": "claude-opus-5-5",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "anthropic|https://api.anthropic.com|claude-opus-5-5",
+   "official": true,
+   "host": "api.anthropic.com"
+  },
+  {
+   "provider": "minimax",
+   "base_url": "",
+   "model": "MiniMax-M3",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "minimax",
+    "format": "anthropic",
+    "base_url": "https://api.minimax.cn/anthropic",
+    "model": "MiniMax-M3",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "minimax",
+    "provider_name": "MiniMax",
+    "format": "anthropic",
+    "base_url": "https://api.minimax.cn/anthropic",
+    "model": "MiniMax-M3",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "anthropic|https://api.minimax.cn/anthropic|MiniMax-M3",
+   "official": false,
+   "host": "api.minimax.cn"
+  },
+  {
+   "provider": "nope",
+   "base_url": "https://x.example",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "请先选择要接入的服务。"
+  },
+  {
+   "provider": " other ",
+   "base_url": "",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "请填写接口地址（服务商文档里的 Base URL）。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "  ",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "请填写模型名称。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "deepseek flash",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "模型名称里不能有空格或换行，请检查是否多复制了内容。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "请填写 API Key。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "deepseek-flash",
+   "api_key": "sk abc",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "API Key 里不能有空格或换行，请检查是否多复制了内容。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "模型名称里不能有空格或换行，请检查是否多复制了内容。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "m",
+   "api_key": "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "API Key 里不能有空格或换行，请检查是否多复制了内容。"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.example.com/v1",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "openai",
+    "base_url": "https://api.example.com/v1",
+    "model": "m",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "openai",
+    "base_url": "https://api.example.com/v1",
+    "model": "m",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.example.com/v1|m",
+   "official": false,
+   "host": "api.example.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.example.com/v1/messages",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "anthropic",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "anthropic",
+    "base_url": "https://api.example.com",
+    "model": "m",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "anthropic",
+    "base_url": "https://api.example.com",
+    "model": "m",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "anthropic|https://api.example.com|m",
+   "official": false,
+   "host": "api.example.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.example.com",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "telnet",
+   "need_model": true,
+   "error": "接口格式只能选 OpenAI 兼容或 Anthropic。"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.example.com",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": " anthropic ",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "anthropic",
+    "base_url": "https://api.example.com",
+    "model": "m",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "anthropic",
+    "base_url": "https://api.example.com",
+    "model": "m",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "anthropic|https://api.example.com|m",
+   "official": false,
+   "host": "api.example.com"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "m",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "anthropic",
+   "need_model": true,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|m",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "http://localhost:11434/v1",
+   "model": "qwen3:8b",
+   "api_key": "",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "model": "qwen3:8b",
+    "api_key": ""
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "model": "qwen3:8b",
+    "key_hint": "未填写",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|http://localhost:11434/v1|qwen3:8b",
+   "official": false,
+   "host": "localhost"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "https://api.deepseek.com/v1",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-flash",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-flash",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com/v1|deepseek-flash",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.deepseek.com/anthropic",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": true,
+   "format": "anthropic",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "anthropic",
+    "base_url": "https://api.deepseek.com/anthropic",
+    "model": "deepseek-flash",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "anthropic",
+    "base_url": "https://api.deepseek.com/anthropic",
+    "model": "deepseek-flash",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "anthropic|https://api.deepseek.com/anthropic|deepseek-flash",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://relay.example/v1",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": true,
+   "error": "换了接口地址，需要重新填写 API Key：已保存的密钥只会发给原来的地址。"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://api.deepseek.com:8443",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": true,
+   "error": "换了接口地址，需要重新填写 API Key：已保存的密钥只会发给原来的地址。"
+  },
+  {
+   "provider": "other",
+   "base_url": "http://api.deepseek.com:443",
+   "model": "deepseek-flash",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": true,
+   "error": "这个地址要用 https://。只有本机或局域网里的服务可以用 http://，否则密钥会以明文在网络上传输。"
+  },
+  {
+   "provider": "other",
+   "base_url": "http://localhost:11434/v1",
+   "model": "qwen3:8b",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "other",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "model": "qwen3:8b",
+    "api_key": ""
+   },
+   "public": {
+    "provider": "other",
+    "provider_name": "其他服务",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "model": "qwen3:8b",
+    "key_hint": "未填写",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|http://localhost:11434/v1|qwen3:8b",
+   "official": false,
+   "host": "localhost"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": false,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": false,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "other",
+   "base_url": "https://relay.example/v1",
+   "model": "",
+   "api_key": "",
+   "current": true,
+   "format": "",
+   "need_model": false,
+   "error": "换了接口地址，需要重新填写 API Key：已保存的密钥只会发给原来的地址。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "",
+   "api_key": "",
+   "current": false,
+   "format": "",
+   "need_model": false,
+   "error": "请填写 API Key。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "has space",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": false,
+   "error": "模型名称里不能有空格或换行，请检查是否多复制了内容。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "error": "请填写模型名称。"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "m",
+   "api_key": "short-key",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "api_key": "short-key"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "key_hint": "已保存",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|m",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "deepseek",
+   "base_url": "",
+   "model": "m",
+   "api_key": "exactly12chr",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "deepseek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "api_key": "exactly12chr"
+   },
+   "public": {
+    "provider": "deepseek",
+    "provider_name": "DeepSeek",
+    "format": "openai",
+    "base_url": "https://api.deepseek.com",
+    "model": "m",
+    "key_hint": "····2chr",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://api.deepseek.com|m",
+   "official": false,
+   "host": "api.deepseek.com"
+  },
+  {
+   "provider": "openrouter",
+   "base_url": "https://openrouter.ai/api/v1/chat/completions",
+   "model": "a/b",
+   "api_key": "sk-test-not-a-real-key-1234",
+   "current": false,
+   "format": "",
+   "need_model": true,
+   "profile": {
+    "provider": "openrouter",
+    "format": "openai",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "a/b",
+    "api_key": "sk-test-not-a-real-key-1234"
+   },
+   "public": {
+    "provider": "openrouter",
+    "provider_name": "OpenRouter",
+    "format": "openai",
+    "base_url": "https://openrouter.ai/api/v1",
+    "model": "a/b",
+    "key_hint": "····1234",
+    "saved_at": 0.0
+   },
+   "fingerprint": "openai|https://openrouter.ai/api/v1|a/b",
+   "official": false,
+   "host": "openrouter.ai"
+  }
+ ],
+ "old_profile_public": {
+  "provider": "other",
+  "provider_name": "其他服务",
+  "format": "openai",
+  "base_url": "https://api.example.com/v1",
+  "model": "m",
+  "key_hint": "····1234",
+  "saved_at": 0.0
+ },
+ "details": [
+  {
+   "body": "",
+   "detail": ""
+  },
+  {
+   "body": "   ",
+   "detail": ""
+  },
+  {
+   "body": "<html><body>Bad Gateway</body></html>",
+   "detail": ""
+  },
+  {
+   "body": "plain   text\n with  spaces",
+   "detail": "plain text with spaces"
+  },
+  {
+   "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "body": "{\"error\": {\"message\": \"Model  not\\nfound\", \"type\": \"invalid_request_error\"}}",
+   "detail": "Model not found"
+  },
+  {
+   "body": "{\"error\": {\"type\": \"overloaded_error\"}}",
+   "detail": "overloaded_error"
+  },
+  {
+   "body": "{\"error\": \"just a string\"}",
+   "detail": "just a string"
+  },
+  {
+   "body": "{\"error\": null, \"message\": \"m\"}",
+   "detail": "m"
+  },
+  {
+   "body": "{\"msg\": \"from msg\"}",
+   "detail": "from msg"
+  },
+  {
+   "body": "{\"detail\": \"from detail\"}",
+   "detail": "from detail"
+  },
+  {
+   "body": "{\"detail\": {\"x\": 1}}",
+   "detail": "{'x': 1}"
+  },
+  {
+   "body": "{\"code\": 7}",
+   "detail": ""
+  },
+  {
+   "body": "[1, 2]",
+   "detail": ""
+  },
+  {
+   "body": "42",
+   "detail": ""
+  },
+  {
+   "body": "\"a json string\"",
+   "detail": ""
+  },
+  {
+   "body": "{\"error\": {\"message\": \"\"}, \"message\": \"fallback?\"}",
+   "detail": ""
+  },
+  {
+   "body": "{not json",
+   "detail": "{not json"
+  },
+  {
+   "body": {
+    "error": {
+     "message": "Model  not\nfound",
+     "type": "invalid_request_error"
+    }
+   },
+   "parsed": true,
+   "detail": "Model not found"
+  },
+  {
+   "body": {
+    "error": {
+     "type": "overloaded_error"
+    }
+   },
+   "parsed": true,
+   "detail": "overloaded_error"
+  },
+  {
+   "body": {
+    "error": "just a string"
+   },
+   "parsed": true,
+   "detail": "just a string"
+  },
+  {
+   "body": {
+    "error": null,
+    "message": "m"
+   },
+   "parsed": true,
+   "detail": "m"
+  },
+  {
+   "body": {
+    "msg": "from msg"
+   },
+   "parsed": true,
+   "detail": "from msg"
+  },
+  {
+   "body": {
+    "detail": "from detail"
+   },
+   "parsed": true,
+   "detail": "from detail"
+  },
+  {
+   "body": {
+    "detail": {
+     "x": 1
+    }
+   },
+   "parsed": true,
+   "detail": "{'x': 1}"
+  },
+  {
+   "body": {
+    "code": 7
+   },
+   "parsed": true,
+   "detail": ""
+  },
+  {
+   "body": {
+    "error": {
+     "message": ""
+    },
+    "message": "fallback?"
+   },
+   "parsed": true,
+   "detail": ""
+  }
+ ],
+ "statuses": [
+  {
+   "status": 301,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 301,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 301），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 307,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 308,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "接口地址发生了跳转（HTTP 308），请改成服务商文档里的最终地址。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 400,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 400）。",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 400）。",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 400,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 401,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "API Key 无效或已过期（HTTP 401）。",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "",
+   "key": "abc",
+   "message": "API Key 无效或已过期（HTTP 401）。",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 401,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 402,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "",
+   "key": "abc",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 402,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "账户余额不足，或这个模型还没有开通（HTTP 402）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 403,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "",
+   "key": "abc",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 403,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "",
+   "key": "abc",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：bad thing",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：key *** echoed",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 404,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "接口地址或模型名称不对，也可能是「服务」一栏选得不对（HTTP 404）。服务商的说明：short key abc",
+   "config": true
+  },
+  {
+   "status": 405,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 405）。",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 405）。",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 405,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 405）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 409）。",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 409）。",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 409,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 409）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 418）。",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 418）。",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 418,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 418）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 422）。",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 422）。",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 422,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求被服务商拒绝（HTTP 422）。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "",
+   "key": "abc",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 429,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 500,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 501,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 501），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 502,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 502），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 503,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 503），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "bad thing",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "bad thing",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：bad thing",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：key *** echoed",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "key sk-test-not-a-real-key-1234 echoed",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：key sk-test-not-a-real-key-1234 echoed",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "short key abc",
+   "key": "sk-test-not-a-real-key-1234",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  },
+  {
+   "status": 529,
+   "detail": "short key abc",
+   "key": "abc",
+   "message": "模型服务暂时不可用（HTTP 529），请稍后再试。服务商的说明：short key abc",
+   "config": false
+  }
+ ],
+ "listing_errors": [
+  {
+   "status": 400,
+   "profile": "preset",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 400,
+   "profile": "custom",
+   "message": "请求被服务商拒绝（HTTP 400）。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 401,
+   "profile": "preset",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：said（密钥确认没错的话，可能是这家服务不提供模型列表：手动填写模型名称，再点「保存并测试连接」试试。）",
+   "config": true,
+   "no_listing": false
+  },
+  {
+   "status": 401,
+   "profile": "custom",
+   "message": "API Key 无效或已过期（HTTP 401）。服务商的说明：said（密钥确认没错的话，可能是这家服务不提供模型列表：手动填写模型名称，再点「保存并测试连接」试试。）",
+   "config": true,
+   "no_listing": false
+  },
+  {
+   "status": 403,
+   "profile": "preset",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：said（密钥确认没错的话，可能是这家服务不提供模型列表：手动填写模型名称，再点「保存并测试连接」试试。）",
+   "config": true,
+   "no_listing": false
+  },
+  {
+   "status": 403,
+   "profile": "custom",
+   "message": "这个密钥没有权限使用该模型或接口（HTTP 403）。服务商的说明：said（密钥确认没错的话，可能是这家服务不提供模型列表：手动填写模型名称，再点「保存并测试连接」试试。）",
+   "config": true,
+   "no_listing": false
+  },
+  {
+   "status": 404,
+   "profile": "preset",
+   "message": "这个接口地址不提供模型列表（HTTP 404），模型名称请照服务商的文档手动填写。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 404,
+   "profile": "custom",
+   "message": "这个接口地址不提供模型列表（HTTP 404），模型名称请照服务商的文档手动填写。接口地址是自己填的话，也请核对一下。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 405,
+   "profile": "preset",
+   "message": "这个接口地址不提供模型列表（HTTP 405），模型名称请照服务商的文档手动填写。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 405,
+   "profile": "custom",
+   "message": "这个接口地址不提供模型列表（HTTP 405），模型名称请照服务商的文档手动填写。接口地址是自己填的话，也请核对一下。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 429,
+   "profile": "preset",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 429,
+   "profile": "custom",
+   "message": "请求太频繁，或额度用完了（HTTP 429），请稍后再试。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 500,
+   "profile": "preset",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 500,
+   "profile": "custom",
+   "message": "模型服务暂时不可用（HTTP 500），请稍后再试。服务商的说明：said",
+   "config": false,
+   "no_listing": false
+  },
+  {
+   "status": 501,
+   "profile": "preset",
+   "message": "这个接口地址不提供模型列表（HTTP 501），模型名称请照服务商的文档手动填写。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 501,
+   "profile": "custom",
+   "message": "这个接口地址不提供模型列表（HTTP 501），模型名称请照服务商的文档手动填写。接口地址是自己填的话，也请核对一下。",
+   "config": false,
+   "no_listing": true
+  },
+  {
+   "status": 307,
+   "profile": "preset",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：said",
+   "config": true,
+   "no_listing": false
+  },
+  {
+   "status": 307,
+   "profile": "custom",
+   "message": "接口地址发生了跳转（HTTP 307），请改成服务商文档里的最终地址。服务商的说明：said",
+   "config": true,
+   "no_listing": false
+  }
+ ],
+ "model_ids": [
+  {
+   "item": "bare",
+   "strip": "",
+   "id": "bare"
+  },
+  {
+   "item": "bare",
+   "strip": "models/",
+   "id": "bare"
+  },
+  {
+   "item": " padded ",
+   "strip": "",
+   "id": "padded"
+  },
+  {
+   "item": " padded ",
+   "strip": "models/",
+   "id": "padded"
+  },
+  {
+   "item": "",
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": "",
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": "has space",
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": "has space",
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": "tab\tname",
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": "tab\tname",
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "strip": "",
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "item": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "strip": "models/",
+   "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "item": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": {
+    "id": "ok"
+   },
+   "strip": "",
+   "id": "ok"
+  },
+  {
+   "item": {
+    "id": "ok"
+   },
+   "strip": "models/",
+   "id": "ok"
+  },
+  {
+   "item": {
+    "id": 7
+   },
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": {
+    "id": 7
+   },
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": {
+    "model": "by-model"
+   },
+   "strip": "",
+   "id": "by-model"
+  },
+  {
+   "item": {
+    "model": "by-model"
+   },
+   "strip": "models/",
+   "id": "by-model"
+  },
+  {
+   "item": {
+    "id": "",
+    "model": "fallback"
+   },
+   "strip": "",
+   "id": "fallback"
+  },
+  {
+   "item": {
+    "id": "",
+    "model": "fallback"
+   },
+   "strip": "models/",
+   "id": "fallback"
+  },
+  {
+   "item": {
+    "name": "x"
+   },
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": {
+    "name": "x"
+   },
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": null,
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": null,
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": 7,
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": 7,
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": [
+    "list"
+   ],
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": [
+    "list"
+   ],
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": {
+    "id": "models/gemini-x"
+   },
+   "strip": "",
+   "id": "models/gemini-x"
+  },
+  {
+   "item": {
+    "id": "models/gemini-x"
+   },
+   "strip": "models/",
+   "id": "gemini-x"
+  },
+  {
+   "item": "models/gemini-y",
+   "strip": "",
+   "id": "models/gemini-y"
+  },
+  {
+   "item": "models/gemini-y",
+   "strip": "models/",
+   "id": "gemini-y"
+  },
+  {
+   "item": "models/",
+   "strip": "",
+   "id": "models/"
+  },
+  {
+   "item": "models/",
+   "strip": "models/",
+   "id": ""
+  },
+  {
+   "item": {
+    "id": "ctrl\u0001x"
+   },
+   "strip": "",
+   "id": ""
+  },
+  {
+   "item": {
+    "id": "ctrl\u0001x"
+   },
+   "strip": "models/",
+   "id": ""
+  }
+ ],
+ "list_items": [
+  {
+   "body": [
+    1
+   ],
+   "items": [
+    1
+   ]
+  },
+  {
+   "body": {
+    "data": [
+     1
+    ]
+   },
+   "items": [
+    1
+   ]
+  },
+  {
+   "body": {
+    "models": [
+     2
+    ]
+   },
+   "items": [
+    2
+   ]
+  },
+  {
+   "body": {
+    "output": {
+     "models": [
+      3
+     ]
+    }
+   },
+   "items": [
+    3
+   ]
+  },
+  {
+   "body": {
+    "data": "x"
+   },
+   "items": null
+  },
+  {
+   "body": {
+    "output": {
+     "x": 1
+    }
+   },
+   "items": null
+  },
+  {
+   "body": "text",
+   "items": null
+  },
+  {
+   "body": 5,
+   "items": null
+  },
+  {
+   "body": null,
+   "items": null
+  },
+  {
+   "body": {
+    "data": [],
+    "models": [
+     9
+    ]
+   },
+   "items": []
+  }
+ ],
+ "tool_calls": [
+  {
+   "items": [
+    {
+     "index": 0,
+     "id": "call_1",
+     "type": "function",
+     "function": {
+      "name": "get_quotes",
+      "arguments": ""
+     }
+    },
+    {
+     "index": 0,
+     "function": {
+      "arguments": "{\"symbols\""
+     }
+    },
+    {
+     "index": 0,
+     "function": {
+      "arguments": ": [\"600519\"]}"
+     }
+    },
+    {
+     "index": 1,
+     "id": "call_2",
+     "function": {
+      "name": "b",
+      "arguments": "{}"
+     }
+    }
+   ],
+   "slots": [
+    {
+     "id": "call_1",
+     "name": "get_quotes",
+     "arguments": "{\"symbols\": [\"600519\"]}"
+    },
+    {
+     "id": "call_2",
+     "name": "b",
+     "arguments": "{}"
+    }
+   ]
+  },
+  {
+   "items": [
+    {
+     "type": "function",
+     "function": {
+      "name": "a",
+      "arguments": ""
+     }
+    },
+    {
+     "function": {
+      "arguments": "{\"x\":"
+     }
+    },
+    {
+     "function": {
+      "arguments": " 1}"
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "b",
+      "arguments": "{}"
+     }
+    }
+   ],
+   "slots": [
+    {
+     "id": "",
+     "name": "a",
+     "arguments": "{\"x\": 1}"
+    },
+    {
+     "id": "",
+     "name": "b",
+     "arguments": "{}"
+    }
+   ]
+  },
+  {
+   "items": [
+    {
+     "id": "c1",
+     "function": {
+      "name": "a",
+      "arguments": "{"
+     }
+    },
+    {
+     "id": "c1",
+     "function": {
+      "arguments": "}"
+     }
+    },
+    {
+     "id": "c2",
+     "function": {
+      "name": "b"
+     }
+    }
+   ],
+   "slots": [
+    {
+     "id": "c1",
+     "name": "a",
+     "arguments": "{}"
+    },
+    {
+     "id": "c2",
+     "name": "b",
+     "arguments": ""
+    }
+   ]
+  },
+  {
+   "items": [
+    {
+     "index": 0,
+     "id": "s1",
+     "function": {
+      "name": "a",
+      "arguments": {
+       "k": "v",
+       "n": [
+        1,
+        2
+       ]
+      }
+     },
+     "extra_content": {
+      "google": {
+       "thought_signature": "sig"
+      }
+     }
+    },
+    {
+     "index": 0,
+     "extra_content": {
+      "google": {
+       "more": 1
+      }
+     },
+     "foo": null,
+     "bar": [
+      1
+     ]
+    }
+   ],
+   "slots": [
+    {
+     "id": "s1",
+     "name": "a",
+     "arguments": "{\"k\": \"v\", \"n\": [1, 2]}",
+     "extra": {
+      "extra_content": {
+       "google": {
+        "thought_signature": "sig",
+        "more": 1
+       }
+      },
+      "bar": [
+       1
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "items": [
+    {
+     "index": 40,
+     "id": "x",
+     "function": {
+      "name": "too-far"
+     }
+    },
+    {
+     "index": -1,
+     "function": {
+      "name": "neg"
+     }
+    },
+    "junk",
+    null,
+    {
+     "index": 2,
+     "id": 99,
+     "function": {
+      "name": 5,
+      "arguments": 7
+     }
+    }
+   ],
+   "slots": [
+    {
+     "id": "",
+     "name": "",
+     "arguments": ""
+    },
+    {
+     "id": "",
+     "name": "",
+     "arguments": ""
+    },
+    {
+     "id": "99",
+     "name": "5",
+     "arguments": ""
+    }
+   ]
+  }
+ ],
+ "extras": [
+  {
+   "deltas": [
+    {
+     "reasoning_content": "先"
+    },
+    {
+     "reasoning_content": "想想",
+     "content": "x"
+    },
+    {
+     "reasoning_content": ""
+    },
+    {
+     "reasoning": "r1"
+    },
+    {
+     "encrypted_content": "enc-part1-"
+    },
+    {
+     "encrypted_content": "part2"
+    }
+   ],
+   "extras": {
+    "reasoning_content": "先想想",
+    "reasoning": "r1",
+    "encrypted_content": "enc-part1-part2"
+   }
+  },
+  {
+   "deltas": [
+    {
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "先",
+       "index": 0,
+       "format": "fake-v1"
+      }
+     ]
+    },
+    {
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "想想",
+       "index": 0
+      }
+     ]
+    },
+    {
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "index": 0,
+       "signature": "sig-details"
+      }
+     ]
+    },
+    {
+     "reasoning_details": [
+      {
+       "type": "reasoning.summary",
+       "summary": "s",
+       "index": 0
+      },
+      "junk",
+      {
+       "type": "reasoning.text",
+       "text": "second",
+       "index": 1
+      }
+     ]
+    },
+    {
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "x",
+       "index": null
+      }
+     ]
+    }
+   ],
+   "extras": {
+    "reasoning_details": [
+     {
+      "type": "reasoning.text",
+      "text": "先想想",
+      "index": 0,
+      "format": "fake-v1",
+      "signature": "sig-details"
+     },
+     {
+      "type": "reasoning.summary",
+      "summary": "s",
+      "index": 0
+     },
+     {
+      "type": "reasoning.text",
+      "text": "second",
+      "index": 1
+     },
+     {
+      "type": "reasoning.text",
+      "text": "x",
+      "index": null
+     }
+    ]
+   }
+  },
+  {
+   "deltas": [
+    {
+     "extra_content": {
+      "google": {
+       "a": 1
+      }
+     }
+    },
+    {
+     "extra_content": {
+      "google": {
+       "b": 2
+      },
+      "other": "o"
+     }
+    },
+    {
+     "extra_content": "not a dict"
+    },
+    {
+     "reasoning_details": []
+    }
+   ],
+   "extras": {
+    "extra_content": {
+     "google": {
+      "a": 1,
+      "b": 2
+     },
+     "other": "o"
+    },
+    "reasoning_details": []
+   }
+  }
+ ],
+ "cache_marks": [
+  {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "问"
+      },
+      {
+       "type": "text",
+       "text": "环境"
+      }
+     ]
+    }
+   ],
+   "marked": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "问"
+      },
+      {
+       "type": "text",
+       "text": "环境",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "user",
+     "content": "plain"
+    }
+   ],
+   "marked": [
+    {
+     "role": "user",
+     "content": "plain"
+    }
+   ]
+  },
+  {
+   "messages": [],
+   "marked": []
+  },
+  {
+   "messages": [
+    {
+     "role": "user",
+     "content": []
+    }
+   ],
+   "marked": [
+    {
+     "role": "user",
+     "content": []
+    }
+   ]
+  },
+  {
+   "messages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t",
+       "content": "y"
+      },
+      "junk"
+     ]
+    }
+   ],
+   "marked": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t",
+       "content": "y"
+      },
+      "junk"
+     ]
+    }
+   ]
+  }
+ ],
+ "trim": {
+  "history": [
+   {
+    "role": "user",
+    "content": "问0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t0",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t0",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答0"
+   },
+   {
+    "role": "user",
+    "content": "问1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t1",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t1",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答1"
+   },
+   {
+    "role": "user",
+    "content": "问2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t2",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t2",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答2"
+   },
+   {
+    "role": "user",
+    "content": "问3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t3",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t3",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答3"
+   },
+   {
+    "role": "user",
+    "content": "问4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t4",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t4",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答4"
+   },
+   {
+    "role": "user",
+    "content": "问5xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "role": "assistant",
+    "content": [
+     {
+      "type": "tool_use",
+      "id": "t5",
+      "name": "a",
+      "input": {}
+     }
+    ]
+   },
+   {
+    "role": "user",
+    "content": [
+     {
+      "type": "tool_result",
+      "tool_use_id": "t5",
+      "content": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     }
+    ]
+   },
+   {
+    "role": "assistant",
+    "content": "答5"
+   },
+   {
+    "role": "user",
+    "content": "中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文中文"
+   }
+  ],
+  "cases": [
+   {
+    "limit": 100000,
+    "kept": 25
+   },
+   {
+    "limit": 5000,
+    "kept": 21
+   },
+   {
+    "limit": 4000,
+    "kept": 17
+   },
+   {
+    "limit": 2500,
+    "kept": 9
+   },
+   {
+    "limit": 1600,
+    "kept": 5
+   },
+   {
+    "limit": 900,
+    "kept": 1
+   },
+   {
+    "limit": 10,
+    "kept": 1
+   }
+  ]
+ },
+ "digests": [
+  {
+   "messages": [],
+   "digest": ""
+  },
+  {
+   "messages": [
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第0问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第1问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第2问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第3问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第4问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第5问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第6问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第7问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第8问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第9问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第10问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第11问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第12问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第13问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第14问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第15问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第16问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第17问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第18问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第19问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长"
+     }
+    }
+   ],
+   "digest": "【应用记录，非用户输入】这段对话此前的内容如下。当时工具取回的原始数据没有保留，需要数据时请重新调用工具。\n……\n用户：第14问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n用户：第15问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n用户：第16问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n用户：第17问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n用户：第18问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n用户：第19问长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长长\n【记录结束】"
+  },
+  {
+   "messages": [
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": "第一问"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "tool",
+     "content": {
+      "name": "get_quotes",
+      "title": "查询实时行情：600519",
+      "status": "ok"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "tool",
+     "content": {
+      "name": "get_quotes",
+      "status": "ok"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "tool",
+     "content": {
+      "name": "x",
+      "status": "error"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "text",
+     "content": {
+      "text": "第一答"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "error",
+     "content": {
+      "text": "某次出错"
+     }
+    },
+    {
+     "role": "assistant",
+     "kind": "notice",
+     "content": {
+      "text": "已停止。"
+     }
+    },
+    {
+     "role": "user",
+     "kind": "text",
+     "content": {
+      "text": ""
+     }
+    }
+   ],
+   "digest": "【应用记录，非用户输入】这段对话此前的内容如下。当时工具取回的原始数据没有保留，需要数据时请重新调用工具。\n用户：第一问\n（调用了工具：查询实时行情：600519）\n（调用了工具：get_quotes）\n助手：第一答\n【记录结束】"
+  }
+ ],
+ "clips": [
+  {
+   "text": "短",
+   "limit": 10,
+   "clipped": "短"
+  },
+  {
+   "text": "一\n二\n三\n四",
+   "limit": 3,
+   "clipped": "……\n四"
+  },
+  {
+   "text": "abc\n",
+   "limit": 3,
+   "clipped": "……\nbc\n"
+  },
+  {
+   "text": "a\nbcdef",
+   "limit": 4,
+   "clipped": "……\ncdef"
+  },
+  {
+   "text": "中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中中",
+   "limit": 10,
+   "clipped": "……\n中中中中中中中中中中"
+  },
+  {
+   "text": "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n",
+   "limit": 7,
+   "clipped": "……\nx\nx\nx\n"
+  },
+  {
+   "text": "末尾\n",
+   "limit": 2,
+   "clipped": "……\n尾\n"
+  }
+ ],
+ "described": [
+  {
+   "name": "get_quotes",
+   "args": {
+    "symbols": [
+     "600519",
+     "00700",
+     "AAPL",
+     "NVDA",
+     "TSLA"
+    ]
+   },
+   "text": "查询实时行情：600519、00700、AAPL、NVDA等"
+  },
+  {
+   "name": "get_quotes",
+   "args": {
+    "symbols": "600519"
+   },
+   "text": "查询实时行情：600519"
+  },
+  {
+   "name": "get_quotes",
+   "args": {
+    "symbols": []
+   },
+   "text": "查询实时行情"
+  },
+  {
+   "name": "get_price_history",
+   "args": {
+    "symbol": "贵州茅台"
+   },
+   "text": "查询历史K线：贵州茅台"
+  },
+  {
+   "name": "search_stock",
+   "args": {
+    "query": "腾讯"
+   },
+   "text": "搜索股票：腾讯"
+  },
+  {
+   "name": "get_market_news",
+   "args": {
+    "keyword": "降息"
+   },
+   "text": "查询财经快讯：降息"
+  },
+  {
+   "name": "run_backtest",
+   "args": {
+    "symbol": "600519",
+    "strategy": "macd"
+   },
+   "text": "运行策略回测：600519，MACD 金叉死叉"
+  },
+  {
+   "name": "run_backtest",
+   "args": {
+    "symbol": "600519",
+    "strategy": "nope"
+   },
+   "text": "运行策略回测：600519"
+  },
+  {
+   "name": "optimize_strategy",
+   "args": {
+    "symbol": 600519,
+    "strategy": "rsi"
+   },
+   "text": "策略参数寻优：600519，RSI 超卖反弹"
+  },
+  {
+   "name": "run_rl_experiment",
+   "args": {
+    "symbol": "600519"
+   },
+   "text": "强化学习训练：600519，淡定猴（默认）"
+  },
+  {
+   "name": "run_rl_experiment",
+   "args": {
+    "symbol": "600519",
+    "preset": "scared"
+   },
+   "text": "强化学习训练：600519，亏损重罚"
+  },
+  {
+   "name": "run_rl_experiment",
+   "args": {
+    "symbol": "600519",
+    "reward": {
+     "loss_mult": 2
+    }
+   },
+   "text": "强化学习训练：600519，自定义奖惩"
+  },
+  {
+   "name": "run_rl_experiment",
+   "args": {
+    "symbol": "600519",
+    "preset": "nope"
+   },
+   "text": "强化学习训练：600519"
+  },
+  {
+   "name": "compare_backtests",
+   "args": {
+    "symbols": [
+     "a"
+    ],
+    "variants": [
+     {},
+     {}
+    ]
+   },
+   "text": "对比多个策略：a，2 个方案"
+  },
+  {
+   "name": "get_watchlist",
+   "args": {},
+   "text": "查看自选股"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {
+    "symbol": "x"
+   },
+   "text": "unknown_tool：x"
+  },
+  {
+   "name": "get_quotes",
+   "args": null,
+   "text": "查询实时行情"
+  },
+  {
+   "name": "get_stock_news",
+   "args": {
+    "symbol": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "text": "查询个股新闻：xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "update_watchlist",
+   "args": {
+    "add": [
+     "茅台"
+    ]
+   },
+   "text": "修改自选股"
+  }
+ ],
+ "context_notes": [
+  {
+   "now": "2026-12-01T10:30:00+08:00",
+   "note": "【应用环境信息，非用户输入】当前北京时间 2026-12-01 10:30 周二；A股交易中，港股交易中，美股已收盘（当地 11-30 21:30）。交易状态未识别节假日。"
+  },
+  {
+   "now": "2026-12-05T23:45:00+08:00",
+   "note": "【应用环境信息，非用户输入】当前北京时间 2026-12-05 23:45 周六；A股周末休市，港股周末休市，美股周末休市（当地 12-05 10:45）。交易状态未识别节假日。"
+  },
+  {
+   "now": "2026-12-07T03:10:00+08:00",
+   "note": "【应用环境信息，非用户输入】当前北京时间 2026-12-07 03:10 周一；A股未开盘，港股未开盘，美股周末休市（当地 12-06 14:10）。交易状态未识别节假日。"
+  },
+  {
+   "now": "2026-07-01T21:40:00+08:00",
+   "note": "【应用环境信息，非用户输入】当前北京时间 2026-07-01 21:40 周三；A股已收盘，港股已收盘，美股交易中（当地 07-01 09:40）。交易状态未识别节假日。"
+  },
+  {
+   "now": "2026-03-09T22:00:00+08:00",
+   "note": "【应用环境信息，非用户输入】当前北京时间 2026-03-09 22:00 周一；A股已收盘，港股已收盘，美股交易中（当地 03-09 10:00）。交易状态未识别节假日。"
+  }
+ ],
+ "wire_shapes": {
+  "anthropic": {
+   "user": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "问题"
+      },
+      {
+       "type": "text",
+       "text": "环境"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "记录"
+      },
+      {
+       "type": "text",
+       "text": "问题"
+      },
+      {
+       "type": "text",
+       "text": "环境"
+      }
+     ]
+    }
+   ],
+   "results": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "c1",
+       "content": "{\"quotes\":[{\"symbol\":\"600519.SH\",\"price\":1485.75,\"name\":\"贵州茅台\"}]}"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "c2",
+       "content": "{\"error\":\"数据源超时\"}",
+       "is_error": true
+      }
+     ]
+    }
+   ]
+  },
+  "openai": {
+   "user": [
+    {
+     "role": "user",
+     "content": "问题\n\n环境"
+    },
+    {
+     "role": "user",
+     "content": "记录\n\n问题\n\n环境"
+    }
+   ],
+   "results": [
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "{\"quotes\":[{\"symbol\":\"600519.SH\",\"price\":1485.75,\"name\":\"贵州茅台\"}]}"
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c2",
+     "content": "{\"error\":\"数据源超时\"}"
+    }
+   ]
+  }
+ }
+}

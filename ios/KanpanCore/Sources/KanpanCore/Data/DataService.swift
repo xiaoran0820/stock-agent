@@ -416,6 +416,12 @@ public struct Bars {
     public var open: [Double] = [], high: [Double] = [], low: [Double] = [], close: [Double] = [], volume: [Double] = []
     public var rawClose: [Double] = []
     public var count: Int { dates.count }
+
+    /// 从第 from 根到最后
+    func slice(_ from: Int) -> Bars {
+        Bars(dates: Array(dates[from...]), open: Array(open[from...]), high: Array(high[from...]), low: Array(low[from...]),
+             close: Array(close[from...]), volume: Array(volume[from...]), rawClose: Array(rawClose[from...]))
+    }
 }
 
 /// 带过期时间的内存缓存（Python 版 _Cache）。
