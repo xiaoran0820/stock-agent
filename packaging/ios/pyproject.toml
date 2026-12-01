@@ -4,7 +4,7 @@
 [tool.briefcase]
 project_name = "Kanpan"
 bundle = "com.kanpanassistant"
-version = "0.1.0"
+version = "0.1.1"
 license = "LicenseRef-Proprietary"
 author = "看盘助手"
 
