@@ -1,4 +1,7 @@
-# iPhone 版
+# iPhone 版（旧的 Python 版，已经不用）
+
+> 2026-12-02 起 iPhone 版换成了 Swift 写的版本，在 `ios/` 里，编译、装到手机的步骤见 [ios/README.md](../../ios/README.md)。
+> 这里是原来把 Python 后端打进 App 的做法，留作参考，以后删掉（删不删由用户定）。下面的内容是当时的记录。
 
 整个看盘助手（行情、新闻、回测、强化学习实验、AI 对话）都装在 App 里、在手机上运行，不需要电脑。App 启动时在后台线程里起和电脑版同一套服务（只监听手机自己的 127.0.0.1），再用铺满全屏的网页视图显示页面。自选股、对话、接入的 API 存在 App 自己的目录里，和电脑上的不同步。
 
@@ -45,7 +48,7 @@ cd packaging/ios && ../../build/venv-briefcase/bin/briefcase create iOS && ../..
 
 装好后约 100 MB（模拟器里实测 97.8 MB），大头是 Python 运行环境和 pandas、numpy。`pyproject.toml` 的 `cleanup_paths` 在打包时删掉运行时用不到的测试代码和开发工具（约 60 MB）；往里加删除项之前，先确认 App 运行时不会 import 它，加完在模拟器里把行情、回测、强化学习和读取模型列表都试一遍。
 
-## 装到自己的 iPhone 上
+## 装到自己的 iPhone 上（旧版，新版见 ios/README.md）
 
 苹果不允许随便分发安装包，要用你自己的 Apple ID 签名：
 
