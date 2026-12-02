@@ -14,7 +14,8 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(response.headers["x-content-type-options"], "nosniff")
         let json = try XCTUnwrap(response.json)
         // 和 Python 版 /api/status 的字段、类型一一对应
-        XCTAssertEqual(json["version"], "0.1.0")
+        XCTAssertEqual(json["version"]?.stringValue, KanpanInfo.version)      // 版本号和电脑版一致由 tests/test_desktop.py 查
+        XCTAssertFalse(KanpanInfo.version.isEmpty)
         XCTAssertEqual(json["auth_required"], false)
         XCTAssertEqual(json["authenticated"], true)
         XCTAssertEqual(json["agent"], ["ready": false, "mode": "off", "missing": ["api"], "ignored_env": []])

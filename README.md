@@ -58,7 +58,7 @@ py -3 -m venv .venv
 
 | | 是什么 | 数据放在 | 怎么打包 |
 |---|---|---|---|
-| Mac 版 | `看盘助手.app`，原生窗口，只支持 Apple 芯片、macOS 14 或更新的 Mac | `~/Library/Application Support/看盘助手` | `packaging/desktop/build_mac.sh`，生成 `dist/看盘助手-0.1.0-mac.dmg` |
+| Mac 版 | `看盘助手.app`，原生窗口，只支持 Apple 芯片、macOS 14 或更新的 Mac | `~/Library/Application Support/看盘助手` | `packaging/desktop/build_mac.sh`，生成 `dist/看盘助手-<版本>-mac.dmg` |
 | Windows 版 | 安装程序，装好后从开始菜单打开，原生窗口，Windows 10 / 11（64 位） | `%APPDATA%\看盘助手` | GitHub Actions 自动打包（`.github/workflows/build.yml`），每次推送后在 Actions 页面下载 |
 | iPhone 版 | 整套后端在手机上运行，不需要电脑；后端用 Swift 写，界面是同一套网页 | App 自己的目录 | Xcode 工程 `ios/Kanpan.xcodeproj`，见 [ios/README.md](ios/README.md) |
 

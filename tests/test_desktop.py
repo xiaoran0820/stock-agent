@@ -83,6 +83,25 @@ def test_data_dir_choice(monkeypatch, tmp_path):
     assert desktop.data_dir() == tmp_path
 
 
+def test_every_package_uses_the_same_version():
+    """版本号写在好几处，改版本时漏一处，打出来的安装包（文件名、安装程序、App 信息）就和程序自己说的对不上。"""
+    from stockagent import __version__ as version
+    packaging = BASE_DIR / "packaging"
+    expected = {
+        packaging / "desktop" / "build_mac.sh": f"VERSION={version}",
+        packaging / "desktop" / "kanpan.spec": f'VERSION = "{version}"',
+        packaging / "desktop" / "installer.iss": f'#define AppVersion "{version}"',
+        packaging / "ios" / "pyproject.toml": f'version = "{version}"',
+    }
+    for path, line in expected.items():
+        assert line in path.read_text(encoding="utf-8-sig"), f"{path.relative_to(BASE_DIR)} 里的版本号不是 {version}"
+    # iPhone 版（Swift）的 Xcode 工程：调试版、发布版各写了一处，都要是这个版本
+    project = (BASE_DIR / "ios" / "Kanpan.xcodeproj" / "project.pbxproj").read_text(encoding="utf-8")
+    marketing = [line.strip() for line in project.splitlines() if "MARKETING_VERSION" in line]
+    assert marketing and all(line == f"MARKETING_VERSION = {version};" for line in marketing), \
+        f"ios/Kanpan.xcodeproj 里的版本号不是 {version}：{marketing}"
+
+
 def test_check_flags_exclude_each_other():
     assert desktop.parse_args(["--self-check", "a.json"]).self_check == Path("a.json")
     assert desktop.parse_args([]).smoke_test is None

@@ -5,7 +5,7 @@
 ; 这个文件要用带 BOM 的 UTF-8 保存，Inno Setup 才能正确读出中文。
 
 #define AppName "看盘助手"
-#define AppVersion "0.1.0"
+#define AppVersion "0.1.1"
 #define AppExe "Kanpan.exe"
 
 [Setup]

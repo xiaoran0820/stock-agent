@@ -2,7 +2,7 @@ import Foundation
 
 public enum KanpanInfo {
     /// 和 Python 版 stockagent/__init__.py 的 __version__ 一致
-    public static let version = Shared.data["version"]?.stringValue ?? "0.1.0"
+    public static let version = Shared.data["version"]?.stringValue ?? ""    // 从电脑版导出（ios/shared_data.py），和 stockagent.__version__ 一致
     /// 固定端口：页面把主题、涨跌配色存在网页视图的本地存储里，存储按「地址 + 端口」区分，端口一变设置就没了。
     /// 和 Python 版（embedded.py）用同一个端口，换成 Swift 版后这些设置还在。
     public static let preferredPort: UInt16 = 37415
