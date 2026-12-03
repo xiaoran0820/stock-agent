@@ -177,6 +177,17 @@ def _round_half_up(x: np.ndarray, digits: int) -> np.ndarray:
     return np.floor(x * k + 0.5 + 1e-9) / k
 
 
+def _etf_limit_today(sym: Symbol) -> float | None:
+    """ETF 今天的涨跌幅限制：行情里的涨停价 ÷ 昨收 − 1（ETF 是 10% 还是 20% 光看代码分不全，见 price_limit_pct）。
+    行情没取到、没有涨停价（停牌等）时返回 None，退回按代码判断。"""
+    try:
+        q = get_quote(sym)
+    except DataError:
+        return None
+    up, prev = q.get("limit_up"), q.get("prev_close")
+    return up / prev - 1 if up and prev else None
+
+
 def _build_history(sym: Symbol, start: date) -> History:
     bars = tencent.daily_bars(sym, start)
     dates = bars["dates"]
@@ -200,7 +211,8 @@ def _build_history(sym: Symbol, start: date) -> History:
     n = len(df)
     flags = {k: np.zeros(n, dtype=bool) for k in ("up_open", "dn_open", "up_close", "dn_close")}
     if sym.market == "CN" and sym.kind != "index" and n > 1:
-        limits = np.array([price_limit_pct(sym, date.fromisoformat(d)) or 0.0 for d in dates])
+        etf_pct = _etf_limit_today(sym) if sym.kind == "etf" else None
+        limits = np.array([price_limit_pct(sym, date.fromisoformat(d), etf_pct) or 0.0 for d in dates])
         step = np.ones(n)
         step[1:] = f[:-1] / f[1:]                 # 除权日当天的折算比例，平时为 1
         prev_ref = np.empty(n)

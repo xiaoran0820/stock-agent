@@ -6,7 +6,8 @@ from datetime import date
 
 import pytest
 
-from stockagent.data import tencent
+from stockagent.data import service, tencent
+from stockagent.data.http import DataError
 from stockagent.markets import Symbol, parse_symbol, price_limit_pct
 
 # 2026-12-03 收盘后腾讯接口的原值：代码、价格、成交量 f[36]、成交额 f[37]（万元）。
@@ -63,5 +64,61 @@ def test_hk_prefix_with_letters_is_only_for_hang_seng_indexes(text, canonical):
     ("300750", "SZ", date(2020, 8, 21), 0.10), ("300750", "SZ", date(2020, 8, 24), 0.20),
 ])
 def test_star_market_etfs_have_twenty_percent_limits(code, exchange, day, pct):
-    """上交所 588 / 589 开头的科创板 ETF 涨跌幅是 20%（以前按 10% 算）；别的 ETF 和股票不变。"""
+    """没取到行情时按代码：上交所 588 / 589 开头的科创板 ETF 涨跌幅是 20%（以前按 10% 算）；别的 ETF 和股票不变。"""
     assert price_limit_pct(Symbol(code, exchange), day) == pct
+
+
+@pytest.mark.parametrize("code, exchange, day, today, pct", [
+    ("159915", "SZ", date(2020, 8, 21), 0.2, 0.10), ("159915", "SZ", date(2020, 8, 24), 0.2, 0.20),  # 创业板 ETF
+    ("159781", "SZ", date(2024, 10, 9), 0.2, 0.20),                                                     # 科创创业 ETF
+    ("159919", "SZ", date(2024, 10, 9), 0.0999, 0.10), ("159995", "SZ", date(2024, 10, 9), 0.0996, 0.10),
+    ("588000", "SH", date(2024, 10, 18), 0.1997, 0.20), ("589360", "SH", date(2026, 12, 3), 0.1994, 0.20),
+    ("588000", "SH", date(2024, 10, 18), 0.1, 0.10),                    # 行情说 10% 就按 10%（以行情为准）
+    ("510300", "SH", date(2024, 9, 30), 0.1, 0.10),
+    ("600519", "SH", date(2024, 9, 30), 0.2, 0.10), ("300750", "SZ", date(2024, 9, 30), 0.1, 0.20),  # 股票不看这个数
+])
+def test_etf_limit_follows_todays_quote(code, exchange, day, today, pct):
+    """ETF 以行情里今天的涨跌幅为准：20% 的从创业板改革那天（2020-08-24）起按 20%。"""
+    assert price_limit_pct(Symbol(code, exchange), day, today) == pct
+
+
+def _bars(rows):
+    """[(日期, 开, 高, 低, 收)] 拼成 tencent.daily_bars 的返回（复权价和不复权一样）。"""
+    raw = [[o, h, l, c] for _, o, h, l, c in rows]
+    return {"dates": [r[0] for r in rows], "raw": raw, "vendor": raw, "volume": [1e6] * len(rows), "events": {},
+            "vendor_decimals": 3, "vendor_error": None, "exhausted": True}
+
+
+# 创业板 ETF（159915）2024-10-08 ~ 10-09：10-09 开盘跌 10%、收盘跌 16.28%，按 20% 算都不是跌停
+CHINEXT_ETF_ROWS = [("2024-10-08", 2.5, 2.5, 2.5, 2.5), ("2024-10-09", 2.25, 2.3, 2.05, 2.093)]
+
+
+def test_history_of_a_chinext_etf_uses_the_limit_in_todays_quote(monkeypatch):
+    calls = []
+
+    def quotes(syms):
+        calls.append([s.canonical for s in syms])
+        return {"159915.SZ": {"symbol": "159915.SZ", "market": "CN", "limit_up": 3.0, "limit_down": 2.0,
+                              "prev_close": 2.5}}
+
+    service._cache.clear()
+    monkeypatch.setattr(tencent, "daily_bars", lambda sym, start: _bars(CHINEXT_ETF_ROWS))
+    monkeypatch.setattr(tencent, "quotes", quotes)
+    df = service._build_history(parse_symbol("159915"), date(2024, 10, 1)).df
+    assert calls == [["159915.SZ"]]
+    assert not df[["up_open", "dn_open", "up_close", "dn_close"]].to_numpy().any()
+
+    service._cache.clear()                                       # 行情没取到：退回按代码判断（159 开头按 10%）
+    monkeypatch.setattr(tencent, "quotes", lambda syms: (_ for _ in ()).throw(DataError("断网")))
+    df = service._build_history(parse_symbol("159915"), date(2024, 10, 1)).df
+    assert df["dn_open"].tolist() == [False, True] and df["dn_close"].tolist() == [False, True]
+    service._cache.clear()
+
+
+def test_history_of_a_stock_does_not_ask_for_a_quote(monkeypatch):
+    service._cache.clear()
+    monkeypatch.setattr(tencent, "daily_bars", lambda sym, start: _bars(CHINEXT_ETF_ROWS))
+    monkeypatch.setattr(tencent, "quotes", lambda syms: pytest.fail("股票的涨跌幅不看行情"))
+    df = service._build_history(parse_symbol("600519"), date(2024, 10, 1)).df
+    assert df["dn_open"].tolist() == [False, True]               # 股票照旧按代码：主板 10%
+    service._cache.clear()
