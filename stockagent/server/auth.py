@@ -1,13 +1,15 @@
 """访问控制。
 
-- 设了访问口令（STOCKAGENT_PASSWORD）：登录后发一个签名 Cookie，之后的接口都要带。
+- 设了访问口令（STOCKAGENT_PASSWORD）：登录后发一个签名 Cookie，之后的接口都要带。改了口令，之前发出的 Cookie 全部作废。
 - 没设口令：只接受来自本机、并且是用本机地址（localhost / 127.0.0.1）打开的请求（服务也只监听 127.0.0.1）。
 - 所有会改数据或花钱的请求（非 GET）必须带自定义请求头，跨站网页无法伪造（防 CSRF）。
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import ipaddress
 import secrets
 import threading
 import time
@@ -34,7 +36,9 @@ class Auth:
         if not key:
             key = secrets.token_hex(32)
             store.set_kv("secret_key", key)
-        self._signer = URLSafeTimedSerializer(key, salt="stockagent-session")
+        # 盐里带上口令的摘要：口令一换，签名的密钥跟着换，之前登录拿到的 Cookie 都验不过（口令泄露后改口令才管用）
+        digest = hashlib.sha256(settings.app_password.encode()).hexdigest()
+        self._signer = URLSafeTimedSerializer(key, salt="stockagent-session:" + digest)
         self._failures: dict[str, tuple[int, float]] = {}
         self._lock = threading.Lock()
 
@@ -109,4 +113,10 @@ def _local_address(request: Request) -> bool:
     if not host:
         return True                                    # 没有 Host 的不是浏览器发的
     name = host[1:host.find("]")] if host.startswith("[") else host.rsplit(":", 1)[0]
-    return name in LOOPBACK_HOSTS or name.startswith("127.") or name.endswith(".localhost")
+    if name in LOOPBACK_HOSTS or name.endswith(".localhost"):   # *.localhost 浏览器直接解析到本机，不查 DNS
+        return True
+    # 127.x 只认 IP 写法：127.0.0.1.evil.example 这样的名字是别人的域名，DNS 重绑定正好可以用它
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
