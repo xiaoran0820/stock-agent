@@ -90,6 +90,7 @@ export class MarketView {
 
   // 进入页面 / 路由变化。fresh：是不是刚从别的页面切过来（那时整页有自己的进场过渡）
   async show(arg, fresh) {
+    const seq = (this.showSeq = (this.showSeq || 0) + 1);
     const [symbol = null, tab = null] = arg ? arg.split("/") : [];
     const wide = this.app.stageWidth() >= 860;
     const now = symbol ? "1" : "0";
@@ -103,8 +104,14 @@ export class MarketView {
       this.started = true;
       fill(this.strip, skeleton("strip"));
       fill(this.watchList, skeleton("rows"));
-      await Promise.all([this.loadOverview(), this.loadWatch()]);
+      this.firstLoad = Promise.all([this.loadOverview(), this.loadWatch()]).finally(() => { this.firstLoad = null; });
     } else if (fresh) this.loadWatch(true);         // 从别的页回来：自选可能在选股页里加过
+    // 第一次读指数和自选的时候又来了一次（比如这时点了一只股票）：都等它读完，只让最后一次往下走。
+    // 不然先前那次会拿它自己的旧参数接着走，把刚打开的详情换成自选第一只、或者在窄屏上清空（查错记录 A9）
+    if (this.firstLoad) {
+      await this.firstLoad;
+      if (seq !== this.showSeq) return;
+    }
     if (!symbol) this.applySearch();
     const target = symbol || (wide && this.watch.length ? this.watch[0].symbol : null);
     if (target && target !== this.symbol) this.openDetail(target, tab);
