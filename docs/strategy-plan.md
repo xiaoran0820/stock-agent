@@ -146,7 +146,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 ## 6. 接口
 
-状态：`GET /api/status` 的 `features`、`GET /api/screen/meta`、`POST /api/screen` 已定稿（第 1 步）；选股记录、策略信号的几个接口还是 leader 的建议稿，做完一个改一个。
+状态：`GET /api/status` 的 `features`、选股的两个接口（第 1 步）、策略信号的两个接口（第 2 步）已定稿；选股记录的几个接口还是 leader 的建议稿，第 3 步做完再改。
 
 | 接口 | 作用 | 状态 |
 |---|---|---|
@@ -157,8 +157,8 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 | `GET /api/screen/runs/{id}` | 一条记录的内容 | 建议稿 |
 | `GET /api/screen/runs/{id}/track` | 这条记录的事后跟踪 | 建议稿 |
 | `DELETE /api/screen/runs/{id}` | 删一条记录 | 建议稿 |
-| `GET /api/signals?symbol=…` | 一只股票上全部内置策略的信号和回测摘要；可选 `strategy` + `params` 只看一个 | 建议稿 |
-| `GET /api/signals/watchlist?strategy=…` | 自选股在一个策略下的状态总览 | 建议稿 |
+| `GET /api/signals?symbol=…` | 一只股票上全部内置策略的信号和回测摘要；可选 `strategy` + `params` 只看一个 | 定稿，见 6.4 |
+| `GET /api/signals/watchlist?strategy=…` | 自选股在一个策略下的状态总览 | 定稿，见 6.5 |
 
 约定：
 
@@ -169,7 +169,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 ### 6.1 `GET /api/status`
 
-本机访问或已登录时多一个 `features`：现在是 `["screen"]`（选股；第 3 步做完以后也代表选股记录可用），策略信号做完会加 `"signals"`。没登录时没有这个字段（和 `agent` 一样）。页面据此决定显不显示新功能；iPhone 版搬完之前它的 `/api/status` 里没有这个字段。
+本机访问或已登录时多一个 `features`：现在是 `["screen", "signals"]`。`screen` 是选股（第 3 步做完以后也代表选股记录可用），`signals` 是策略信号。没登录时没有这个字段（和 `agent` 一样）。页面据此决定显不显示新功能；iPhone 版搬完之前它的 `/api/status` 里没有这个字段。
 
 ### 6.2 `GET /api/screen/meta`
 
@@ -208,7 +208,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "limits": {"max_conditions": 10, "default_limit": 30, "max_limit": 100,
              "quote_limit": 300, "tech_limit": 30, "tech_max_len": 600},
   "expression_help": "技术条件的语法说明（和回测页「自定义条件」同一份）",
-  "disclaimer": "这是按写明的规则机械地算出来的结果，不是投资建议……规则是纪律，不是预测。"
+  "disclaimer": "这是按写明的规则机械地算出来的结果，不是投资建议……策略是纪律，不是预测。"
 }
 ```
 
@@ -319,6 +319,84 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 快慢：全部 A 股的快照要翻 28 页（4 个并发），第一次 3 秒上下；港股主板要翻 123 页，更慢。快照有缓存：交易时段 A 股 1 分钟、港股 3 分钟；午休到下午开盘；收盘后 30 分钟。指数成分缓存 12 小时。第二段 52 周高低点最多查 300 只（5 次批量行情）；技术条件最多查 30 只、逐只取日 K，没缓存时要十几秒。页面要有加载状态。实测数字见第 11 节。
 
+### 6.4 `GET /api/signals`
+
+查询参数：`symbol`（必填，代码或名称，≤ 40 字）；`strategy`（可选，只看一个策略）；`params`（可选，JSON 对象，≤ 2000 字，只能和 `strategy` 一起给，比如 `{"fast": 10, "slow": 30}`；自定义条件是 `{"buy_when": "...", "sell_when": "..."}`）。
+
+不给 `strategy` 时算全部能出信号的内置策略（默认参数）：`/api/strategies` 里除了买入持有、网格、自定义条件以外的那些（现在 8 个），这三个放进 `skipped` 并说明为什么。
+
+```jsonc
+{
+  "type": "signals",
+  "symbol": "600519.SH", "name": "贵州茅台", "market": "CN", "kind": "stock", "currency": "CNY",
+  "tradable": true,                    // 指数是 false：能算信号，但不能直接交易
+  "as_of": "2026-12-03",               // 状态截至哪根日 K 的收盘（最近一根完整的）
+  "close": 1485.0,                     // 那根日 K 的收盘价（不复权）
+  "intraday": false,                   // true：交易时段，今天这根还没走完，没算进去（notes 第一条会说）
+  "market_status": {"market": "CN", "name": "A股", "is_open": false, "phase": "已收盘", ...},
+  "period": {"start": "2023-12-04", "end": "2026-12-03", "bars": 728},   // 历史回测的区间（近 3 年；上市晚的会短）
+  "settings": {/* 和回测结果的 settings 一样：初始资金、成交方式、滑点、费用规则的文字 */},
+  "strategies": [{
+    "name": "ma_cross", "title": "双均线交叉", "description": "5/20日双均线", "params": {"fast": 5, "slow": 20, "ma_type": "sma"},
+    "state": "hold",                   // hold 持有 / flat 空仓 / partial 部分持有
+    "state_text": "持有",
+    "position_pct": 100.0,             // 按规则应有的仓位（0~100）
+    "since": "2026-11-20",             // 现在这个状态从哪天收盘后开始
+    "since_known": true,               // false：回测区间里一直没变过，since 是区间开头，"至少从那天起"
+    "bars": 9,                         // 从 since 到 as_of 过了几个交易日（0 = 就是最近这根）
+    "last_change": {"date": "2026-11-20", "direction": "enter", "direction_text": "转为持有",
+                    "from_pct": 0.0, "to_pct": 100.0, "bars_ago": 9},   // 区间里没变过是 null；direction：enter / exit / increase / decrease
+    "changed_on_last_bar": false,      // 最近一根完整日 K 上有没有变化
+    "text": "按「5/20日双均线」，现在是持有：2026-11-20 收盘后转为持有，到 2026-12-03 已经 9 个交易日。",
+    "backtest": {                      // 近 3 年、默认成本和成交方式，和回测页同样的请求结果一致
+      "total_return_pct": 12.3, "annual_return_pct": 4.0, "max_drawdown_pct": -18.2, "sharpe": 0.31,
+      "trades": 24, "closed_trades": 23, "win_rate_pct": 37.5, "exposure_pct": 52.1, "excess_return_pct": -8.1,
+      "buy_hold": {"total_return_pct": 20.4, "annual_return_pct": 6.4, "max_drawdown_pct": -30.5, "sharpe": 0.35}
+    },
+    "notes": ["只完成了 3 笔交易，样本太少，胜率等统计不具代表性"]   // 这个策略自己的提醒，常常是空的
+  }, ...],
+  "skipped": [{"name": "grid", "title": "网格交易", "reason": "..."}, ...],   // 只看一个策略时是 []
+  "errors": [{"name": "kdj", "title": "KDJ 金叉死叉", "error": "只有 150 根完整的日 K，不够这个策略预热……"}],
+  "notes": ["...盘中、复权、回测区间缩短等...", "「转为持有」「转为空仓」的日期是收盘后……不是买卖的日子。", "历史回测只是……说明不了什么。"],
+  "disclaimer": "信号是按写明的规则……策略是纪律，不是预测……",
+  "elapsed_ms": 40
+}
+```
+
+几点约定：
+
+- 状态是"收盘后按规则应有的仓位"，日期是出信号的那天；回测按下一个交易日开盘成交。页面上写"转为持有 / 转为空仓"，不写"买入 / 卖出"。
+- 交易时段（含午休、开盘前）用的是上一个交易日收盘的日 K，`intraday` 为 true，页面要标出来"截至 {as_of} 收盘"。
+- 全部策略一起看时，个别策略算不出来（上市太晚、K 线不够预热）放进 `errors`，其余照常；一个都算不出来、或者只看一个策略而它算不出来，整个请求 400。
+
+错误：400（没有这个策略；`grid`、`buy_hold` 不出信号；`custom` 没给条件；参数不对或不是有效数字；`params` 不是 JSON 对象；`params` 没配 `strategy`；代码认不出；K 线不够预热）；422（缺 `symbol`、`params` 超过 2000 字）；502（行情接口出错）。
+
+### 6.5 `GET /api/signals/watchlist`
+
+查询参数：`strategy`（必填）、`params`（可选，同 6.4）。自选股逐只顺序取 K 线（有缓存），最多算前 60 只。
+
+```jsonc
+{
+  "type": "signal_overview",
+  "strategy": {"name": "ma_cross", "title": "双均线交叉", "description": "5/20日双均线", "params": {...}},
+  "items": [{
+    "symbol": "00700.HK", "name": "腾讯控股", "market": "HK", "kind": "stock", "tradable": true, "currency": "HKD",
+    "price": 612.5, "change_pct": 1.2, "quote_time": "2026-12-03T16:08:00+08:00",   // 行情，取不到是 null
+    "as_of": "2026-12-03", "intraday": false,
+    "state": "flat", "state_text": "空仓", "position_pct": 0.0, "since": "2026-11-27", "since_known": true, "bars": 4,
+    "last_change": {...}, "changed_on_last_bar": false,
+    "text": "按「5/20日双均线」，现在是空仓：……"
+  }, ...],                             // 顺序和自选股一样；没有回测摘要（要看点进单只股票）
+  "errors": [{"symbol": "000001.SZ", "name": "平安银行", "error": "K 线接口超时"}],
+  "counts": {"total": 12, "hold": 5, "partial": 0, "flat": 6, "changed_on_last_bar": 1, "errors": 1},
+  "notes": ["交易时段里今天的日 K 还没走完……", "指数不能直接交易……", "「转为持有」「转为空仓」的日期是……"],
+  "disclaimer": "...",
+  "elapsed_ms": 2300
+}
+```
+
+每只的状态和 6.4 查同一只、同一个策略时完全一样。错误：400（策略不对，同 6.4）、422（缺 `strategy`）。个别股票出错放进 `errors`，不让整个接口失败。
+
 ## 7. 助手
 
 - 两个新工具（`stockagent/tools.py`）：按策略或条件选股；查一只股票（或自选股）的策略信号。返回给模型的内容要精简（现有工具的 `_compact_quote` 是例子），同时给页面一张卡片的数据（看现有工具怎么带卡片）。
@@ -395,3 +473,18 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   - 没做"行业""北向资金""ROE"这类：排行榜里没有这些字段。
 
 先用真实数据跑了一遍（2026-12-03 收盘后，脚本直接调 `screen.run`，没有经过 8021 端口的服务；正式的手工验证在第 6 步）：沪深300 上 8 个策略分别选出 低估值 72、趋势动量 5、放量上攻 1、超跌回升 39、资金流入 7、小市值 0（沪深300 里没有流通市值 50 亿以下的）、短期反转 45、接近一年高点 30（第一段 103 只）只；第一次 6.5 秒（要取全部 A 股的快照和沪深300 成分），后面走缓存，8 个一共 6.9 秒；单独量全部 A 股 28 页是 2.9 秒（4 个并发），沪深300 成分 0.2 秒。
+
+### 第 2 步：策略信号
+
+做了什么：`stockagent/backtest/signals.py`（单只股票的全部策略、自选股总览）、`GET /api/signals`、`GET /api/signals/watchlist`、`features` 加上 `signals`；测试在 `tests/test_signals.py`，接口用例在 `tests/test_server.py`。没有改 `runner.py`、`engine.py`、`metrics.py`，只调用 `runner._prepare`、`runner._simulate`、`runner._settings`、`runner._run_notes`。
+
+定下来的事和理由：
+
+- **和回测走同一条路**：每个策略都用回测页同样的请求（近 3 年、默认参数、默认成本、截止到最近一根完整日 K）调 `runner._prepare`，目标仓位用 `compute_target`，回测摘要用 `runner._simulate`。测试里逐个策略核对：信号的仓位 = 回测那条目标仓位序列的最后一个值，回测摘要 = `run_backtest` 同样请求的结果，"转为持有"那天回测里还没有仓位、下一天才有。K 线只取一次（之后走缓存）；合成数据上 8 个策略一共十几毫秒。
+- **盘中去掉今天这根**，而不是"按现价估算"：估算的状态收盘前会来回跳，页面也很难说清楚。交易时段（含午休、开盘前的集合竞价）状态截至上一个交易日收盘，`intraday` 为真，`notes` 第一条说明。
+- **"从哪天开始"只在回测区间里、预热之后找**；区间里没变过就说"至少从区间开头起"，不往预热那段里找（那段的指标可能还没算准）。
+- **K 线不够预热就不出信号**，按回测本来的规矩（`warmup_bars`）：上市太晚的股票，开头那段的"空仓"是指标还没算出来造成的。这条规矩对有些策略偏严（KDJ 默认参数要 305 根，因为 `warmup_bars` 把"金叉时 K 上限 100"也当成了周期），沿用不改，免得和回测页对不上。
+- **网格不出信号**：它的仓位取决于从哪天的价格算起，没有唯一的"现在的状态"（另外 audit 查出网格向下多算一格，A4）。买入持有不出（一直是持有，它是每个回测的对照）；自定义条件要带参数，看全部策略时跳过。
+- **指数照样算，标 `tradable: false`**，`notes` 里说"指数不能直接交易"。
+- **自选股总览最多算前 60 只**，逐只顺序取 K 线；个别股票失败放进 `errors`。总览里没有回测摘要（要看就点进单只），每只的状态和单只查询完全一样（测试核对）。
+- `params` 里的 `1e999` 这类数会让 `normalize_params` 抛 `OverflowError`（audit 的 A6），信号接口自己接住，回 400；`normalize_params` 本身没改，留给 audit 的修复。

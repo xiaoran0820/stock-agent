@@ -471,7 +471,7 @@ def test_meta_describes_everything_without_advice_words():
     assert {f["key"] for f in m["fields"]} >= {"pe_ttm", "pb", "chg_60d_pct", "main_net_ratio_pct", "pct_from_high_52w"}
     hk = next(u for u in m["universes"] if u["id"] == "hk_main")
     assert "momentum" not in hk["presets"] and "chg_60d_pct" not in hk["fields"] and "value" in hk["presets"]
-    assert m["disclaimer"] and "纪律" in m["disclaimer"]
+    assert "策略是纪律，不是预测" in m["disclaimer"]
     text = json.dumps(m, ensure_ascii=False)
     for word in ("推荐", "建议买入", "目标价", "必涨", "稳赚"):
         assert word not in text

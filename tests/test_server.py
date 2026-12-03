@@ -313,7 +313,7 @@ def test_screen_meta_and_the_features_flag(env):
     meta = client.get("/api/screen/meta").json()
     assert {u["id"] for u in meta["universes"]} >= {"hs300", "a_all", "hk_main", "watchlist"}
     assert len(meta["presets"]) == 8 and "不是投资建议" in meta["disclaimer"]
-    assert client.get("/api/status").json()["features"] == ["screen"]
+    assert "screen" in client.get("/api/status").json()["features"]
     outsider = env(client_host="192.168.1.23")                  # 没登录的看不到，也拿不到说明
     assert "features" not in outsider.get("/api/status").json()
     assert outsider.get("/api/screen/meta").status_code == 403
@@ -349,6 +349,39 @@ def test_screen_reports_readable_errors(env, board):
     board["error"] = DataError("取股票池时第 3 页失败（超时），没有用不完整的数据")
     failed = post({"universe": "a_all", "preset": "value"})
     assert failed.status_code == 502 and "没有用不完整的数据" in failed.json()["error"]
+
+
+# -------------------------------------------------------------- 策略信号 ----
+
+def test_signals_for_one_stock_and_the_watchlist(env):
+    client = env()
+    assert client.get("/api/status").json()["features"] == ["screen", "signals"]
+    one = client.get("/api/signals", params={"symbol": "600000"})
+    assert one.status_code == 200
+    out = one.json()
+    assert out["type"] == "signals" and out["symbol"] == "600000.SH" and len(out["strategies"]) >= 8
+    assert {"state", "since", "last_change", "backtest", "text"} <= set(out["strategies"][0])
+    assert "策略是纪律，不是预测" in out["disclaimer"]
+    single = client.get("/api/signals", params={"symbol": "600000", "strategy": "ma_cross",
+                                                "params": '{"fast": 10, "slow": 30}'}).json()
+    assert [s["description"] for s in single["strategies"]] == ["10/30日双均线"]
+    overview = client.get("/api/signals/watchlist", params={"strategy": "ma_trend"}).json()
+    assert overview["type"] == "signal_overview" and overview["counts"]["total"] == len(client.get("/api/watchlist").json()["items"])
+    assert overview["items"] and not overview["errors"]
+
+
+def test_signals_report_readable_errors(env):
+    client = env()
+    get = lambda path, **params: client.get(path, params=params)      # noqa: E731
+    grid = get("/api/signals", symbol="600000", strategy="grid")
+    assert grid.status_code == 400 and "基准价" in grid.json()["error"]
+    bad = get("/api/signals", symbol="600000", strategy="ma_cross", params="{fast: 5}")
+    assert bad.status_code == 400 and "JSON" in bad.json()["error"]
+    assert get("/api/signals", symbol="600000", strategy="ma_cross", params='{"fast": 1e999}').status_code == 400
+    assert get("/api/signals").status_code == 422
+    assert get("/api/signals/watchlist").status_code == 422
+    assert get("/api/signals", symbol="600000", params="x" * 2001).status_code == 422
+    assert env(client_host="192.168.1.23").get("/api/signals", params={"symbol": "600000"}).status_code == 403
 
 # ------------------------------------------------------------------ 对话 ----
 

@@ -17,6 +17,7 @@ from .. import indicators as ind
 from .. import screen as screen_mod
 from ..aiprofile import MAX_KEY, MAX_MODEL, MAX_URL, ProfileError, ProfileStore, build_profile, presets_public
 from ..backtest import rl, runner
+from ..backtest import signals as signals_mod
 from ..backtest.expr import DOC as EXPR_DOC
 from ..backtest.strategies import list_strategies
 from ..brain import Brain, agent_status, create_brain
@@ -155,7 +156,7 @@ class OptimizeBody(CommonBody):
     top_n: int = 5
 
 
-FEATURES = ["screen"]
+FEATURES = ["screen", "signals"]
 
 
 def create_app(settings: Settings | None = None, brain: Brain | None = None, warm: bool = False) -> FastAPI:
@@ -204,6 +205,10 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
 
     @app.exception_handler(screen_mod.ScreenError)
     async def _screen_error(request: Request, exc: screen_mod.ScreenError):
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    @app.exception_handler(signals_mod.SignalError)
+    async def _signal_error(request: Request, exc: signals_mod.SignalError):
         return JSONResponse({"error": str(exc)}, status_code=400)
 
     @app.exception_handler(ChatError)
@@ -418,6 +423,18 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
     def screen_run(body: ScreenBody):
         req = screen_mod.ScreenRequest(**{k: v for k, v in dump(body).items() if k != "save"})
         return screen_mod.run(req, store.watchlist())
+
+    # ---------------------------------------------------------- 策略信号 ----
+    @app.get("/api/signals")
+    def signals(symbol: str = Query(..., min_length=1, max_length=40),
+                strategy: str | None = Query(None, max_length=40),
+                params: str | None = Query(None, max_length=signals_mod.MAX_PARAMS_LEN)):
+        return signals_mod.for_symbol(symbol, strategy, signals_mod.parse_params(params))
+
+    @app.get("/api/signals/watchlist")
+    def signals_watchlist(strategy: str = Query(..., min_length=1, max_length=40),
+                          params: str | None = Query(None, max_length=signals_mod.MAX_PARAMS_LEN)):
+        return signals_mod.for_watchlist(store.watchlist(), strategy, signals_mod.parse_params(params))
 
     @app.get("/api/artifacts")
     def artifacts(kind: str | None = Query(None, max_length=20), limit: int = Query(30, ge=1, le=100)):
