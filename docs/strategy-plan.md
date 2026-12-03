@@ -263,6 +263,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "limit": 30,                         // 1~100，默认 30
   "exclude": ["st", "suspended", "new", "bj"],      // 省略 = 默认全开；[] 表示什么都不剔除
   "save": true                         // 默认 true：存一条选股记录；一只都没选出来的不存。页面上调参数预览时用 false
+                                       // 同一个数据日期、同样的请求已经有记录了，就更新那一条（id 不变），不再加一条
 }
 ```
 
@@ -279,6 +280,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "sort": {"field": "pe_ttm", "direction": "asc"},
   "tech": null,
   "exclude": ["bj", "new", "st", "suspended"],
+  "limit": 30,                         // 实际用的只数上限
   "rules": ["股票池：沪深300（300 只）", "剔除：ST / *ST 和退市整理、停牌、上市头几天的新股、北交所",
             "市盈率(TTM) 大于 0（排除亏损股）", ..., "按「市盈率(TTM)」从低到高排，取前 30 只"],   // 逐条显示
   "columns": [/* 和 meta.fields 的元素一样，最多 6 列；不含最新价和涨跌幅（每行固定有） */],
@@ -300,7 +302,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   },
   "as_of": "2026-12-03T15:00:01+08:00",          // 数据时间：基准指数的行情时间；取不到是 null
   "fetched_at": "2026-12-03T16:14:09+08:00",     // 快照取回来的时间（北京时间）
-  "intraday": false,                   // true = 交易时段的快照，收盘前还会变，页面要标出来
+  "intraday": false,                   // true = 交易时段（或者刚收盘、数据还没定下来）的快照，还会变，页面要标出来
   "market_status": [{"market": "CN", "name": "A股", "is_open": false, "phase": "已收盘", ...}],
   "benchmarks": {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4059.93, "time": "..."}},
   "logic": "为什么有人这么选",           // 自己搭条件时是 null
@@ -317,7 +319,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - 422：请求体类型不对（缺 `universe`、`conditions` 超过 30 个、`tech` 超过 600 字之类）。
 - 502：股票池没取全（某一页重试一次还失败、翻页期间总数对不上、少于应有的只数），或者第二段、自选股要的批量行情取不到，`error` 里说明原因，不会拿残缺的池接着筛。
 
-快慢：全部 A 股的快照要翻 28 页（4 个并发），第一次 3 秒上下；港股主板要翻 123 页，更慢。快照有缓存：交易时段 A 股 1 分钟、港股 3 分钟；午休到下午开盘；收盘后 30 分钟。指数成分缓存 12 小时。第二段 52 周高低点最多查 300 只（5 次批量行情）；技术条件最多查 30 只、逐只取日 K，没缓存时要十几秒。页面要有加载状态。实测数字见第 11 节。
+快慢：全部 A 股的快照要翻 28 页（4 个并发），第一次 3 秒上下；港股主板要翻 123 页，更慢。快照有缓存：交易时段（以及刚收盘、数据还没定下来的那一段，见 6.4 的约定）A 股 1 分钟、港股 3 分钟；午休到下午开盘；收盘后 30 分钟。指数成分缓存 12 小时。第二段 52 周高低点最多查 300 只（5 次批量行情）；技术条件最多查 30 只、逐只取日 K，没缓存时要十几秒。页面要有加载状态。实测数字见第 11 节。
 
 ### 6.4 `GET /api/signals`
 
@@ -332,7 +334,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "tradable": true,                    // 指数是 false：能算信号，但不能直接交易
   "as_of": "2026-12-03",               // 状态截至哪根日 K 的收盘（最近一根完整的）
   "close": 1485.0,                     // 那根日 K 的收盘价（不复权）
-  "intraday": false,                   // true：交易时段，今天这根还没走完，没算进去（notes 第一条会说）
+  "intraday": false,                   // true：今天这根还没定下来（交易时段，或者刚收盘），没算进去（notes 第一条会说）
   "market_status": {"market": "CN", "name": "A股", "is_open": false, "phase": "已收盘", ...},
   "period": {"start": "2023-12-04", "end": "2026-12-03", "bars": 728},   // 历史回测的区间（近 3 年；上市晚的会短）
   "settings": {/* 和回测结果的 settings 一样：初始资金、成交方式、滑点、费用规则的文字 */},
@@ -366,7 +368,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 几点约定：
 
 - 状态是"收盘后按规则应有的仓位"，日期是出信号的那天；回测按下一个交易日开盘成交。页面上写"转为持有 / 转为空仓"，不写"买入 / 卖出"。
-- 交易时段（含午休、开盘前）用的是上一个交易日收盘的日 K，`intraday` 为 true，页面要标出来"截至 {as_of} 收盘"。
+- 今天这根日 K 定下来以前（交易时段、午休、开盘前，以及收盘后的一小段：A 股到 15:35、港股到 16:20、美股到美东 16:20，`markets.DAY_BAR_FINAL`）用的是上一个交易日收盘的日 K，`intraday` 为 true，页面要标出来"截至 {as_of} 收盘"。收盘后要等的原因：港股 16:00 以后是收市竞价，16:08~16:10 之间随机收市；A 股 2026-07-06 起全部股票和 ETF 都有 15:05~15:30 的盘后固定价格交易，成交量会加进当天；数据源也要时间更新。这段时间里取到的日 K 只缓存 90 秒（以前收盘后一律 3 小时）。
 - 全部策略一起看时，个别策略算不出来（上市太晚、K 线不够预热）放进 `errors`，其余照常；一个都算不出来、或者只看一个策略而它算不出来，整个请求 400。
 
 错误：400（没有这个策略；`grid`、`buy_hold` 不出信号；`custom` 没给条件；参数不对或不是有效数字；`params` 不是 JSON 对象；`params` 没配 `strategy`；代码认不出；K 线不够预热）；422（缺 `symbol`、`params` 超过 2000 字）；502（行情接口出错）。
@@ -389,7 +391,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   }, ...],                             // 顺序和自选股一样；没有回测摘要（要看点进单只股票）
   "errors": [{"symbol": "000001.SZ", "name": "平安银行", "error": "K 线接口超时"}],
   "counts": {"total": 12, "hold": 5, "partial": 0, "flat": 6, "changed_on_last_bar": 1, "errors": 1},
-  "notes": ["交易时段里今天的日 K 还没走完……", "指数不能直接交易……", "「转为持有」「转为空仓」的日期是……"],
+  "notes": ["今天的日 K 还没定下来……", "指数不能直接交易……", "「转为持有」「转为空仓」的日期是……"],
   "disclaimer": "...",
   "elapsed_ms": 2300
 }
@@ -399,7 +401,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 ### 6.6 选股记录：列表、内容、删除
 
-`POST /api/screen` 默认把返回的整个结果存成一条记录（单独一张表，最多留最近 500 条，回测结果挤不掉它）。
+`POST /api/screen` 默认把返回的整个结果存成一条记录（单独一张表，最多留最近 500 条，回测结果挤不掉它）。同一个数据日期（基准指数的行情日期）、同样的请求（股票池、选股策略和参数或条件、排序、技术条件、剔除项、只数）再跑一次，更新原来那一条（id 不变，时间和内容换成最新的），不再加一条（`screen.record_key`）。助手的 `screen_stocks` 也一样。
 
 - `GET /api/screen/runs?limit=50`（1~200）：`{"items": [{"id", "created_at", "title", "universe", "preset", "matched", "shown"}]}`，新的在前。`created_at` 是 Unix 时间戳（秒，和回测结果列表一样）；`universe` 是池的 id，`preset` 是策略 id（自己搭条件时是 null），`matched` 符合的只数，`shown` 存下来的只数。
 - `GET /api/screen/runs/{id}`：当时 `POST /api/screen` 返回的整个结果（形状同 6.3），外加 `created_at`。页面可以用同一套代码画出来。没有这条记录时 404：`{"error": "没有这条选股记录（可能已经删了）"}`。
@@ -418,25 +420,33 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "days": 2,                           // 过了几天（自然日）
   "comparable": true,                  // 有没有哪个市场已经可以比了
   "items": [{"symbol": "601398.SH", "name": "工商银行", "market": "CN", "currency": "CNY",
-             "price_then": 7.33, "price_now": 7.51, "change_pct": 2.46,       // 不可比时 change_pct 是 null
-             "beat_benchmark": true,                                          // 跑赢同市场的基准没有；算不出是 null
-             "error": null}],                                                 // 取不到现价时是原因，price_now 为 null
+             "price_then": 7.33, "price_now": 7.51,
+             "change_pct": 2.46,       // 算进平均的涨跌：没有除权就是价格直接比；有除权的是复权口径；不可比、或者有除权但修正不了时是 null
+             "raw_change_pct": 2.46,   // 价格直接比的涨跌（不可比时 null）
+             "actions": [],            // 记录以后的除权除息 [{"date": "2026-12-02", "text": "10派2.52元转8股"}]；没核对成是 null
+             "adjusted": false,        // change_pct 是不是按复权口径修正过的
+             "beat_benchmark": true,   // 跑赢同市场的基准没有；算不出是 null
+             "error": null}],          // 取不到现价时是原因，price_now 为 null
   "summary": [{                        // 每个市场一行（多数记录只有一个市场）
     "market": "CN", "name": "A股", "comparable": true,
     "data_date_then": "2026-12-01", "data_date_now": "2026-12-03",
     "benchmark": {"symbol": "000300.SH", "name": "沪深300", "price_then": 4000.0, "price_now": 4100.0, "change_pct": 2.5},
     "count": 28,                       // 算进平均的只数
+    "adjusted": 1,                     // 其中按复权口径修正过的只数
+    "left_out": 0,                     // 有除权、但修正不了而没算进平均的只数
     "avg_change_pct": 2.5, "median_change_pct": 1.9, "up": 18, "down": 10,
     "beat": 15,                        // 跑赢基准的只数
     "excess_pct": 0.0                  // 等权平均减基准涨跌（百分点）
   }],
-  "notes": ["...不复权的价格直接比……", "...等权……", "...次数少的时候，跑赢还是跑输都说明不了什么……"],
+  "notes": ["...有除权除息的按复权口径算……", "...等权……", "...次数少的时候，跑赢还是跑输都说明不了什么……"],
   "disclaimer": "...策略是纪律，不是预测……",
   "elapsed_ms": 320
 }
 ```
 
-页面要把 `notes` 都显示出来（尤其是"不复权"和"次数少说明不了什么"两条）。
+页面要把 `notes` 都显示出来（尤其是除权的几条和"次数少说明不了什么"）；`actions` 不空的那几只最好标出来（比如在涨跌旁边加个"除权"记号，点开看 `text`）。
+
+除权的处理（R3）：可比的那些股票，先逐只用不复权的 K 线接口看记录以后有没有除权标注（分红、送转、拆股合股、配股；回购不算），4 个并发，不受复权接口的限流；有的，再取复权日 K，按"现价 × 现在的复权因子 ÷（记录时的价格 × 记录那天的复权因子）"算复权口径的涨跌，一次最多修正 20 只（`MAX_ADJUSTED`，复权接口取得密了会被封）。有除权但修正不了（复权数据没取到、超过 20 只）的，`change_pct` 为 null、不算进平均和跑赢只数，`notes` 里点名；除权标注本身没取到的，照旧按价格直接比，`notes` 里点名。基准指数是价格指数，不含分红，所以有分红的股票和指数比稍占便宜（`notes` 里说明）。一条 30 只的记录，第一次跟踪大约多 30 个不复权 K 线请求，加上有除权的几只各 2 个请求；之后按日 K 的缓存时间复用。
 
 ## 7. 助手
 
@@ -483,6 +493,8 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 ## 10. 给 README / CLAUDE.md 的补充
 
 （strategy 会话填：用户需要知道的用法、数据来源和限制；以后改这部分代码的人需要知道的坑和不变量。leader 会据此改 README 和 CLAUDE.md。）
+
+- **README「回测是怎么算的」里 ST 的说法过时了**（README 第 232 行）：2026-07-06 起沪深主板 ST、*ST 股票的涨跌幅限制从 5% 放宽到 10%（[新华网](https://www.news.cn/fortune/20260706/21958d63bab64ce180cc97d1a6af6b50/c.html)），创业板、科创板的 ST 本来就是 20%。建议改成："ST 股识别不出来，按普通规则处理：2026 年 7 月 6 日起主板 ST 也是 10%，这以前是 5%，所以只有更早的 ST 股回测会把涨跌停算宽。新股上市头几天不设涨跌幅，也识别不出来。"同一天起盘后固定价格交易（15:05~15:30）扩到全部 A 股和沪深 ETF，成交量会加进当天的日 K，所以 15:30 以后日 K 才定下来（R2）。`markets.price_limit_pct` 的注释已改；`stockagent/web/js/glossary.js` 第 28 行"ST 股 ±5%"和 Swift 的 `Markets.swift` 第 154 行注释不归我改，记在 `docs/bug-audit-2026-12-03.md`「别的会话顺手发现的」。
 
 ## 11. 完成情况
 
@@ -574,3 +586,15 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - **信号给模型的是每个策略的几项状态，不给现成的句子**：看自选股总览时同一句"按「××」"会重复几十遍；怎么说由提示词规定（"按××策略的规则，截至××收盘，现在的状态是……"）。卡片里有完整的句子（`text`）。
 - **自选股是空的时候直接报错**（"自选股里还没有股票；可以给 symbol 查单只股票"），不给一张空卡片。
 - **工具说明和提示词里不出现"推荐""建议买入""目标价""必涨"**（"不是推荐"这种否定说法除外；「边界」里原有的"不要给出……目标价"是禁止的话），测试逐字检查。
+
+### leader 复查的 R1~R5（2026-12-03 晚）
+
+团队文档「leader 复查新代码的发现」里归 strategy 的五条。它们改的是 ui、ios 正在接的接口，所以排在第 5 步前面做。
+
+- **R1 ST 只对 A 股**：`screen._excluded_by` 只在 `market == "CN"` 时按名字判断 ST / 退市；港股、美股名字里带 ST 的不再被剔掉。剔除项的说明同时去掉了"涨跌幅限制也和其他股票不同"：2026-07-06 起主板 ST 的涨跌幅限制也是 10%（[新华网](https://www.news.cn/fortune/20260706/21958d63bab64ce180cc97d1a6af6b50/c.html)），这句话已经不对了。测试：`test_st_is_only_an_a_share_mark`（港股池、自选股里的美股）。
+- **R2 收盘后留缓冲**：`markets.DAY_BAR_FINAL`（A 股 15:35、港股 16:20、美股美东 16:20）以前，今天这根日 K 不算完整，`intraday` 仍为真；新增 `markets.day_bar_final`、`markets.prices_moving`。依据：港股 16:00 起收市竞价，16:08~16:10 之间随机收市（[HKEX 的说明](https://www.hkex.com.hk/-/media/HKEX-Market/Services/Trading/Securities/Overview/Trading-Mechanism/Trading-Mechanism-of-CAS-in-the-Securities-Market_en.pdf)）；A 股 2026-07-06 起全部 A 股和沪深 ETF 都有 15:05~15:30 的盘后固定价格交易，成交量会加进当天（新华网同上）；美股 16:00 收盘竞价定价，数据源多久更新完没查到，留 20 分钟。日 K 缓存（`service._history_ttl`）：数据还在变时 90 秒；休市时缓存到下一段开盘、最多 3 小时——以前休市一律 3 小时，同一个毛病也出在开盘前和午休（9:20 取的日 K 会一直用到 12:20），一起改了。排行榜快照的 `intraday` 和缓存时间也按"数据还在变"算。信号、选股的提示文字从"还没走完"改成"还没定下来（交易时段，或者刚收盘……）"。测试：`test_complete_bars_waits_until_the_day_bar_is_final`（三个市场 15 个时刻）、缓存时间、`tests/test_signals.py` 里收盘后 15:20 仍算盘中。没在真实的收盘后时段里看过数据源什么时候更新完，缓冲是按规则加余量定的。
+- **R3 事后跟踪处理除权**：腾讯不复权日 K 上带除权标注（A 股"10派25.2元转8股"、港股"每1股拆分成5股""末期息1.2港元"、美股"每股分配0.01美元"；回购是另一个字段，不算），2026-12-03 拿茅台、宁德时代、英伟达、腾讯各取一次核对过。跟踪时可比的股票逐只看记录以后有没有标注（不复权接口，不限流），有的再取复权日 K 修正成复权口径（最多 20 只）；修正不了的点名、不算进平均。细节见 6.7。测试：`test_track_adjusts_picks_with_corporate_actions`（10 转 8 的手算例子：不复权 −42.5%，复权 +4.55%；复权数据没取到；标注没取到；超过上限）、`test_corporate_actions_come_from_the_raw_kline_marks`。现金分红也按复权口径算了，所以和价格指数比时有分红的股票稍占便宜，`notes` 里写明。
+- **R4 翻页出错后取消排队的页**：没复现。`Executor.map` 返回的迭代器停下时（取结果抛错、或者循环体里因为总数对不上抛错）会取消还没开始的任务；拿老代码实测 61 页里只取了 6~12 页就报错。代码没改，加了 `test_a_failed_page_stops_the_pages_not_yet_fetched` 守住这个行为（两种出错方式）。
+- **R5 同一天同样的选股只留一条**：`screen_runs` 加了 `key` 列（老库打开时自动 `ALTER TABLE` 加上），`screen.record_key` = 数据日期 + 请求的摘要；`save_screen_run(result, key)` 遇到同一个 key 就更新那一条（id 不变）。返回里加了 `limit`。测试：`test_same_request_on_the_same_data_day_keeps_one_record`（第一版的表、同一天、换参数、换日期、换只数），`tests/test_server.py` 里同一请求两次 id 相同。
+
+Swift 版要跟着改的（ios 会话）：R1（`_excluded_by`）、R2（`complete_bars`、日 K 和排行榜的缓存时间、`DAY_BAR_FINAL`、提示文字）、R3（除权标注的读取、`track` 的修正和新字段）、R5（`key` 列、`record_key`、更新而不是新增、返回里的 `limit`）；如果 Swift 版的选股、信号还没搬，照 Python 的最终结果搬就行。

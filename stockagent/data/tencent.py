@@ -293,6 +293,27 @@ def daily_bars(sym: Symbol, start: date) -> dict:
             "vendor_decimals": vendor_decimals, "vendor_error": vendor_error, "exhausted": exhausted}
 
 
+ACTION_KEYS = ("FHcontent", "hgcgContent", "ggContent")   # 分红送转、拆股合股、配股；回购（HGcontent）不改价格，不算
+
+
+def corporate_actions(sym: Symbol, start: date) -> list[dict]:
+    """start 以后（不含 start 那天）不复权日 K 上标注的除权除息：分红、送转、拆股合股、配股。
+
+    只用不复权的 K 线接口（复权接口取得密了会被封，这个不会），取一页，页长按需要的天数算。
+    标注的样子：A 股「10派25.2元转8股」，港股「末期息1.2港元」「每1股拆分成5股」，美股「每股分配0.01美元」。
+    """
+    count = min(RAW_PAGE, max(10, (date.today() - start).days + 10))   # 自然日数不会少于交易日数
+    rows = _kline_page("kline/kline", _kline_code(sym), None, count, None)
+    out = []
+    for r in rows:
+        if not isinstance(r, list) or len(r) <= 6 or not isinstance(r[6], dict) or str(r[0]) <= start.isoformat():
+            continue
+        text = " ".join(str(r[6].get(k) or "").strip() for k in ACTION_KEYS).strip()
+        if text:
+            out.append({"date": str(r[0]), "text": text})
+    return out
+
+
 # ------------------------------------------------------------------ 搜索 ----
 
 _KEEP_TYPES = ("GP", "ZS", "ETF", "LOF")

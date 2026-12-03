@@ -356,7 +356,8 @@ def test_screen_runs_are_saved_listed_tracked_and_deleted(env, board):
     client = env()
     post = lambda body: client.post("/api/screen", json=body, headers=CSRF).json()      # noqa: E731
     first = post({"universe": "a_all", "preset": "value"})
-    assert first["id"]
+    assert first["id"] and first["limit"] == 30
+    assert post({"universe": "a_all", "preset": "value"})["id"] == first["id"]   # 同一天同样的选股只留一条
     assert post({"universe": "a_all", "preset": "value", "save": False})["id"] is None
     assert post({"universe": "a_all", "preset": "value", "params": {"pe_max": 1}})["id"] is None   # 一只都没选出来，不存
     runs = client.get("/api/screen/runs").json()["items"]

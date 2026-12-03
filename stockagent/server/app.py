@@ -424,7 +424,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         req = screen_mod.ScreenRequest(**{k: v for k, v in dump(body).items() if k != "save"})
         result = screen_mod.run(req, store.watchlist())
         if body.save and result["items"]:           # 一只都没选出来的不存：没有可以跟踪的
-            result["id"] = store.save_screen_run(result)
+            result["id"] = store.save_screen_run(result, screen_mod.record_key(result))   # 同一天同样的选股只留一条
         return result
 
     @app.get("/api/screen/runs")

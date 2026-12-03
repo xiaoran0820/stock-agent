@@ -454,7 +454,7 @@ def _screen_stocks(args: dict, ctx: ToolContext) -> ToolResult:
     except screen_mod.ScreenError as exc:
         raise ToolError(str(exc)) from None
     if result["items"]:
-        result["id"] = ctx.store.save_screen_run(result)
+        result["id"] = ctx.store.save_screen_run(result, screen_mod.record_key(result))
     market = result["universe"]["market"]
     labels = {c["key"]: f"{c['label']}({_money_unit(market) if c['kind'] == 'money' else c['unit']})"
               for c in result["columns"]}

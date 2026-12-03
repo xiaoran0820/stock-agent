@@ -8,7 +8,8 @@
 
 - **只用完整的日 K**。腾讯的日线在交易时段（以及午休、开盘前的集合竞价）会带上今天还没走完的那根，
   拿它算，盘中会来回跳。所以这时去掉今天这根（`ds.complete_bars`），状态截至上一个交易日收盘，结果里
-  `intraday` 为真。收盘以后今天这根才算数。
+  `intraday` 为真。收盘以后还要再过一段（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，
+  见 `markets.DAY_BAR_FINAL`），今天这根才算数。
 - **状态是"收盘后按规则应有的仓位"，不是成交**。回测默认在下一个交易日开盘成交，所以"转为持有"的日期是
   出信号的那天，不是买入的那天，文字里也不写"某日买入"。
 - **区间和回测页的默认一样**：最近一根完整日 K 往前 3 年，默认成本和成交方式。"从哪天开始"只在这个区间里找，
@@ -221,7 +222,8 @@ def _evaluate(sym: Symbol, name: str, params: dict, as_of: date, with_backtest: 
 def _top_notes(prep: runner._Prepared, intraday: bool, as_of: str) -> list[str]:
     notes = []
     if intraday:
-        notes.append(f"今天的日 K 还没走完，不算；下面的状态截至 {as_of} 收盘，收盘以后才会更新。")
+        notes.append(f"今天的日 K 还没定下来（交易时段，或者刚收盘、收盘价和成交量还在更新），不算；"
+                     f"下面的状态截至 {as_of} 收盘，今天这根定下来以后才会更新。")
     notes += prep.notes
     if prep.hist.note:
         notes.append(prep.hist.note)
@@ -317,7 +319,7 @@ def for_watchlist(watchlist: list[dict], strategy: str, params: dict | None = No
                                    "last_change", "changed_on_last_bar", "text")},
         })
     if intraday_any:
-        notes.insert(0, "交易时段里今天的日 K 还没走完，不算；状态截至各自上一个交易日收盘。")
+        notes.insert(0, "今天的日 K 还没定下来（交易时段，或者刚收盘、数据还在更新），不算；状态截至各自上一个交易日收盘。")
     if any(not i["tradable"] for i in items):
         notes.append("指数不能直接交易，它的信号只作走势参考。")
     counts = {k: sum(1 for i in items if i["state"] == k) for k in ("hold", "partial", "flat")}

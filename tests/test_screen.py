@@ -122,6 +122,37 @@ def test_a_failed_page_is_retried_once_then_reported(monkeypatch):
         service.get_board("CN", "aStock")
 
 
+def test_a_failed_page_stops_the_pages_not_yet_fetched(monkeypatch):
+    """R4：一页失败以后，排着队的页不再取（正在取的几页会取完）。
+
+    leader 复查时担心会全部取完才报错；实测没有：Executor.map 的迭代器停下时会取消还没开始的任务。
+    这个测试守住现在的行为，总数前后对不上（在循环里抛错）的情形也一样。"""
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    get_json, calls = _fake_board(_cn_rows(200 * 60), fail={200: 2})
+
+    def slow(url, params=None, **kw):
+        if int(params["offset"]) != 200:
+            time.sleep(0.01)
+        return get_json(url, params, **kw)
+    monkeypatch.setattr(http, "get_json", slow)
+    with pytest.raises(DataError, match="第 2 页失败"):
+        service.get_board("CN", "aStock")
+    assert len(calls) < 25                      # 60 页里只取了开头几页，没有全部取完才报错
+
+    service._cache.clear()
+    calls.clear()
+
+    def shifting(url, params=None, **kw):
+        if int(params["offset"]) == 200:            # 第 2 页的总数变了：数据源正在更新
+            calls.append(("aStock", 200, 200))
+            return {"code": 0, "msg": "ok", "data": {"rank_list": [], "offset": 200, "total": 200 * 60 + 1}}
+        return slow(url, params, **kw)
+    monkeypatch.setattr(http, "get_json", shifting)
+    with pytest.raises(DataError, match="总数前后对不上"):
+        service.get_board("CN", "aStock")
+    assert len(calls) < 25
+
+
 def test_reordering_between_pages_is_refetched(monkeypatch):
     get_json, calls = _fake_board(_cn_rows(450), shuffle_once=True)
     monkeypatch.setattr(http, "get_json", get_json)
@@ -169,9 +200,9 @@ def test_index_members_come_from_the_index_board(monkeypatch):
 
 
 def test_ttl_follows_the_trading_session(monkeypatch):
-    monkeypatch.setattr(service, "market_status", lambda m: {"is_open": True})
+    monkeypatch.setattr(service, "prices_moving", lambda m: True)
     assert service._rank_ttl("CN") == 60 and service._rank_ttl("HK") == 180
-    monkeypatch.setattr(service, "market_status", lambda m: {"is_open": False})
+    monkeypatch.setattr(service, "prices_moving", lambda m: False)
     monkeypatch.setattr(service, "seconds_to_next_session", lambda m: 300.0)
     assert service._rank_ttl("CN") == 300                     # 午休：缓存到下午开盘
     monkeypatch.setattr(service, "seconds_to_next_session", lambda m: None)
@@ -326,6 +357,19 @@ def test_default_exclusions_and_turning_them_off(pool):
     assert len(run(conditions=[{"field": "price", "op": ">", "value": 0}], exclude=["st"])["items"]) == 5
 
 
+def test_st_is_only_an_a_share_mark(pool):
+    """R1：港股、美股的名字里带 ST 不是风险警示，不剔除。"""
+    pool([row("00700", "STARRY ST GRP"), row("01234", "某某退"), row("600002", "*ST某某")])
+    r = run("hk_main", conditions=[{"field": "price", "op": ">", "value": 0}], exclude=["st"])
+    assert picked(r) == ["STARRY ST GRP", "某某退"] and r["counts"]["excluded"] == {}
+    state = pool([], quotes={"STX.US": {"name": "ST Microelectronics", "market": "US", "kind": "stock", "price": 30.0},
+                             "600002.SH": {"name": "*ST某某", "market": "CN", "kind": "stock", "price": 3.0}})
+    mixed = screen.run(screen.ScreenRequest("watchlist", conditions=[{"field": "price", "op": ">", "value": 0}],
+                                            exclude=["st"]), [{"symbol": "STX.US"}, {"symbol": "600002.SH"}])
+    assert picked(mixed) == ["ST Microelectronics"] and mixed["counts"]["excluded"] == {"st": 1}
+    assert state["quote_calls"]
+
+
 def test_before_the_open_zero_volume_is_not_taken_as_suspended(pool):
     pool([row(f"60000{i}", f"股{i}", suspended=True) for i in range(1, 5)] + [row("600009", "股9")])
     r = run(conditions=[{"field": "price", "op": ">", "value": 0}])
@@ -446,19 +490,44 @@ def test_tech_condition_checks_only_the_head_on_complete_bars(pool, monkeypatch)
     assert "技术条件（按最近一根完整的日 K）：close > ma(close, 20)" in r["rules"]
 
 
-def test_complete_bars_drops_only_an_unfinished_today():
+@pytest.mark.parametrize("market, hhmm, dropped", [
+    ("CN", "09:20", True), ("CN", "10:00", True), ("CN", "12:00", True), ("CN", "15:00", True),
+    ("CN", "15:30", True),                 # 盘后固定价格交易（15:05~15:30）还在加成交量
+    ("CN", "15:35", False), ("CN", "20:00", False),
+    ("HK", "15:59", True), ("HK", "16:09", True),   # 收市竞价：16:08~16:10 之间随机收市
+    ("HK", "16:19", True), ("HK", "16:20", False),
+    ("US", "16:00", True), ("US", "16:19", True), ("US", "16:20", False), ("US", "23:00", False),
+])
+def test_complete_bars_waits_until_the_day_bar_is_final(market, hhmm, dropped):
+    """R2：收盘以后再过一段才把今天这根算作完整（各市场的时刻见 markets.DAY_BAR_FINAL）。"""
+    from datetime import datetime
+    from stockagent.markets import MARKET_TZ, prices_moving
+    df = make_frame([1, 2, 3], start="2026-12-01")              # 12-01、12-02、12-03（周二~周四）
+    h, m = map(int, hhmm.split(":"))
+    now = datetime(2026, 12, 3, h, m, tzinfo=MARKET_TZ[market])
+    kept, was_dropped = service.complete_bars(df, market, now)
+    assert was_dropped is dropped and len(kept) == (2 if dropped else 3)
+    if (h, m) >= (16 if market != "CN" else 15, 0):            # 收盘以后、定下来以前，数据也算"还在变"
+        assert prices_moving(market, now) is dropped
+
+
+def test_complete_bars_keeps_yesterday_before_the_open_and_at_weekends():
     from datetime import datetime
     from stockagent.markets import CN_TZ
-    df = make_frame([1, 2, 3], start="2026-12-01")              # 12-01、12-02、12-03
-    during = datetime(2026, 12, 3, 10, 0, tzinfo=CN_TZ)
-    lunch = datetime(2026, 12, 3, 12, 0, tzinfo=CN_TZ)
-    after = datetime(2026, 12, 3, 15, 30, tzinfo=CN_TZ)
-    next_morning = datetime(2026, 12, 4, 9, 0, tzinfo=CN_TZ)
-    assert len(service.complete_bars(df, "CN", during)[0]) == 2 and service.complete_bars(df, "CN", during)[1]
-    assert len(service.complete_bars(df, "CN", lunch)[0]) == 2
-    kept, dropped = service.complete_bars(df, "CN", after)
-    assert len(kept) == 3 and dropped is False
-    assert len(service.complete_bars(df, "CN", next_morning)[0]) == 3
+    df = make_frame([1, 2, 3], start="2026-12-01")
+    assert service.complete_bars(df, "CN", datetime(2026, 12, 4, 9, 0, tzinfo=CN_TZ))[1] is False
+    assert service.complete_bars(df, "CN", datetime(2026, 12, 5, 11, 0, tzinfo=CN_TZ))[1] is False   # 周六
+
+
+def test_history_cache_is_short_while_prices_move_and_lasts_until_the_next_session(monkeypatch):
+    """R2：收盘后还没定下来的日 K 只缓存 90 秒；开盘前、午休取到的缓存到开盘，不再一律 3 小时。"""
+    monkeypatch.setattr(service, "prices_moving", lambda m: True)
+    assert service._history_ttl("HK") == 90 and service._rank_ttl("HK") == 180
+    monkeypatch.setattr(service, "prices_moving", lambda m: False)
+    monkeypatch.setattr(service, "seconds_to_next_session", lambda m: 1200.0)
+    assert service._history_ttl("CN") == 1200 and service._rank_ttl("CN") == 1200
+    monkeypatch.setattr(service, "seconds_to_next_session", lambda m: None)
+    assert service._history_ttl("CN") == 3 * 3600 and service._rank_ttl("CN") == 1800
 
 
 # ------------------------------------------------------------ 说明文字 ----
@@ -494,10 +563,30 @@ def _record(items, benchmarks, fetched_at="2026-12-01T16:00:00+08:00"):
             "fetched_at": fetched_at, "items": items, "benchmarks": benchmarks}
 
 
-def _quotes(monkeypatch, table):
+def _quotes(monkeypatch, table, actions=None, histories=None):
+    """换掉跟踪要用的数据：现价；记录以后的除权除息（默认都没有）；复权日 K（只给有除权的那几只取）。"""
+    calls = {"actions": [], "history": []}
+
     def get_quotes(symbols):
         return [dict(table[s], symbol=s) if s in table else {"symbol": s, "error": "没有查到该代码的行情"} for s in symbols]
+
+    def get_corporate_actions(sym, since):
+        calls["actions"].append((sym, since.isoformat()))
+        got = (actions or {}).get(sym, [])
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    def get_history(sym, start=None, end=None, warmup_days=0):
+        calls["history"].append((sym, start.isoformat()))
+        got = (histories or {})[sym]
+        if isinstance(got, Exception):
+            raise got
+        return got
     monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)
+    monkeypatch.setattr(screen.ds, "get_corporate_actions", get_corporate_actions)
+    monkeypatch.setattr(screen.ds, "get_history", get_history)
+    return calls
 
 
 def test_track_compares_each_pick_with_the_benchmark(monkeypatch):
@@ -517,7 +606,67 @@ def test_track_compares_each_pick_with_the_benchmark(monkeypatch):
     assert cn["benchmark"]["change_pct"] == 2.5 and cn["avg_change_pct"] == 2.5 and cn["median_change_pct"] == 2.5
     assert (cn["count"], cn["up"], cn["down"], cn["beat"], cn["excess_pct"]) == (2, 1, 1, 1, 0.0)
     text = " ".join(out["notes"])
-    assert "不复权" in text and "说明不了什么" in text and "等权" in text and "策略是纪律" in out["disclaimer"]
+    assert "复权口径" in text and "说明不了什么" in text and "等权" in text and "策略是纪律" in out["disclaimer"]
+    assert [r["actions"] for r in out["items"]] == [[], [], None] and not any(r["adjusted"] for r in out["items"])
+
+
+def test_track_adjusts_picks_with_corporate_actions(monkeypatch):
+    """R3：记录以后有送转、拆股、分红的，按复权口径算；取不到复权数据的标出来、不算进平均。"""
+    later = "2026-12-03T15:00:00+08:00"
+    items = [{"symbol": f"60000{i}.SH", "name": n, "market": "CN", "currency": "CNY", "price": p}
+             for i, (n, p) in enumerate([("平常", 10.0), ("转增", 40.0), ("没复权", 20.0), ("查不了", 8.0), ("超额", 9.0)], 1)]
+    rec = _record(items, {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4000.0, "time": "2026-12-01T15:00:01+08:00"}})
+
+    def hist(code, factors, degraded=False):
+        df = make_frame([1.0] * len(factors), start="2026-11-30", factor=factors)
+        return History(parse_symbol(code), df, "total_return", "", [], degraded=degraded)
+    split = [{"date": "2026-12-02", "text": "10派2.52元转8股"}]
+    calls = _quotes(monkeypatch,
+                    {"600001.SH": {"price": 10.5, "time": later}, "600002.SH": {"price": 23.0, "time": later},
+                     "600003.SH": {"price": 11.0, "time": later}, "600004.SH": {"price": 8.8, "time": later},
+                     "600005.SH": {"price": 9.9, "time": later}, "000300.SH": {"price": 4040.0, "time": later}},
+                    actions={"600002.SH": split, "600003.SH": split, "600004.SH": DataError("超时"),
+                             "600005.SH": split},
+                    histories={"600002.SH": hist("600002", [0.55, 0.55, 1.0, 1.0]),       # 11-30、12-01 是除权前
+                               "600003.SH": hist("600003", [0.55, 0.55, 1.0, 1.0], degraded=True)})
+    monkeypatch.setattr(screen, "MAX_ADJUSTED", 2)
+    out = screen.track(rec)
+    rows = {r["name"]: r for r in out["items"]}
+    assert rows["平常"]["change_pct"] == 5.0 and rows["平常"]["adjusted"] is False and rows["平常"]["actions"] == []
+    # 40 元记录、10 转 8 以后 23 元：不复权是 -42.5%，复权口径是 23 ÷ (40 × 0.55) - 1 = +4.55%
+    assert rows["转增"]["raw_change_pct"] == -42.5 and rows["转增"]["change_pct"] == 4.55 and rows["转增"]["adjusted"] is True
+    assert rows["转增"]["actions"] == split and rows["转增"]["beat_benchmark"] is True
+    assert rows["没复权"]["change_pct"] is None and rows["没复权"]["raw_change_pct"] == -45.0   # 复权数据没取到：不算
+    assert rows["查不了"]["change_pct"] == 10.0 and rows["查不了"]["actions"] is None             # 没核对成：照旧
+    assert rows["超额"]["change_pct"] is None and rows["超额"]["adjusted"] is False              # 超过一次能修正的只数
+    assert [s for s, _ in calls["history"]] == ["600002.SH", "600003.SH"]                      # 只给有除权的取复权日 K
+    assert {d for _, d in calls["actions"]} == {"2026-12-01"}                                 # 从记录那天以后找
+    (cn,) = out["summary"]
+    assert (cn["count"], cn["adjusted"], cn["left_out"]) == (3, 1, 2)
+    assert cn["avg_change_pct"] == round((5.0 + 4.55 + 10.0) / 3, 2)
+    text = " ".join(out["notes"])
+    assert "1 只在记录以后有除权除息" in text and "转增" in text
+    assert "2 只在记录以后有除权除息，但没取到复权数据" in text and "没复权" in text and "超额" in text
+    assert "1 只没能核对" in text and "查不了" in text
+
+
+def test_corporate_actions_come_from_the_raw_kline_marks(monkeypatch):
+    """除权标注来自不复权的 K 线（不受复权接口限流）；回购不算，记录那天及以前的不算。"""
+    from datetime import date
+    seen = []
+
+    def get_json(url, params=None, **kw):
+        seen.append((url, params["param"]))
+        return {"code": 0, "data": {"sh600519": {"day": [
+            ["2025-06-25", "1", "1", "1", "1", "100", {"FHcontent": "10派1元", "cqr": "2025-06-25"}],
+            ["2025-06-26", "1", "1", "1", "1", "100", {"FHcontent": "10派276.73元", "cqr": "2025-06-26"}],
+            ["2025-06-27", "1", "1", "1", "1", "100", {"HGcontent": "回购15.30万股"}],
+            ["2025-06-30", "1", "1", "1", "1", "100", {"hgcgContent": "每1股拆分成10股"}],
+            ["2025-07-01", "1", "1", "1", "1", "100"]]}}}
+    monkeypatch.setattr(http, "get_json", get_json)
+    out = tencent.corporate_actions(parse_symbol("600519"), date(2025, 6, 25))
+    assert out == [{"date": "2025-06-26", "text": "10派276.73元"}, {"date": "2025-06-30", "text": "每1股拆分成10股"}]
+    assert len(seen) == 1 and "kline/kline" in seen[0][0] and "qfq" not in seen[0][1]
 
 
 def test_track_on_the_same_day_has_nothing_to_compare(monkeypatch):
@@ -575,4 +724,43 @@ def test_records_have_their_own_table_and_limit(tmp_path, monkeypatch):
     got = s.get_screen_run(ids[-1])
     assert got["id"] == ids[-1] and got["title"] == "第4次" and isinstance(got["created_at"], float)
     assert s.delete_screen_run(ids[-1]) and not s.delete_screen_run(ids[-1]) and s.get_screen_run(ids[-1]) is None
+    s.close()
+
+
+def test_same_request_on_the_same_data_day_keeps_one_record(tmp_path):
+    """R5：同一个数据日期、同样的请求只留一条记录（更新那一条）；第一版的表没有 key，打开时自动加上。"""
+    import sqlite3
+
+    from stockagent import store as store_mod
+    path = tmp_path / "first-version.db"
+    db = sqlite3.connect(path)
+    db.executescript("CREATE TABLE screen_runs (id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, "
+                     "universe TEXT NOT NULL, preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, "
+                     "payload TEXT NOT NULL);"
+                     "INSERT INTO screen_runs VALUES ('old1', 1, '老记录', 'hs300', 'value', 1, 1, '{\"items\": []}');")
+    db.close()
+    s = store_mod.Store(path)
+    assert [r["id"] for r in s.list_screen_runs()] == ["old1"]
+    base = {"title": "沪深300 · 低估值", "universe": {"id": "hs300", "size": 300},
+            "preset": {"id": "value", "title": "低估值", "params": {"pe_max": 15.0}},
+            "conditions": [{"field": "pe_ttm", "op": "<=", "value": 15.0}], "sort": {"field": "pe_ttm", "direction": "asc"},
+            "tech": None, "exclude": ["st"], "limit": 30, "as_of": "2026-12-03T15:00:01+08:00",
+            "fetched_at": "2026-12-03T16:00:00+08:00", "counts": {"matched": 1}, "items": [{"symbol": "600001.SH"}]}
+
+    def save(result):
+        time.sleep(0.002)
+        return s.save_screen_run(result, screen.record_key(result))
+    first = save(base)
+    later = {**base, "fetched_at": "2026-12-03T20:00:00+08:00", "counts": {"matched": 2},
+             "items": [{"symbol": "600001.SH"}, {"symbol": "600002.SH"}]}
+    assert save(later) == first                                         # 同一天再跑：更新那一条
+    got = s.get_screen_run(first)
+    assert got["counts"]["matched"] == 2 and got["fetched_at"] == "2026-12-03T20:00:00+08:00"
+    assert [r["id"] for r in s.list_screen_runs()] == [first, "old1"] and s.list_screen_runs()[0]["shown"] == 2
+    other_params = {**base, "preset": {**base["preset"], "params": {"pe_max": 10.0}}}
+    next_day = {**base, "as_of": "2026-12-04T15:00:01+08:00"}
+    other_limit = {**base, "limit": 50}
+    ids = {save(other_params), save(next_day), save(other_limit)}
+    assert len(ids) == 3 and first not in ids and len(s.list_screen_runs()) == 5
+    assert s.save_screen_run(base) != s.save_screen_run(base)          # 不给 key 的照旧每次一条
     s.close()

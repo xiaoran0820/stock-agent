@@ -158,7 +158,11 @@ def from_tencent(code: str) -> Symbol:
 # ---------------------------------------------------------------- 涨跌停 ----
 
 def price_limit_pct(sym: Symbol, d: date) -> float | None:
-    """A 股涨跌幅限制比例；不适用返回 None。未识别 ST（5%）和新股前 5 日。"""
+    """A 股涨跌幅限制比例；不适用返回 None。
+
+    没有识别 ST 和新股上市头几天（不设涨跌幅）。主板 ST 在 2026-07-06 以前是 5%，
+    这天起和普通股票一样是 10%；所以只有更早的 ST 会被当成 10%。
+    """
     if sym.market != "CN" or sym.kind == "index":
         return None
     c = sym.code
@@ -271,6 +275,28 @@ def market_status(market: str, now: datetime | None = None) -> dict:
         "local_time": local.strftime("%Y-%m-%d %H:%M"),
         "timezone": str(tz),
     }
+
+
+# 收盘以后，今天这根日 K 要到几点才算定下来（当地时间）。2026-12-03 查过的依据：
+# - A 股：14:57~15:00 收盘集合竞价，收盘价 15:00 就定了；但 2026-07-06 起全部 A 股和沪深 ETF 都有 15:05~15:30 的
+#   盘后固定价格交易（按收盘价成交，成交量、成交额会加进当天），等它结束，再留 5 分钟给数据源。
+# - 港股：16:00 起是收市竞价，16:08~16:10 之间随机收市，收盘价这时才定；再留 10 分钟。
+# - 美股：16:00 收盘竞价定出收盘价；没查到数据源什么时候更新完，留 20 分钟。
+# 不识别节假日（那天没有当天这根，无所谓）；港股半日市 12:10 就收市了，这里也按 16:20 算，只是多等一会儿。
+DAY_BAR_FINAL = {"CN": dtime(15, 35), "HK": dtime(16, 20), "US": dtime(16, 20)}
+
+
+def day_bar_final(market: str, now: datetime | None = None) -> bool:
+    """当地今天这根日 K 是不是已经定下来了（收盘后再过一段，见 DAY_BAR_FINAL）。周末没有当天这根，返回 False。"""
+    tz = MARKET_TZ[market]
+    local = (now or datetime.now(tz)).astimezone(tz)
+    return local.weekday() < 5 and local.time() >= DAY_BAR_FINAL[market]
+
+
+def prices_moving(market: str, now: datetime | None = None) -> bool:
+    """数据还在变：交易时段，或者已经收盘、但今天的收盘价和成交量还没定下来（收市竞价、盘后交易、数据源更新）。"""
+    st = market_status(market, now)
+    return st["is_open"] or (st["phase"] == "已收盘" and not day_bar_final(market, now))
 
 
 def any_market_open(markets: set[str] | None = None, now: datetime | None = None) -> bool:

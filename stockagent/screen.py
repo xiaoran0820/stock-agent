@@ -16,8 +16,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Callable
@@ -29,7 +32,7 @@ from .backtest import expr as expr_mod
 from .backtest.strategies import Param
 from .data import service as ds
 from .data.http import DataError
-from .markets import CURRENCY, MARKET_NAMES, MARKET_TZ, market_status, parse_symbol
+from .markets import CURRENCY, MARKET_NAMES, MARKET_TZ, SymbolError, market_status, parse_symbol
 
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 100
@@ -153,7 +156,8 @@ UNIVERSES: dict[str, Universe] = {u.id: u for u in [
 
 EXCLUSIONS = [
     {"id": "st", "label": "ST / *ST 和退市整理", "default": True,
-     "help": "名字里带 ST 或「退」的股票：有退市风险，涨跌幅限制也和其他股票不同。"},
+     "help": "名字里带 ST 或「退」的 A 股：被实施了风险警示或者正在退市整理，有退市风险。"
+             "港股、美股没有这个标记，不受影响。"},
     {"id": "suspended", "label": "停牌", "default": True,
      "help": "停牌或者今天一笔都没成交的股票：价格不会动，也买卖不了。"},
     {"id": "new", "label": "上市头几天的新股", "default": True,
@@ -167,8 +171,8 @@ EXCLUSION_IDS = [e["id"] for e in EXCLUSIONS]
 
 def _excluded_by(row: dict, which: set[str], ignore_suspended: bool) -> str | None:
     name = row.get("name") or ""
-    if "st" in which and ("ST" in name.upper() or "退" in name):
-        return "st"
+    if "st" in which and row.get("market") == "CN" and ("ST" in name.upper() or "退" in name):
+        return "st"                        # 只有 A 股有 ST 标记；港股、美股的名字里带 ST 是别的意思
     if "suspended" in which and row.get("suspended") and not ignore_suspended:
         return "suspended"
     if "new" in which and row.get("market") == "CN" and name[:1] in ("N", "C"):
@@ -739,7 +743,7 @@ def run(req: ScreenRequest, watchlist: list[dict] | None = None) -> dict:
         notes.append(f"{n} 只缺少「{FIELDS[key].label}」的数据，按不符合处理")
     bench = _benchmarks({r["market"] for r in pool.rows} or {market}, u)
     if pool.intraday:
-        notes.insert(0, "交易时段的数据（盘中），收盘前还会变")
+        notes.insert(0, "交易时段（或者刚收盘、收盘价和成交量还在更新时）取的数据，还会变")
     notes.append("数据来自腾讯财经的排行榜和行情接口（没有公开文档，可能延迟、改版或限流）；"
                  "近 N 日涨跌幅是含分红的复权口径。")
     columns = _columns(preset, plan, u)
@@ -757,6 +761,7 @@ def run(req: ScreenRequest, watchlist: list[dict] | None = None) -> dict:
         "sort": {"field": sort.field, "direction": sort.direction},
         "tech": tech or None,
         "exclude": sorted(exclude),
+        "limit": limit,
         "rules": rules,
         "columns": [FIELDS[k].public() for k in columns],
         "items": items,
@@ -776,6 +781,16 @@ def run(req: ScreenRequest, watchlist: list[dict] | None = None) -> dict:
         "disclaimer": DISCLAIMER,
         "elapsed_ms": int((time.time() - started) * 1000),
     }
+
+
+def record_key(result: dict) -> str:
+    """选股记录的去重键：同一个数据日期、同样的请求（股票池、选股策略和参数或者条件、排序、技术条件、剔除项、只数）
+    算同一条记录，反复跑只更新那一条。数据日期取基准指数的行情时间，取不到就用取数的时间。"""
+    req = {"universe": (result.get("universe") or {}).get("id"), "preset": result.get("preset"),
+           **{k: result.get(k) for k in ("conditions", "sort", "tech", "exclude", "limit")}}
+    day = str(result.get("as_of") or result.get("fetched_at") or "")[:10]
+    digest = hashlib.sha1(json.dumps(req, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:20]
+    return f"{day}/{digest}"
 
 
 def _apply_tech(rows: list[dict], tech: str) -> tuple[list[dict], dict, list[str]]:
@@ -805,7 +820,7 @@ def _apply_tech(rows: list[dict], tech: str) -> tuple[list[dict], dict, list[str
     if len(rows) > TECH_LIMIT:
         notes.append(f"技术条件只检查了排在前面的 {TECH_LIMIT} 只（共 {len(rows)} 只符合前面的条件），后面的没有检查")
     if intraday_dropped:
-        notes.append("技术条件按上一个交易日收盘的日 K 判断（今天的 K 线还没走完）")
+        notes.append("技术条件按上一个交易日收盘的日 K 判断（今天的日 K 还没定下来）")
     if failed:
         notes.append(f"{len(failed)} 只没取到日 K，没有判断技术条件：{'、'.join(failed[:3])}")
     notes += [f"技术条件：{n}" for n in notes_seen]
@@ -883,8 +898,11 @@ def meta() -> dict:
 
 # ------------------------------------------------------------ 事后跟踪 ----
 
-TRACK_RAW_NOTE = ("用的是不复权的价格直接比：这期间有分红除息的股票，涨幅会被少算（除息那天价格掉下来不是亏损）；"
-                  "有送转、拆股的，会显示成大跌。")
+TRACK_PRICE_NOTE = ("涨跌是现在的价格比记录时的价格。记录以后有除权除息（分红、送转、拆股）的股票，逐只看过腾讯日 K 上的"
+                    "除权标注，按复权口径（分红再投入）算，不然除权那天价格掉下来会被当成亏损；基准指数是价格指数，不含分红，"
+                    "所以有分红的股票和指数比稍占便宜。")
+MAX_ADJUSTED = 20          # 一次跟踪最多给几只按复权修正：每只要取一次复权日 K，腾讯的复权接口取得密了会被封
+ACTION_WORKERS = 4         # 核对除权除息（不复权的 K 线接口，不受限流）的并发数
 TRACK_SAMPLE_NOTE = ("这只是某一天按一条规则选出的一批股票，涨跌里运气占很大一部分。" + SMALL_SAMPLE
                      + "要看一个选法好不好，得攒很多次、很长时间的记录再比。")
 TRACK_WEIGHT_NOTE = "平均涨跌是等权的：每只股票算一份，不考虑手数、费用和买不买得进（涨停、停牌）。"
@@ -903,10 +921,74 @@ def _chg_pct(then, now) -> float | None:
     return round((float(now) / float(then) - 1) * 100, 2)
 
 
+def _adjusted_change(symbol: str, day_then: date, price_then, price_now) -> float | None:
+    """复权口径（分红再投入）的涨跌：现价 × 现在的复权因子 ÷（记录时的价格 × 记录那天的复权因子）。取不到复权数据返回 None。"""
+    hist = ds.get_history(symbol, start=day_then)
+    if hist.degraded or not price_then or price_now is None:
+        return None
+    df = hist.df
+    then = df[df["date"] <= pd.Timestamp(day_then)]
+    if not len(then):
+        return None
+    return _chg_pct(float(price_then) * float(then["factor"].iloc[-1]), float(price_now) * float(df["factor"].iloc[-1]))
+
+
+def _apply_actions(rows: list[dict], by_market: dict[str, dict]) -> list[str]:
+    """记录以后有除权除息的，改用复权口径的涨跌；有除权、但取不到复权数据的不算进平均。返回要写进 notes 的话。
+
+    先用不复权的 K 线接口逐只看有没有除权标注（不受限流），只给有的那几只取复权日 K（最多 MAX_ADJUSTED 只）。
+    """
+    todo = [r for r in rows if r["raw_change_pct"] is not None]
+    if not todo:
+        return []
+
+    def since(r):
+        return date.fromisoformat(by_market[r["market"]]["data_date_then"])
+
+    def look(r):
+        try:
+            return ds.get_corporate_actions(r["symbol"], since(r))
+        except (DataError, SymbolError, ValueError):
+            return None
+    with ThreadPoolExecutor(max_workers=ACTION_WORKERS, thread_name_prefix="actions") as pool:
+        found = list(pool.map(look, todo))
+    unchecked, left_out, budget = [], [], MAX_ADJUSTED
+    for r, acts in zip(todo, found):
+        r["actions"] = acts
+        if acts is None:
+            unchecked.append(r["name"])            # 没核对成：照旧按不复权的价格算，在 notes 里说
+            continue
+        if not acts:
+            continue
+        chg = None
+        if budget > 0:
+            budget -= 1
+            try:
+                chg = _adjusted_change(r["symbol"], since(r), r["price_then"], r["price_now"])
+            except (DataError, SymbolError, ValueError):
+                chg = None
+        r["change_pct"], r["adjusted"] = chg, chg is not None
+        if chg is None:
+            left_out.append(r["name"])
+    notes = []
+    adjusted = [r["name"] for r in todo if r["adjusted"]]
+    if adjusted:
+        notes.append(f"{len(adjusted)} 只在记录以后有除权除息（分红、送转、拆股），涨跌按复权口径算：" + "、".join(adjusted[:5])
+                     + ("等" if len(adjusted) > 5 else ""))
+    if left_out:
+        notes.append(f"{len(left_out)} 只在记录以后有除权除息，但没取到复权数据（一次最多修正 {MAX_ADJUSTED} 只），"
+                     "不知道真实的涨跌，没有算进平均：" + "、".join(left_out[:5]) + ("等" if len(left_out) > 5 else ""))
+    if unchecked:
+        notes.append(f"{len(unchecked)} 只没能核对记录以后有没有除权除息，按不复权的价格算（有送转、拆股的话会显示成大跌）："
+                     + "、".join(unchecked[:5]) + ("等" if len(unchecked) > 5 else ""))
+    return notes
+
+
 def track(record: dict) -> dict:
     """一条选股记录的事后跟踪：这批股票现在的价格、各自的涨跌、等权平均，和同期基准指数比。
 
     每个市场分开算：记录时的数据日期（基准指数的行情时间）和现在是同一天，就是"还没有可比的数据"。
+    记录以后有除权除息的，涨跌按复权口径算（见 _apply_actions）。
     """
     started = time.time()
     items = list(record.get("items") or [])
@@ -943,15 +1025,17 @@ def track(record: dict) -> dict:
     rows, missing = [], []
     for it in items:
         now, err = price(it["symbol"])
-        g = by_market[it["market"]]
-        chg = _chg_pct(it.get("price"), now) if g["comparable"] else None
-        bench_chg = (g["benchmark"] or {}).get("change_pct")
+        chg = _chg_pct(it.get("price"), now) if by_market[it["market"]]["comparable"] else None
         rows.append({"symbol": it["symbol"], "name": it["name"], "market": it["market"], "currency": it.get("currency"),
-                     "price_then": it.get("price"), "price_now": now, "change_pct": chg,
-                     "beat_benchmark": (chg > bench_chg) if chg is not None and bench_chg is not None else None,
-                     "error": err})
+                     "price_then": it.get("price"), "price_now": now, "change_pct": chg, "raw_change_pct": chg,
+                     "actions": None, "adjusted": False, "beat_benchmark": None, "error": err})
         if err:
             missing.append(it["name"])
+    action_notes = _apply_actions(rows, by_market)
+    for r in rows:
+        bench_chg = (by_market[r["market"]]["benchmark"] or {}).get("change_pct")
+        if r["change_pct"] is not None and bench_chg is not None:
+            r["beat_benchmark"] = r["change_pct"] > bench_chg
 
     summary = []
     for m, g in by_market.items():
@@ -961,6 +1045,9 @@ def track(record: dict) -> dict:
         bench_chg = (g["benchmark"] or {}).get("change_pct")
         avg = round(float(np.mean(vals)), 2) if vals else None
         summary.append({**g, "count": len(vals),
+                        "adjusted": sum(1 for r in rows if r["market"] == m and r["adjusted"]),
+                        "left_out": sum(1 for r in rows if r["market"] == m and r["raw_change_pct"] is not None
+                                        and r["change_pct"] is None),
                         "avg_change_pct": avg,
                         "median_change_pct": round(float(np.median(vals)), 2) if vals else None,
                         "up": sum(1 for v in vals if v > 0), "down": sum(1 for v in vals if v < 0),
@@ -976,7 +1063,7 @@ def track(record: dict) -> dict:
     if missing:
         notes.append(f"{len(missing)} 只取不到现在的价格（可能停牌、退市或者代码变了），没有算进去："
                      + "、".join(missing[:5]))
-    notes += [TRACK_RAW_NOTE, TRACK_WEIGHT_NOTE, TRACK_SAMPLE_NOTE]
+    notes += action_notes + [TRACK_PRICE_NOTE, TRACK_WEIGHT_NOTE, TRACK_SAMPLE_NOTE]
     created = record.get("created_at")
     return {
         "type": "screen_track",

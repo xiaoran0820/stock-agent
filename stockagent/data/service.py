@@ -11,8 +11,8 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, from_tencent, market_status, parse_symbol,
-                       price_limit_pct, seconds_to_next_session)
+from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, day_bar_final, from_tencent, market_status,
+                       parse_symbol, price_limit_pct, prices_moving, seconds_to_next_session)
 from . import news as news_src
 from . import tencent
 from .adjust import derive_factors
@@ -245,8 +245,7 @@ def get_history(symbol: str | Symbol, start: date | None = None, end: date | Non
         if hist is None:
             # 多取半年余量：相近的请求（看图、算指标、短回测）就能共用同一份缓存
             hist = _build_history(sym, need_from - timedelta(days=180))
-            ttl = 90 if market_status(sym.market)["is_open"] else 3 * 3600
-            _cache.set(key, hist, 45 if hist.degraded else ttl)
+            _cache.set(key, hist, 45 if hist.degraded else _history_ttl(sym.market))
     df = hist.df
     if end is not None:
         df = df[df["date"] <= pd.Timestamp(end)]
@@ -256,17 +255,41 @@ def get_history(symbol: str | Symbol, start: date | None = None, end: date | Non
     return History(sym, df, hist.quality, hist.note, events, hist.fetched_at, hist.exhausted, hist.degraded)
 
 
+def _history_ttl(market: str) -> float:
+    """日 K 的缓存时间：数据还在变（交易时段、刚收盘还没定下来）时 90 秒；休市时缓存到下一段开盘（开盘前、午休），
+    最多 3 小时。以前休市一律 3 小时：收盘后几分钟里取到的还会变的日 K、开盘前和午休取到的，会一直用到 3 小时以后。"""
+    if prices_moving(market):
+        return 90.0
+    wait = seconds_to_next_session(market)
+    return 3 * 3600.0 if wait is None else max(60.0, min(3 * 3600.0, wait))
+
+
 def complete_bars(df: pd.DataFrame, market: str, now: datetime | None = None) -> tuple[pd.DataFrame, bool]:
-    """去掉今天还没走完的那根日 K，返回 (行情, 是否去掉了)。
+    """去掉今天还没定下来的那根日 K，返回 (行情, 是否去掉了)。
 
     腾讯的日线在交易时段（以及午间休市、开盘前的集合竞价）会带上当天这根，拿它算信号，盘中会来回跳；
-    只有收盘以后当天这根才算数。不识别节假日：节假日没有当天这根，自然也不会去掉什么。
+    收盘以后也要再过一段才定下来（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，见 markets.DAY_BAR_FINAL）。
+    不识别节假日：节假日没有当天这根，自然也不会去掉什么。
     """
     tz = MARKET_TZ[market]
     local = (now or datetime.now(tz)).astimezone(tz)
-    if len(df) and df["date"].iloc[-1].date() >= local.date() and market_status(market, local)["phase"] != "已收盘":
+    if len(df) and df["date"].iloc[-1].date() >= local.date() and not day_bar_final(market, local):
         return df.iloc[:-1].reset_index(drop=True), True
     return df, False
+
+
+def get_corporate_actions(symbol: str | Symbol, since: date) -> list[dict]:
+    """since 以后的除权除息（分红、送转、拆股），见 tencent.corporate_actions。指数没有。"""
+    sym = resolve(symbol)
+    if sym.kind == "index":
+        return []
+    key = ("actions", sym.canonical, since.isoformat())
+    with _cache.lock(key):
+        hit = _cache.get(key)
+        if hit is None:
+            hit = tencent.corporate_actions(sym, since)
+            _cache.set(key, hit, _history_ttl(sym.market))
+        return hit
 
 
 def resample(df: pd.DataFrame, period: str) -> pd.DataFrame:
@@ -414,8 +437,9 @@ class Board:
 
 
 def _rank_ttl(market: str) -> float:
-    """交易时段大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；休市时缓存到下一段开盘，最多半小时。"""
-    if market_status(market)["is_open"]:
+    """数据还在变（交易时段、刚收盘还没定下来）时大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；
+    休市时缓存到下一段开盘，最多半小时。"""
+    if prices_moving(market):
         return 60.0 if market == "CN" else 180.0
     wait = seconds_to_next_session(market)
     return max(60.0, min(1800.0, wait)) if wait is not None else 1800.0
@@ -475,7 +499,7 @@ def get_board(market: str, board: str, min_total: int = 1) -> Board:
         hit = _cache.get(key)
         if hit is not None:
             return hit
-        intraday = market_status(market)["is_open"]
+        intraday = prices_moving(market)          # 交易时段，或者刚收盘、收盘价和成交量还在更新
         raw, total, missing = _load_board(market, board, sort, min_total)
         rows = [r for r in (tencent.parse_rank_row(market, x) for x in raw.values()) if r]
         snap = Board(market, board, rows, total, time.time(), intraday, missing)

@@ -164,10 +164,13 @@ def test_unfinished_bar_is_left_out_during_trading(market, monkeypatch):
     monkeypatch.setattr(service, "complete_bars", lambda d, m, now=None: real(d, m, morning))
     out = signals.for_symbol("600000", "ma_cross")
     assert out["intraday"] is True and out["as_of"] == df["date"].iloc[-2].strftime("%Y-%m-%d")
-    assert out["period"]["end"] == out["as_of"] and "今天的日 K 还没走完" in out["notes"][0]
+    assert out["period"]["end"] == out["as_of"] and "今天的日 K 还没定下来" in out["notes"][0]
     whole = compute_target("ma_cross", normalize_params("ma_cross", {}), df.iloc[:-1].reset_index(drop=True), 0)
     assert out["strategies"][0]["position_pct"] == whole[-1] * 100
-    evening = datetime(last.year, last.month, last.day, 15, 30, tzinfo=CN_TZ)       # 收盘以后这根才算数
+    settling = datetime(last.year, last.month, last.day, 15, 20, tzinfo=CN_TZ)      # 收盘了，盘后交易还在加成交量
+    monkeypatch.setattr(service, "complete_bars", lambda d, m, now=None: real(d, m, settling))
+    assert signals.for_symbol("600000", "ma_cross")["intraday"] is True
+    evening = datetime(last.year, last.month, last.day, 16, 0, tzinfo=CN_TZ)        # 收盘后再过一段，这根才算数
     monkeypatch.setattr(service, "complete_bars", lambda d, m, now=None: real(d, m, evening))
     after = signals.for_symbol("600000", "ma_cross")
     assert after["intraday"] is False and after["as_of"] == last.isoformat()

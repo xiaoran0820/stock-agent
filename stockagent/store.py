@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brain_state (conversation_id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS screen_runs (
     id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, universe TEXT NOT NULL,
-    preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL);
+    preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL, key TEXT);
 CREATE INDEX IF NOT EXISTS idx_screen_runs_time ON screen_runs(created_at);
 """
 
@@ -54,6 +54,10 @@ class Store:
         with self._lock:
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.executescript(SCHEMA)
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(screen_runs)")}
+            if "key" not in cols:              # 第一版的选股记录表没有 key（同一天同样的选股只留一条）
+                self._db.execute("ALTER TABLE screen_runs ADD COLUMN key TEXT")
+            self._db.execute("CREATE INDEX IF NOT EXISTS idx_screen_runs_key ON screen_runs(key)")
             if self.get_kv("watchlist_seeded") is None:
                 for i, (sym, name, market, kind) in enumerate(DEFAULT_WATCHLIST):
                     self._db.execute("INSERT OR IGNORE INTO watchlist VALUES (?,?,?,?,?,?)",
@@ -127,14 +131,24 @@ class Store:
         return self._all(sql + " ORDER BY created_at DESC LIMIT ?", args + (limit,))
 
     # -- 选股记录 -------------------------------------------------------------
-    def save_screen_run(self, result: dict) -> str:
-        """存一次选股的完整结果（和接口当时返回的一样），返回记录 id。超过上限时删掉最老的。"""
-        rid = new_id()
+    def save_screen_run(self, result: dict, key: str | None = None) -> str:
+        """存一次选股的完整结果（和接口当时返回的一样），返回记录 id。超过上限时删掉最老的。
+
+        已经有同一个 key 的记录（同一个数据日期、同样的请求，见 screen.record_key）时更新那一条，
+        id 不变、时间改成现在，不再加一条。
+        """
         with self._lock:
-            self._run("INSERT INTO screen_runs VALUES (?,?,?,?,?,?,?,?)",
-                      (rid, time.time(), str(result.get("title") or "")[:200], (result.get("universe") or {}).get("id", ""),
-                       (result.get("preset") or {}).get("id"), int((result.get("counts") or {}).get("matched") or 0),
-                       len(result.get("items") or []), json.dumps({**result, "id": rid}, ensure_ascii=False)))
+            old = self._one("SELECT id FROM screen_runs WHERE key=?", (key,)) if key else None
+            rid = old["id"] if old else new_id()
+            values = (time.time(), str(result.get("title") or "")[:200], (result.get("universe") or {}).get("id", ""),
+                      (result.get("preset") or {}).get("id"), int((result.get("counts") or {}).get("matched") or 0),
+                      len(result.get("items") or []), json.dumps({**result, "id": rid}, ensure_ascii=False), key, rid)
+            if old:
+                self._run("UPDATE screen_runs SET created_at=?, title=?, universe=?, preset=?, matched=?, shown=?, "
+                          "payload=?, key=? WHERE id=?", values)
+            else:
+                self._run("INSERT INTO screen_runs(created_at, title, universe, preset, matched, shown, payload, key, id) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)", values)
             self._run("DELETE FROM screen_runs WHERE id NOT IN "
                       "(SELECT id FROM screen_runs ORDER BY created_at DESC LIMIT ?)", (MAX_SCREEN_RUNS,))
         return rid
