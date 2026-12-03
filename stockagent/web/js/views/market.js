@@ -283,6 +283,7 @@ export class MarketView {
     // jump：从别处带着这一栏过来（#/market/{代码}/signals）：把这一栏滚到吸顶条下面，窄屏上不用自己往下找
     const select = (key, jump) => {
       if (!tabs.some(([k]) => k === key)) key = "tech";
+      this.detailTab = key;              // 各栏读完时查：还是不是这一栏（A10）
       buttons.forEach((b, i) => b.setAttribute("aria-selected", String(tabs[i][0] === key)));
       placeMark();
       panel.table.hidden = key !== "table";
@@ -347,11 +348,16 @@ export class MarketView {
     } catch (e) { /* 自动刷新失败不打扰用户，下一轮再试 */ }
   }
 
+  /** 下面那一栏读完的时候，还是不是要它的那只股票、那一栏：读的时候可能换了股票，也可能点了别的标签（A10）。 */
+  stillOn(symbol, tab) {
+    return this.symbol === symbol && this.detailTab === tab;
+  }
+
   async loadTech(symbol, box) {
     fill(box, loading("计算指标"));
     try {
       const d = await api.indicators(symbol);
-      if (this.symbol !== symbol) return;
+      if (!this.stillOn(symbol, "tech")) return;
       // 指标名可以点开解释：MACD DIF → MACD，RSI6 → RSI，布林上轨 → 布林带
       const explain = (k) => term(k, /^MACD/.test(k) ? "MACD" : /^RSI/.test(k) ? "RSI" : /^KDJ/.test(k) ? "KDJ"
         : /^布林/.test(k) ? "布林带" : k === "量/5日均量" ? "量比" : /年化波动/.test(k) ? "年化波动" : k);
@@ -370,6 +376,7 @@ export class MarketView {
           kv("20日年化波动%", d.volatility_20d_annualized_pct)),
         h("p", { class: "hint", style: { marginTop: "10px" } }, `按 ${d.as_of} 的日线复权价计算，是对指标状态的客观描述，不是买卖建议。`));
     } catch (e) {
+      if (!this.stillOn(symbol, "tech")) return;
       fill(box, errorBox(e.message, () => this.loadTech(symbol, box)));
     }
   }
@@ -386,10 +393,10 @@ export class MarketView {
     try {
       const d = await api.signals(symbol);
       this.sigCache.set(symbol, { at: Date.now(), data: d });
-      if (this.symbol !== symbol || !box.isConnected) return;
+      if (!this.stillOn(symbol, "signals") || !box.isConnected) return;
       show(d);
     } catch (e) {
-      if (this.symbol !== symbol) return;
+      if (!this.stillOn(symbol, "signals")) return;
       fill(box, errorBox(e.message, () => this.loadSignals(symbol, box)));
     }
   }
@@ -398,9 +405,10 @@ export class MarketView {
     fill(box, loading("读取新闻"));
     try {
       const d = await api.stockNews(symbol, 25);
-      if (this.symbol !== symbol) return;
+      if (!this.stillOn(symbol, "news")) return;
       fill(box, d.items.length ? newsList(d.items) : h("div", { class: "empty" }, "暂时没有取到这只股票的新闻"));
     } catch (e) {
+      if (!this.stillOn(symbol, "news")) return;
       fill(box, errorBox(e.message, () => this.loadNews(symbol, box)));
     }
   }
@@ -409,11 +417,12 @@ export class MarketView {
     fill(box, loading("读取公告"));
     try {
       const d = await api.announcements(symbol);
-      if (this.symbol !== symbol) return;
+      if (!this.stillOn(symbol, "ann")) return;
       fill(box, d.items.length
         ? newsList(d.items.map((a) => ({ title: a.title, url: a.url, time: a.time, source: a.category })))
         : h("div", { class: "empty" }, d.note || "近期没有公告"));
     } catch (e) {
+      if (!this.stillOn(symbol, "ann")) return;
       fill(box, errorBox(e.message, () => this.loadAnnouncements(symbol, box)));
     }
   }
