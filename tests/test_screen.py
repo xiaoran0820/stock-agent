@@ -530,6 +530,62 @@ def test_history_cache_is_short_while_prices_move_and_lasts_until_the_next_sessi
     assert service._history_ttl("CN") == 3 * 3600 and service._rank_ttl("CN") == 1800
 
 
+@pytest.mark.parametrize("market, when, pending", [
+    ("CN", (3, 9, 0), False), ("CN", (3, 9, 30), True), ("CN", (3, 12, 0), True), ("CN", (3, 15, 20), True),
+    ("CN", (3, 15, 35), False), ("CN", (5, 11, 0), False),                     # 开盘前、定下来以后、周六
+    ("HK", (3, 12, 30), True), ("HK", (3, 16, 19), True), ("HK", (3, 16, 20), False),
+    ("US", (3, 9, 29), False), ("US", (3, 16, 10), True), ("US", (3, 16, 20), False),
+])
+def test_day_bar_pending_runs_from_the_open_until_the_bar_is_final(market, when, pending):
+    """R8：选股结果"还会变"指今天的数还没定下来：开盘起到 DAY_BAR_FINAL 之前，含午休。"""
+    from datetime import datetime
+    from stockagent.markets import MARKET_TZ, day_bar_pending
+    day, h, m = when
+    assert day_bar_pending(market, datetime(2026, 12, day, h, m, tzinfo=MARKET_TZ[market])) is pending
+
+
+def _freeze(monkeypatch, when):
+    """把 markets 里的"现在"定在 when（带时区）。"""
+    from datetime import datetime
+    from stockagent import markets
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when.astimezone(tz) if tz else when
+
+    monkeypatch.setattr(markets, "datetime", Frozen)
+
+
+LUNCH_AND_AFTER = ((12, 0, True), (15, 20, True), (15, 40, False), (9, 0, False))     # 北京时间 12-03（周四）
+
+
+def test_board_taken_at_lunch_is_marked_as_still_changing(monkeypatch):
+    """R8：午休时取的是上午的数，下午还会变，以前不提示。缓存时间仍按"此刻是不是正在变"算：午休缓存到下午开盘（最多半小时）。"""
+    from datetime import datetime
+    from stockagent.markets import CN_TZ
+    get_json, _ = _fake_board(_cn_rows(10))
+    monkeypatch.setattr(http, "get_json", get_json)
+    for hh, mm, pending in LUNCH_AND_AFTER:
+        _freeze(monkeypatch, datetime(2026, 12, 3, hh, mm, tzinfo=CN_TZ))
+        service._cache.clear()
+        assert service.get_board("CN", "aStock").intraday is pending, (hh, mm)
+    _freeze(monkeypatch, datetime(2026, 12, 3, 12, 0, tzinfo=CN_TZ))
+    assert service._rank_ttl("CN") == 1800 and not service.prices_moving("CN")
+
+
+def test_watchlist_pool_taken_at_lunch_or_just_after_the_close_is_marked_as_still_changing(monkeypatch, pool):
+    """R8：自选股池以前按"是不是交易时段"判断，午休、刚收盘到日 K 定下来之间都不提示；现在和排行榜那条路一样。"""
+    from datetime import datetime
+    from stockagent.markets import CN_TZ
+    pool([], quotes={"600519.SH": {"name": "贵州茅台", "market": "CN", "kind": "stock", "price": 1485.0}})
+    req = screen.ScreenRequest("watchlist", conditions=[{"field": "price", "op": ">", "value": 0}])
+    for hh, mm, pending in LUNCH_AND_AFTER:
+        _freeze(monkeypatch, datetime(2026, 12, 3, hh, mm, tzinfo=CN_TZ))
+        r = screen.run(req, [{"symbol": "600519.SH", "kind": "stock"}])
+        assert r["intraday"] is pending and any("还没定下来" in n for n in r["notes"]) is pending, (hh, mm)
+
+
 # ------------------------------------------------------------ 说明文字 ----
 
 def test_meta_describes_everything_without_advice_words():

@@ -11,8 +11,8 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pandas as pd
 
-from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, day_bar_final, from_tencent, market_status,
-                       parse_symbol, price_limit_pct, prices_moving, seconds_to_next_session)
+from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, day_bar_final, day_bar_pending, from_tencent,
+                       market_status, parse_symbol, price_limit_pct, prices_moving, seconds_to_next_session)
 from . import news as news_src
 from . import tencent
 from .adjust import derive_factors
@@ -444,7 +444,7 @@ class Board:
     rows: list[dict]             # tencent.parse_rank_row 的结果
     total: int                   # 接口说的总只数
     fetched_at: float            # 取数时的时间戳
-    intraday: bool               # 取数时是不是交易时段（盘中数据，收盘前还会变）
+    intraday: bool               # 取数时今天的数还没定下来（开盘以后到 DAY_BAR_FINAL 之前，含午休），之后还会变
     missing: int = 0             # 翻页期间排名变动漏掉的只数
 
 
@@ -511,7 +511,7 @@ def get_board(market: str, board: str, min_total: int = 1) -> Board:
         hit = _cache.get(key)
         if hit is not None:
             return hit
-        intraday = prices_moving(market)          # 交易时段，或者刚收盘、收盘价和成交量还在更新
+        intraday = day_bar_pending(market)        # 交易时段、午休，或者刚收盘、收盘价和成交量还在更新（缓存时间另算）
         raw, total, missing = _load_board(market, board, sort, min_total)
         rows = [r for r in (tencent.parse_rank_row(market, x) for x in raw.values()) if r]
         snap = Board(market, board, rows, total, time.time(), intraday, missing)

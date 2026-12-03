@@ -312,6 +312,15 @@ def day_bar_final(market: str, now: datetime | None = None) -> bool:
     return local.weekday() < 5 and local.time() >= DAY_BAR_FINAL[market]
 
 
+def day_bar_pending(market: str, now: datetime | None = None) -> bool:
+    """今天的数还没定下来：开盘以后、DAY_BAR_FINAL 之前，含午休（午休时拿到的是上午的数，下午还会变）。
+    开盘前、周末拿到的是上一个交易日定下来的数，返回 False。选股结果"还会变"的提示用它；
+    缓存时间看的是"此刻是不是正在变"（prices_moving），午休时不变，两件事不一样。"""
+    tz = MARKET_TZ[market]
+    local = (now or datetime.now(tz)).astimezone(tz)
+    return local.weekday() < 5 and _SESSIONS[market][0][0] <= local.time() < DAY_BAR_FINAL[market]
+
+
 def prices_moving(market: str, now: datetime | None = None) -> bool:
     """数据还在变：交易时段，或者已经收盘、但今天的收盘价和成交量还没定下来（收市竞价、盘后交易、数据源更新）。"""
     st = market_status(market, now)

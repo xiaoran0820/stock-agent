@@ -32,7 +32,7 @@ from .backtest import expr as expr_mod
 from .backtest.strategies import Param
 from .data import service as ds
 from .data.http import DataError
-from .markets import CURRENCY, MARKET_NAMES, MARKET_TZ, SymbolError, market_status, parse_symbol
+from .markets import CURRENCY, MARKET_NAMES, MARKET_TZ, SymbolError, day_bar_pending, market_status, parse_symbol
 
 DEFAULT_LIMIT = 30
 MAX_LIMIT = 100
@@ -542,8 +542,8 @@ def _load_pool(u: Universe, watchlist: list[dict] | None) -> _Pool:
             notes.append(f"{len(bad)} 只没有取到行情：{'、'.join(bad[:5])}")
         if not rows:
             raise ScreenError("自选股里没有可以参加选股的股票" if not items else "自选股的行情都没有取到，请稍后再试")
-        open_ = any(market_status(m)["is_open"] for m in {r["market"] for r in rows})
-        return _Pool(rows, len(items), time.time(), open_, notes)
+        pending = any(day_bar_pending(m) for m in {r["market"] for r in rows})    # 和排行榜那条路一样，含午休
+        return _Pool(rows, len(items), time.time(), pending, notes)
     snap = ds.get_board(u.market, u.board, UNIVERSES["a_all"].min_total if u.market == "CN" else u.min_total)
     rows, notes = snap.rows, []
     size = snap.total
@@ -743,7 +743,7 @@ def run(req: ScreenRequest, watchlist: list[dict] | None = None) -> dict:
         notes.append(f"{n} 只缺少「{FIELDS[key].label}」的数据，按不符合处理")
     bench = _benchmarks({r["market"] for r in pool.rows} or {market}, u)
     if pool.intraday:
-        notes.insert(0, "交易时段（或者刚收盘、收盘价和成交量还在更新时）取的数据，还会变")
+        notes.insert(0, "今天的数据还没定下来（交易时段、午休，或者刚收盘、收盘价和成交量还在更新时取的），之后还会变")
     notes.append("数据来自腾讯财经的排行榜和行情接口（没有公开文档，可能延迟、改版或限流）；"
                  "近 N 日涨跌幅是含分红的复权口径。")
     columns = _columns(preset, plan, u)
