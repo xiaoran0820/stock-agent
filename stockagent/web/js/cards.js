@@ -152,11 +152,25 @@ export function klinePanel(symbol, { compact = false, period = "day" } = {}) {
 }
 
 // ---------------------------------------------------------------- 新闻列表 ----
+/** 数据源给的链接只认 http、https 开头的完整地址，别的（javascript:、data:、相对地址）当文字。
+ *  CSP（script-src 'self'）和 iPhone 外壳本来也会拦，这里再挡一道。 */
+function webUrl(url) {
+  try {
+    const u = new URL(String(url));
+    return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+  } catch (e) {
+    return null;     // 不是完整地址
+  }
+}
+
 export function newsList(items, limit = 0) {
   const shown = limit ? items.slice(0, limit) : items;
-  const list = h("ul", { class: "news-list" }, ...shown.map((n) => h("li", {},
-    n.url ? h("a", { href: n.url, target: "_blank", rel: "noopener noreferrer" }, n.title) : h("span", {}, n.title),
-    h("div", { class: "meta" }, h("span", { class: "num" }, (n.time || "").slice(5, 16)), h("span", {}, n.source || "")))));
+  const list = h("ul", { class: "news-list" }, ...shown.map((n) => {
+    const url = n.url ? webUrl(n.url) : null;
+    return h("li", {},
+      url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, n.title) : h("span", {}, n.title),
+      h("div", { class: "meta" }, h("span", { class: "num" }, (n.time || "").slice(5, 16)), h("span", {}, n.source || "")));
+  }));
   if (!limit || items.length <= limit) return list;
   const more = h("button", { class: "more", type: "button", onClick: () => fill(wrap, newsList(items)) },
     `展开全部 ${items.length} 条`);
