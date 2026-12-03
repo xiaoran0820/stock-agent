@@ -49,7 +49,9 @@ enum Guard {
         } else {
             name = host
         }
-        return loopbackHosts.contains(name) || name.hasPrefix("127.") || name.hasSuffix(".localhost")
+        if loopbackHosts.contains(name) || name.hasSuffix(".localhost") { return true }   // *.localhost 浏览器直接解析到本机
+        // 127.x 只认 IP 写法：127.0.0.1.evil.example 这样的名字是别人的域名，DNS 重绑定正好可以用它
+        return IPAddress(name)?.isLoopback ?? false
     }
 
     /// 所有响应都加的安全头；接口不缓存，网页文件每次校验（改了立即生效），第三方库可以缓存。

@@ -84,6 +84,23 @@ final class ServerTests: XCTestCase {
         }
     }
 
+    func testOutsideNamesThatLookLocalAreRefused() {
+        // A3：DNS 重绑定用的是攻击者自己的域名，名字开头写成 127. 也一样是外部域名（nip.io 这类服务谁都能用）。
+        // 两组地址和 Python 版 tests/test_auth.py 的一样
+        func request(_ host: String) -> HTTPRequest {
+            HTTPRequest(method: "GET", target: "/api/conversations", headers: HTTPHeaders([("host", host)]))
+        }
+        for host in ["evil.example:8000", "127.0.0.1.evil.example:8000", "127.0.0.1.nip.io:8000", "127.evil.example:8000"] {
+            XCTAssertFalse(Guard.isAuthenticated(request(host)), host)
+            XCTAssertEqual(Guard.check(request(host))?.status, 403, host)
+            XCTAssertEqual(Guard.check(request(host))?.message.contains("本机地址"), true, host)
+        }
+        for host in ["localhost:8000", "127.0.0.1:8000", "127.0.0.2:8000", "[::1]:8000", "kanpan.localhost:8000"] {
+            XCTAssertTrue(Guard.isAuthenticated(request(host)), host)
+            XCTAssertNil(Guard.check(request(host)), host)
+        }
+    }
+
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
         // 阶段 4 起所有接口都搬完了，原来回「还没做」的现在都是真接口
