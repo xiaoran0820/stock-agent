@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 import urllib.request
@@ -123,3 +124,40 @@ def test_self_check_runs_end_to_end_from_the_command_line(tmp_path):
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     assert json.loads(report.read_text(encoding="utf-8"))["ok"] is True
+
+
+@pytest.mark.parametrize("where", ["mac", "windows"])
+def test_output_nobody_sees_goes_to_the_log(tmp_path, monkeypatch, where):
+    # 打包后的程序：Windows 上不带控制台，标准输出是 None；Mac 上从访达打开的 .app，标准输入输出都接在
+    # /dev/null 上（不是 None）。以前 Mac 上因此什么都没记，出错窗口里却说"详细的记录在 desktop.log"
+    null = open(os.devnull, "w", encoding="utf-8") if where == "mac" else None
+    monkeypatch.setattr(sys, "stdout", null)
+    monkeypatch.setattr(sys, "stderr", null)
+    log = tmp_path / "data" / "desktop.log"
+    desktop._redirect_output(log)
+    logged = sys.stdout
+    try:
+        print("启动失败的原因")
+        print("Traceback (most recent call last)", file=sys.stderr)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        text = log.read_text(encoding="utf-8") if log.exists() else ""
+    finally:
+        if logged is not null:
+            logged.close()
+        if null is not None:
+            null.close()
+    assert "启动失败的原因" in text and "Traceback" in text
+
+
+def test_output_someone_reads_is_left_alone(tmp_path, monkeypatch):
+    # 从终端、打包脚本或 CI 里运行时，输出接在终端、管道或文件上：照旧输出到那里，不另记日志
+    out = open(tmp_path / "captured.txt", "w", encoding="utf-8")
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", out)
+    try:
+        desktop._redirect_output(tmp_path / "desktop.log")
+        assert sys.stdout is out and sys.stderr is out
+    finally:
+        out.close()
+    assert not (tmp_path / "desktop.log").exists()

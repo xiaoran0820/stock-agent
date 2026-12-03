@@ -37,17 +37,31 @@ def data_dir() -> Path:
     return BASE_DIR / "data"
 
 
+def _unseen(stream) -> bool:
+    """这路输出有没有人看得见：Windows 上不带控制台的程序是 None；Mac 上从访达打开的 .app 接在 /dev/null 上。"""
+    if stream is None:
+        return True
+    try:
+        here, null = os.fstat(stream.fileno()), os.stat(os.devnull)
+    except (AttributeError, OSError, ValueError):                 # 没有文件描述符（比如被测试框架接管了）
+        return False
+    return (here.st_dev, here.st_ino) == (null.st_dev, null.st_ino)
+
+
 def _redirect_output(log_path: Path) -> None:
-    """打包后的程序没有控制台：print 和日志改写到文件里，出了问题有地方查。"""
-    if sys.stdout is not None and sys.stderr is not None:
+    """打包后的程序没有控制台：print 和日志改写到文件里，出了问题有地方查（出错窗口里指的就是这个文件）。"""
+    out_lost, err_lost = _unseen(sys.stdout), _unseen(sys.stderr)
+    if not (out_lost or err_lost):
         return
     log_path.parent.mkdir(parents=True, exist_ok=True)
     if log_path.exists() and log_path.stat().st_size > 2_000_000:
         log_path.unlink()                                    # 太大就从头记
     stream = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - 整个进程都用它
     print(f"\n==== {time.strftime('%Y-%m-%d %H:%M:%S')} 启动", file=stream)
-    sys.stdout = sys.stdout or stream
-    sys.stderr = sys.stderr or stream
+    if out_lost:
+        sys.stdout = stream
+    if err_lost:
+        sys.stderr = stream
 
 
 def system_dark() -> bool:
