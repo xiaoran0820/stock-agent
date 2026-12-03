@@ -207,14 +207,19 @@ enum WireRules {
         (error as? URLError)?.code ?? .unknown
     }
 
+    /// 服务商给的 token 数（int(x or 0)）。认不出来的当 0；大得不可能（超过 2^53）的也当 0：
+    /// 不能直接 Int(x)，超出 Int 范围会闪退（A8），太大的整数累加时也会溢出闪退。
     static func intValue(_ v: JSON?) -> Int {
+        let n: Int?
         switch v {
-        case let .int(x)?: return x
-        case let .double(x)? where x.isFinite: return Int(x)
-        case let .bool(x)?: return x ? 1 : 0
-        case let .string(s)?: return Int(Py.strip(s)) ?? 0
-        default: return 0
+        case let .int(x)?: n = x
+        case let .double(x)?: n = Int(exactly: x.rounded(.towardZero))
+        case let .bool(x)?: n = x ? 1 : 0
+        case let .string(s)?: n = Int(Py.strip(s))
+        default: n = nil
         }
+        guard let n, n.magnitude <= 1 << 53 else { return 0 }
+        return n
     }
 
     /// 发一个 GET，读完正文（最多 listBytes）。和对话请求一样不跟随跳转、密钥只放在请求头里。

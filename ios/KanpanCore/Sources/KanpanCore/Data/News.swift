@@ -125,7 +125,7 @@ public final class NewsSource {
             let title = cleanedTitle.isEmpty ? Py.prefix(content, 40) : cleanedTitle
             guard !content.isEmpty else { continue }
             var time: JSON = .null
-            if let ctime = r["ctime"], let seconds = Self.pyInt(ctime) {
+            if let ctime = r["ctime"], let seconds = Self.pyInt(ctime), Self.datetimeSeconds.contains(seconds) {
                 time = .string(LocalTime(Date(timeIntervalSince1970: Double(seconds)), Markets.cnTimeZone)
                     .format("%Y-%m-%d %H:%M:%S"))
             }
@@ -136,11 +136,15 @@ public final class NewsSource {
         return out
     }
 
-    /// int(x)：整数、小数（取整）、整数写法的字符串
+    /// Python 的 datetime.fromtimestamp(t, 北京时间) 认得的范围（公元 1 年到 9999 年）；超出的时间留空，
+    /// 和 Python 一样不显示，也免得日历算出离谱的年份
+    static let datetimeSeconds = -62_135_596_800...253_402_271_999
+
+    /// int(x)：整数、小数（取整）、整数写法的字符串。超出 Int 范围的返回 nil（不能 Int(v)：会闪退，A8）
     static func pyInt(_ value: JSON) -> Int? {
         switch value {
         case let .int(v): return v
-        case let .double(v): return v.isFinite ? Int(v) : nil
+        case let .double(v): return Int(exactly: v.rounded(.towardZero))
         case let .bool(v): return v ? 1 : 0
         case let .string(s): return Int(Py.strip(s))
         default: return nil

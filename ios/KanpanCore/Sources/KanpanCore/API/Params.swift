@@ -51,7 +51,7 @@ struct Params {
             switch raw {
             case let .int(v): parsed = v
             case let .bool(v): parsed = v ? 1 : 0           // pydantic（1 和 2 都是）把布尔值当 1 / 0
-            case let .double(v) where v.rounded() == v && v.isFinite: parsed = Int(v)
+            case let .double(v) where v.rounded() == v: parsed = Int(exactly: v)   // 超出 Int 范围的（1e20）照"参数不正确"报，不能 Int(v)：会闪退（A8）
             case let .string(s): parsed = Int(Py.strip(s))
             default: parsed = nil
             }

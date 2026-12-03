@@ -41,7 +41,9 @@ public enum Strategies {
                 guard let f = Py.float(v), !f.isNaN else { throw bad }
                 if f.isInfinite { throw StrategyError("参数 \(pname) 不是有效数字") }
                 guard f.rounded(.towardZero) == f else { throw bad }
-                value = .int(Int(f))
+                // 超出 Int 范围的整数（1e300、20 位数字）不能直接 Int(f)，会闪退（A8）。先留着小数，
+                // 交给下面的范围检查报"应在 … 之间，收到 1e+300"（Python 的大整数也是这样报）
+                value = Int(exactly: f).map(JSON.int) ?? .double(f)
             case "float":
                 if case .bool = v { throw bad }
                 guard let f = Py.float(v) else { throw bad }
@@ -73,6 +75,7 @@ public enum Strategies {
                     throw StrategyError("参数 \(pname)（\(label)）应在 \(Py.general(lo ?? 0)) ~ \(Py.general(hi ?? 0)) 之间，收到 \(Py.general(x))")
                 }
             }
+            if type == "int", case .double = value { throw bad }       // 没有范围、又转不成 Int 的（现有的策略都有范围）
             out[pname] = value
         }
         return out
