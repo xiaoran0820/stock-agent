@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from stockagent import screen, tools
+from stockagent.backtest.signals import signal_strategies
 from stockagent.brain.fake import FakeBrain
 from stockagent.brain.prompts import AGENT_DESCRIPTION, SYSTEM_PROMPT
 from stockagent.data import service
@@ -156,7 +157,7 @@ def test_signal_tool_for_one_stock(ctx, market):
     assert not r.is_error, r.data
     d = r.data
     assert d["symbol"] == "600000.SH" and d["as_of_close"] == market["date"].iloc[-1].strftime("%Y-%m-%d")
-    assert len(d["strategies"]) == 8 and all(s["state"] in ("持有", "空仓") or s["state"].startswith("部分持有")
+    assert len(d["strategies"]) == len(signal_strategies()) and all(s["state"] in ("持有", "空仓") or s["state"].startswith("部分持有")
                                              for s in d["strategies"])
     first = d["strategies"][0]
     assert {"since", "bars_since", "last_change", "changed_on_last_bar", "backtest"} <= set(first)
@@ -165,7 +166,7 @@ def test_signal_tool_for_one_stock(ctx, market):
     assert "策略是纪律，不是预测" in d["reminder"] and "不是买卖建议" in d["reminder"]
     card = r.card
     assert card["type"] == "signals" and "策略是纪律，不是预测" in card["disclaimer"] and "elapsed_ms" not in card
-    assert len(card["strategies"]) == 8 and "text" in card["strategies"][0]
+    assert len(card["strategies"]) == len(signal_strategies()) and "text" in card["strategies"][0]
     one = tools.execute("get_strategy_signals", {"symbol": "600000", "strategy": "ma_cross",
                                                  "params": {"fast": 10, "slow": 30}}, ctx)
     assert [s["strategy"] for s in one.data["strategies"]] == ["双均线交叉（10/30日双均线）"]

@@ -154,6 +154,63 @@ def _custom(df, p, i0):
     return _hold_state(entry, exit_)
 
 
+# 下面三个是这个项目自己加的（docs/strategy-plan.md 第 5.2 节），参数取文献里的常用值，没有在任何股票上调过。
+
+def _monthly(raw: np.ndarray, df: pd.DataFrame) -> np.ndarray:
+    """每月第一个交易日收盘后按 raw 调整一次，月中不变（第一根也算一次调整）。只看当天和前一天的日期，不用未来数据。"""
+    d = df["date"]
+    month = (d.dt.year * 12 + d.dt.month).to_numpy()
+    start = np.ones(len(df), dtype=bool)
+    start[1:] = month[1:] != month[:-1]
+    last = np.maximum.accumulate(np.where(start, np.arange(len(df)), 0))
+    return np.asarray(raw, dtype=float)[last]
+
+
+def _chandelier(df, p, i0):
+    """海龟的突破入场 + LeBeau 的吊灯止损：收盘价突破前 N 日最高价转为持有；
+    持有期间收盘价跌破「持有以来的最高价 − k × ATR」转为空仓。同一天既突破又跌破止损线，按空仓算。"""
+    high, close = df["high"].to_numpy(dtype=float), df["close"].to_numpy(dtype=float)
+    hi = ind.highest(df["high"], p["entry"]).shift(1).to_numpy(dtype=float)
+    atr = ind.atr(df["high"], df["low"], df["close"], p["atr_period"]).to_numpy(dtype=float)
+    k = p["atr_mult"]
+    out = np.zeros(len(df))
+    holding, peak = False, 0.0
+    for i in range(len(df)):
+        if holding:
+            peak = max(peak, high[i])
+            holding = not close[i] < peak - k * atr[i]
+        elif np.isfinite(hi[i]) and np.isfinite(atr[i]) and close[i] > hi[i]:
+            peak = high[i]
+            holding = not close[i] < peak - k * atr[i]
+        out[i] = 1.0 if holding else 0.0
+    return out
+
+
+def _vol_target(df, p, i0):
+    """Moskowitz、Ooi、Pedersen（2012）的时间序列动量，只做多：每月调整一次，过去 N 日涨了就持有，
+    仓位 = min(1, 目标波动 ÷ 近期年化波动)，四舍五入到 10%；没涨空仓。近期波动按日收益的指数加权标准差估（质心 vol_com 日）。"""
+    close = df["close"]
+    mom = close / close.shift(p["lookback"]) - 1.0
+    sigma = (close / close.shift(1) - 1.0).ewm(com=p["vol_com"], min_periods=p["vol_com"]).std() * np.sqrt(252)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        size = np.minimum(1.0, (p["target_vol_pct"] / 100.0) / sigma.to_numpy(dtype=float))
+    size = np.floor(size * 10 + 0.5) / 10                      # 四舍五入到 10%（np.round 遇到 .5 取偶）
+    ready = mom.notna().to_numpy() & np.isfinite(size)
+    raw = np.where(ready & (mom.to_numpy(dtype=float) > 0), size, 0.0)
+    return _monthly(raw, df)
+
+
+def _trend_vote(df, p, i0):
+    """Hurst、Ooi、Pedersen（2017）把 1、3、12 个月的时间序列动量合在一起；这里做成只做多的多数表决：
+    每月调整一次，短、中、长三个周期里至少 need 个是涨的就持有。"""
+    if not p["short"] < p["mid"] < p["long"]:
+        raise StrategyError("三个周期要从短到长：短周期 < 中周期 < 长周期")
+    close = df["close"]
+    votes = sum((close / close.shift(p[k]) - 1.0 > 0).astype(int) for k in ("short", "mid", "long"))
+    ready = close.shift(p["long"]).notna()
+    return _monthly(_flag((votes >= p["need"]) & ready), df)
+
+
 _MA_TYPE = Param("ma_type", "均线类型", "choice", "sma", choices=("sma", "ema"), help="sma 简单均线 / ema 指数均线")
 
 STRATEGIES: dict[str, Strategy] = {s.name: s for s in [
@@ -202,6 +259,26 @@ STRATEGIES: dict[str, Strategy] = {s.name: s for s in [
         Param("step_pct", "格距(%)", "float", 5.0, 0.5, 30),
         Param("levels", "单侧格数", "int", 4, 1, 20, help="基准价上下各多少格；跌满格数满仓，涨满格数清仓"),
     ), _grid),
+    Strategy("chandelier", "突破 + 吊灯止损", "收盘价突破前 N 日最高价时持有；持有以后，收盘价跌破「持有以来的最高价 − k × ATR」时空仓。"
+             "海龟的突破入场加上随价格上移的止损线。", (
+        Param("entry", "突破周期", "int", 55, 5, 250, help="收盘价高过前这么多天的最高价时转为持有"),
+        Param("atr_period", "ATR 周期", "int", 22, 2, 100),
+        Param("atr_mult", "ATR 倍数", "float", 3.0, 0.5, 10, help="止损线 = 持有以来的最高价 − 倍数 × ATR"),
+    ), _chandelier),
+    Strategy("vol_target", "动量 + 波动率定仓", "每月第一个交易日调整一次：过去 N 日涨了就持有，没涨就空仓；"
+             "持有时仓位 = 目标波动 ÷ 近期波动（最多满仓），波动大时拿得少。", (
+        Param("lookback", "动量回看天数", "int", 252, 20, 750, help="252 个交易日约 12 个月"),
+        Param("target_vol_pct", "目标年化波动(%)", "float", 40.0, 5, 100,
+              help="近期年化波动高于它时按比例减仓；40% 大约是单只股票的平均波动"),
+        Param("vol_com", "波动估计质心(日)", "int", 60, 5, 250, help="按日收益的指数加权标准差估近期波动，越大越平滑"),
+    ), _vol_target),
+    Strategy("trend_vote", "三个周期表决", "每月第一个交易日调整一次：看过去短、中、长三个周期的涨跌，"
+             "至少有指定个数是涨的就持有，否则空仓。", (
+        Param("short", "短周期", "int", 21, 5, 250, help="21 个交易日约 1 个月"),
+        Param("mid", "中周期", "int", 63, 10, 500, help="63 个交易日约 3 个月"),
+        Param("long", "长周期", "int", 252, 20, 750, help="252 个交易日约 12 个月"),
+        Param("need", "持有需要的票数", "int", 2, 1, 3, help="1：任一周期涨就持有；3：三个都涨才持有"),
+    ), _trend_vote),
     Strategy("custom", "自定义条件", "用条件表达式定义买入和卖出条件（见表达式语法）。", (
         Param("buy_when", "买入条件", "expr", "", help="例：cross_above(ma(close,5), ma(close,20)) and volume > 1.5*ma(volume,20)"),
         Param("sell_when", "卖出条件", "expr", "", help="例：close < ma(close,20) or rsi(14) > 80"),
@@ -260,8 +337,21 @@ def normalize_params(name: str, params: dict | None) -> dict:
     return out
 
 
+# 新加的三个策略按实际用到的窗口算预热（滚动窗口 + 1 根；指数加权取 3 倍质心；每月调整的再留一个月），
+# 不套下面"每个数字参数都当周期、乘 3"的通用算法：252 日的窗口按通用算法要预热 761 根，取数多出两年。
+_WARMUP = {
+    "chandelier": lambda p: max(p["entry"], p["atr_period"]) + 1,
+    "vol_target": lambda p: max(p["lookback"] + 1, 3 * p["vol_com"]) + 25,
+    "trend_vote": lambda p: p["long"] + 1 + 25,
+}
+
+
 def warmup_bars(name: str, params: dict) -> int:
     """指标需要的预热 K 线数（指数平滑类取 3 倍周期）。"""
+    if name in _WARMUP:
+        full = {p.name: p.default for p in STRATEGIES[name].params}
+        full.update(params or {})
+        return int(min(max(60, _WARMUP[name](full) + 5), 1600))
     windows = [int(v) for k, v in params.items()
                if isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ("levels",)]
     if name == "custom":
@@ -300,6 +390,12 @@ def describe(name: str, params: dict) -> str:
         return f"{p['lookback']}日动量>{p['threshold_pct']:g}%"
     if name == "grid":
         return f"网格(格距{p['step_pct']:g}% ×{p['levels']}格)"
+    if name == "chandelier":
+        return f"{p['entry']}日突破 + 吊灯止损({p['atr_period']}日ATR×{p['atr_mult']:g})"
+    if name == "vol_target":
+        return f"{p['lookback']}日动量 + 波动率定仓(目标{p['target_vol_pct']:g}%)"
+    if name == "trend_vote":
+        return f"{p['short']}/{p['mid']}/{p['long']}日涨跌表决(至少{p['need']}票)"
     if name == "custom":
         return "自定义条件"
     return name

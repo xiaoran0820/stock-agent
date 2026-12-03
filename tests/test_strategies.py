@@ -15,8 +15,14 @@ CUSTOM = {"buy_when": "cross_above(ma(close, 5), ma(close, 20)) and volume > 0.5
           "sell_when": "close < ma(close, 20) or rsi(14) > 80"}
 
 
+# random_frame 只有 420 根，这段随机行情的 12 个月涨跌一直是负的：默认回看 252 日的两个策略在上面不会持仓，
+# 通用用例里给它们换短一点的周期；默认参数另有用例（test_new_strategies_hold_with_default_params）。
+TEST_PARAMS = {"custom": CUSTOM, "vol_target": {"lookback": 60, "vol_com": 20},
+               "trend_vote": {"short": 10, "mid": 30, "long": 120}}
+
+
 def _params(name):
-    return normalize_params(name, CUSTOM if name == "custom" else {})
+    return normalize_params(name, TEST_PARAMS.get(name, {}))
 
 
 @pytest.mark.parametrize("name", list(STRATEGIES))
@@ -69,6 +75,109 @@ def test_catalog_and_descriptions():
         assert describe(name, _params(name))
     assert warmup_bars("ma_cross", {"fast": 5, "slow": 120, "ma_type": "sma"}) == 365
     assert warmup_bars("custom", CUSTOM) == 245          # 表达式里最大的数字是 80（阈值也算，宁多勿少）
+
+
+# ------------------------------------------------------ 这个项目自己加的三个 ----
+
+def _bars(closes, spread=1.0):
+    """最高价 = 收盘价 + spread，最低价 = 收盘价 − spread，开盘价 = 收盘价：ATR 好手算。"""
+    c = np.asarray(closes, dtype=float)
+    return make_frame(c, c, c + spread, c - spread)
+
+
+def test_chandelier_trails_the_highest_high_since_entry():
+    p = normalize_params("chandelier", {"entry": 5, "atr_period": 2, "atr_mult": 1})
+    # 真实波幅 = max(2, |涨跌| + 1)。第 6 天 12.5 突破前 5 天最高价 11：ATR=(2+3.5)/2=2.75，止损线 13.5−2.75=10.75，持有；
+    # 第 7 天最高价 15；第 8 天 ATR 2.25、止损线 15−2.25=12.75，收 13 还在上方；
+    # 第 9 天 ATR 2、止损线 13，收 12.5 跌破，转为空仓（按最近 2 天的最高价 14 算止损线是 12，就还拿着——这里跟的是持有以来的最高价）；
+    # 第 10 天没有新突破（前 5 天最高价 15），第 11 天 16.2 才重新突破
+    df = _bars([10] * 6 + [12.5, 14, 13, 12.5, 12.6, 16.2])
+    np.testing.assert_array_equal(compute_target("chandelier", p, df, 0), [0] * 6 + [1, 1, 1, 0, 0, 1])
+
+
+def test_chandelier_stays_out_when_the_breakout_day_already_breaks_the_stop():
+    p = normalize_params("chandelier", {"entry": 5, "atr_period": 2, "atr_mult": 1})
+    df = _bars([10] * 6 + [12, 12.2, 12.4])
+    df.loc[6, "high"] = 20.0                    # 长上影：收 12 突破了 11，但离最高价 20 超过 1 倍 ATR（6）
+    np.testing.assert_array_equal(compute_target("chandelier", p, df, 0), np.zeros(9))
+
+
+def _alternating(n, up, down, start=100.0):
+    """一天涨 up、一天跌 down 的收盘价：波动率已知，涨跌方向由两者的大小定。"""
+    r = np.where(np.arange(n) % 2 == 0, up, -down)
+    return start * np.cumprod(1 + r)
+
+
+def test_vol_target_sizes_by_recent_volatility_and_moves_only_at_month_starts():
+    p = normalize_params("vol_target", {"lookback": 60, "vol_com": 20, "target_vol_pct": 40})
+    calm = _alternating(150, 0.010, 0.008)                    # 日波动约 0.9%，年化约 14%：满仓
+    wild = _alternating(150, 0.030, 0.025, calm[-1])          # 日波动约 2.75%，年化约 44%：40/44≈0.91，取 90%
+    falling = _alternating(100, 0.020, 0.030, wild[-1])       # 一路跌：空仓
+    df = make_frame(np.concatenate([calm, wild, falling]))
+    target = compute_target("vol_target", p, df, 0)
+    months = (df["date"].dt.year * 12 + df["date"].dt.month).to_numpy()
+    moved = np.flatnonzero(np.diff(target)) + 1
+    assert len(moved) and (months[moved] != months[moved - 1]).all()          # 只在每月第一个交易日变
+    assert target[:61].max() == 0                                            # 回看 60 天以前没有动量，空仓
+    assert target[100:150].min() == target[100:150].max() == 1.0
+    assert target[260:300].min() == target[260:300].max() == pytest.approx(0.9)
+    assert target[-20:].max() == 0
+
+
+def test_trend_vote_counts_three_horizons_once_a_month():
+    # 2024-01-02 起的工作日：第 22 根是 2 月 1 日，第 43 根是 3 月 1 日
+    close = [10 + 0.1 * i for i in range(41)] + [14 - 0.15 * k for k in range(1, 10)]
+    df = make_frame(close)
+    starts = np.flatnonzero(df["date"].dt.day.to_numpy() == 1)
+    assert list(starts) == [22, 43]
+    # 2 月 1 日：5、10、20 天都在涨（3 票）；3 月 1 日：5 天在跌（13.55 < 13.8），10 天、20 天还在涨（2 票）
+    two = compute_target("trend_vote", normalize_params("trend_vote", {"short": 5, "mid": 10, "long": 20}), df, 0)
+    three = compute_target("trend_vote", normalize_params("trend_vote", {"short": 5, "mid": 10, "long": 20, "need": 3}), df, 0)
+    np.testing.assert_array_equal(two, [0] * 22 + [1] * 28)        # 月中（第 41、42 根）短周期已经转跌，也不变
+    np.testing.assert_array_equal(three, [0] * 22 + [1] * 21 + [0] * 7)
+    with pytest.raises(StrategyError):
+        compute_target("trend_vote", normalize_params("trend_vote", {"short": 30, "mid": 20, "long": 100}), df, 0)
+    for bad in ({"need": 0}, {"need": 4}, {"long": 10}):
+        with pytest.raises(StrategyError):
+            normalize_params("trend_vote", bad)
+
+
+def _long_frame(n=900, seed=11):
+    rng = np.random.default_rng(seed)
+    close = 30 * np.exp(np.cumsum(rng.normal(0.0008, 0.018, n)))
+    high = close * (1 + np.abs(rng.normal(0, 0.008, n)))
+    low = close * (1 - np.abs(rng.normal(0, 0.008, n)))
+    return make_frame(close, close, high, low)
+
+
+def test_new_strategies_hold_with_default_params():
+    df = _long_frame()
+    for name in ("chandelier", "vol_target", "trend_vote"):
+        target = compute_target(name, normalize_params(name, {}), df, 300)
+        assert target[300:].max() > 0 and np.abs(np.diff(target)).sum() > 0, name   # 这段一直涨，定仓的可以一直满仓
+
+
+@pytest.mark.parametrize("name", ["vol_target", "trend_vote"])
+def test_monthly_strategies_need_only_their_warmup(name):
+    """回测从第 i0 根开始、往前只给 warmup_bars 根时，算出来的仓位和给全部历史一样（每月调整的要多留一个月）。"""
+    df = _long_frame()
+    params = normalize_params(name, {})
+    warm = warmup_bars(name, params)
+    assert warm == 283
+    full = compute_target(name, params, df, 0)
+    for i0 in (400, 517, 640):
+        part = compute_target(name, params, df.iloc[i0 - warm:].reset_index(drop=True), warm)
+        # 指数加权的波动只能近似（截掉的部分权重约 e^-3），仓位最多差一档
+        np.testing.assert_allclose(part[warm - 1:], full[i0 - 1:], atol=0.1 if name == "vol_target" else 0)
+
+
+def test_new_strategies_describe_and_warm_up_by_their_own_windows():
+    assert describe("chandelier", normalize_params("chandelier", {})) == "55日突破 + 吊灯止损(22日ATR×3)"
+    assert describe("vol_target", normalize_params("vol_target", {})) == "252日动量 + 波动率定仓(目标40%)"
+    assert describe("trend_vote", normalize_params("trend_vote", {})) == "21/63/252日涨跌表决(至少2票)"
+    assert warmup_bars("chandelier", normalize_params("chandelier", {})) == 61
+    assert warmup_bars("vol_target", normalize_params("vol_target", {"vol_com": 120})) == 3 * 120 + 30
+    assert warmup_bars("trend_vote", normalize_params("trend_vote", {"long": 750})) == 750 + 31
 
 
 # ------------------------------------------------------------ 指标口径 ----
