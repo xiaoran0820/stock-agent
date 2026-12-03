@@ -214,12 +214,18 @@ export function leave(el, cls = "leaving", ms = 200) {
   setTimeout(() => el.remove(), ms);
 }
 
-/** 把一行收起来（高度和透明度一起变到 0），返回放完的 Promise。看不见（不在页面上、被隐藏）的直接跳过。 */
+/** 把一行收起来（高度和透明度一起变到 0），返回放完的 Promise。看不见（不在页面上、被隐藏）的直接跳过。
+ *  内边距、边框、上下外边距也一起收到 0：只收高度的话最后还剩它们（border-box 的高度收不到内边距以下），
+ *  放完移除那一下，下面的内容会一帧跳上去（「从这里开始」那块是 18 + 24 = 42px，在 Edge 里逐帧量到的）。 */
+const COLLAPSED = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth", "marginTop", "marginBottom"];
 export function collapse(el, duration = 220) {
   if (!el || !el.animate || reducedMotion() || !el.offsetHeight) return Promise.resolve();
+  const cs = getComputedStyle(el);
+  const from = { height: `${el.offsetHeight}px`, opacity: 1 };
+  const to = { height: "0px", opacity: 0 };
+  for (const p of COLLAPSED) { from[p] = cs[p]; to[p] = "0px"; }
   el.style.overflow = "hidden";
-  return el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }],
-    { duration, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" }).finished.catch(() => {});
+  return el.animate([from, to], { duration, easing: "cubic-bezier(.4, 0, .2, 1)", fill: "forwards" }).finished.catch(() => {});
 }
 
 /** 选中项底下的滑块：分段选择的白底、标签页的下划线。量出选中那一项的位置和宽度交给样式表（--mark-x / --mark-w），
