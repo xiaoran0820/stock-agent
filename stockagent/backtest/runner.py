@@ -386,14 +386,16 @@ def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: di
         raise BacktestError("所有参数组合在样本内都没有产生交易，无法寻优")
     scored.sort(key=lambda x: x[0], reverse=True)
     dates = prep.hist.df["date"].dt.strftime("%Y-%m-%d").tolist()
+    # 排序用的指标（卡玛不在 _KEY_METRICS 里）也放进结果行：页面看得到排序依据，下面的过拟合提醒也要用它
+    shown = _KEY_METRICS if key in _KEY_METRICS else _KEY_METRICS + (key,)
     rows = []
     for score, p, m_in in scored[:max(1, min(top_n, 10))]:
         _, m_out = _simulate(prep, strategy, p, split, prep.i1, rf)
         rows.append({
             "params": {k: p[k] for k in names},
             "label": describe(strategy, p),
-            "in_sample": {k: m_in.get(k) for k in _KEY_METRICS},
-            "out_of_sample": {k: m_out.get(k) for k in _KEY_METRICS},
+            "in_sample": {k: m_in.get(k) for k in shown},
+            "out_of_sample": {k: m_out.get(k) for k in shown},
         })
     _, m_bh_in = _simulate(prep, "buy_hold", {}, prep.i0, split - 1, rf)
     _, m_bh_out = _simulate(prep, "buy_hold", {}, split, prep.i1, rf)

@@ -363,3 +363,27 @@ def test_compare_and_optimize(offline):
     assert scores == sorted(scores, reverse=True)
     with pytest.raises(runner.BacktestError):
         runner.optimize("600000", "ma_cross", {"fast": list(range(2, 40)), "slow": list(range(40, 60))})
+
+
+def test_optimize_by_calmar_shows_it_and_warns_about_overfitting(monkeypatch):
+    """A5：按卡玛比率寻优时，结果行里要有卡玛，样本外明显变差时要给出过拟合提醒（以前卡玛不在结果行里，提醒永远不出）。"""
+    rng = np.random.default_rng(3)
+    n = 400
+    drift = np.where(np.arange(n) < 280, 0.004, -0.004)                 # 前 70% 涨、后 30% 跌
+    close = 20 * np.exp(np.cumsum(drift + rng.normal(0, 0.012, n)))
+    df = make_frame(close, close, close * 1.01, close * 0.99)
+    sym = parse_symbol("600000")
+    monkeypatch.setattr(runner.ds, "resolve", lambda s: sym)
+    monkeypatch.setattr(runner.ds, "get_history", lambda *a, **k: History(sym, df, "total_return", "", []))
+    monkeypatch.setattr(runner.ds, "get_quote", lambda s: {"name": "测试股份", "lot_size": 100})
+    start = df["date"].iloc[60].date()
+    notes = {}
+    for objective, key in (("sharpe", "sharpe"), ("calmar", "calmar")):
+        r = runner.optimize("600000", "ma_trend", {"period": [5, 10, 20, 40]}, objective=objective, common={"start": start})
+        best = r["top"][0]
+        assert best["in_sample"][key] is not None and best["out_of_sample"][key] is not None
+        assert best["in_sample"][key] > 0 > best["out_of_sample"][key]
+        notes[objective] = r["notes"][-1]
+    assert "过拟合迹象较强" in notes["sharpe"] and "过拟合迹象较强" in notes["calmar"]
+    cmp = runner.compare(["600000"], [{"strategy": "ma_trend"}], {"start": start})
+    assert "calmar" not in cmp["rows"][0]                                 # 对比表的列没变
