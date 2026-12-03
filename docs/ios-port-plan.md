@@ -59,8 +59,36 @@ Python 那边还在改（strategy 会话在做第 3~6 步和修 bug），所以�
 
 ## 5. 给 README / CLAUDE.md 的补充
 
-（ios 会话填：以后改这部分的人需要知道的坑和不变量。）
+第一阶段（选股、策略信号）留下的，要不要写进 README / CLAUDE.md 由 leader 定：
+
+- **选股、信号的对照素材有一半是合成的**：期望结果 `expected/screen.json` 由 `ios/fixtures.py expect` 用 Python 版算；数据源 `recorded/screen.json` 也是 `expect` 生成的（固定种子 `SCREEN_SEED`；K 线和个股行情用 `recorded/stage1.json`，排行榜整池和批量行情照 `tests/rank_samples.json` 造），`check` 连它一起核对，所以 `tests/rank_samples.json` 改了也要重新 `expect`。分五组（`closed`、`open`、`preopen`、`faults_a`、`faults_b`），各有自己的「现在」和故障；每组记 `keys`（从共用的 `responses` 里取哪些）和 `overrides`（这一组的故障、改过的批量行情），Swift 按"阶段 1 → keys → overrides，后面的盖前面"拼出数据源。每个场景单独起一个应用跑，缓存不串。加了场景要在 `ScreenParityTests` 里加测试（`testEveryScenarioIsCovered` 会报）。
+- **翻过页的股票池整池都录**（`SyntheticSource.whole_boards`）：Python 版翻页时 `pool.map` 4 页一起取，某页出错后排队的页被取消、已经开始的照样取完，取过哪几页看线程先后，只录取过的页每次生成的素材都不一样。代价是 Swift 在同一个池里多取了 Python 没取的页时，"没录到的请求"那项比较看不出来。Swift 的 `DataService.rankAll` 行为和 Python 一样（R4 说的"全部取完"复查时没复现）。
+- **自选股几个市场都有时的 `as_of`**：Python 版 `_benchmarks` 遍历 set，取哪个基准的时间看 `PYTHONHASHSEED`；Swift 版按 A 股、港股、美股的顺序。素材里同时查几个基准的批量行情把港股、美股基准的时间留空，并按各种顺序都录一份；盘中的场景里前面的步骤不能先把单个基准的行情缓存下来（所以 `open/watchlist` 单独一个场景）。
+- **请求参数照 pydantic 2 校验**（`API/Params.swift`）：整数字符串（前后空白含 Unicode 空白、正负号、数字之间单个下划线、`.0` 结尾）、布尔值（不分大小写的 true/false/yes/no/on/off/t/f/y/n/1/0，数字 0 和 1）、列表超长只报字段名、元素不对报下标，和 FastAPI 的 422 一样。只在离谱的输入上不同：超过 Int64 的整数 Swift 回 422，Python 能读，再按范围回 400。
+- **选股记录还没搬**：`POST /api/screen` 的 `save` 只校验不存；`/api/screen/runs` 四个接口在 `KanpanAPI.pending` 里，回 501「iPhone 版还没做好这项功能（选股记录）」。`features` 是 `["screen", "signals"]`（和 Python 的 `FEATURES` 一样），网页按它显示选股和信号。工作区里改到一半的网页（`stockagent/web/js/api.js`、`screening.js`）会调 `/api/screen/runs`：第二阶段搬完之前重新编译 App，选股记录那部分会收到 501。
+- **第二阶段重新生成素材时**：Python 的选股结果后来加了随机的 `id`（选股记录，`6b07a13`）和 `limit`（R5），`normalize_run` 要把 `id` 换成占位，不然每次都对不上。
+- **自定义条件的表达式写错**：d58e547 的 `GET /api/signals?strategy=custom` 漏成 500「服务内部出错」，Swift 回 400 并说明哪里错（和回测一样，`ScreenTests.testCustomSignalWithBadExpressionIsABadRequest`），没放进对照素材。Python 修了以后可以放进去。
 
 ## 6. 完成情况
 
-（ios 会话填：做了什么、在哪些提交里；对照到 Python 的哪个提交；怎么验证的、结果如何；没做的、没验证的、没把握的。）
+**第一阶段：第 1~3 项做完了**（2026-12-03，audit 会话）。对照的 Python 提交是 `d58e547`（选股从 `a5c34be` 起，`d58e547` 包含它）；对照素材和 `shared.json` 都在 `git archive d58e547` 解出的干净副本上生成。
+
+| 项 | 提交 | 说明 |
+|---|---|---|
+| A3 | `99ed0ab` | `Guard.isLocalAddress` 的 `127.x` 只认 IP 写法；回归测试 `ServerTests.testOutsideNamesThatLookLocalAreRefused` |
+| A8 | `408fd42` | 四处 `Int(Double)` 改成 `Int(exactly:)`，转不了按参数不正确报，不闪退；回归测试 `BigNumberTests` |
+| A2 | — | 不适用：iPhone 版不设访问口令，`/api/login` 直接算成功，没有可以失效的登录 |
+| 选股、策略信号 | `7119b61` | 第 2 节第 2、3 项的全部接口，`/api/status` 的 `features` 是 `["screen", "signals"]` |
+
+怎么验证的：
+
+- `swift test --package-path ios/KanpanCore`：190 个全过（新加 25 个：`ScreenParityTests` 19 个场景加一个覆盖检查，`ScreenTests` 5 个）。
+- 在 d58e547 的副本上：`ios/fixtures.py check` 连跑 5 次都一致；`pytest tests/test_ios_fixtures.py tests/test_ios_shared_data.py` 通过；已有的期望结果和录制素材重新生成后逐字节不变。
+- `xcodebuild -project ios/Kanpan.xcodeproj -scheme Kanpan -configuration Release -destination 'generic/platform=iOS Simulator' build`（中间文件放临时目录）：编译通过。没装到模拟器。
+
+没做的、没验证的：
+
+- 第二阶段全部：`6b07a13` 选股记录和事后跟踪、`081cb19` 助手的两个新工具和提示词、`ee092ed` / `b7c7f38` 自有的买卖策略、`280deb1` R1~R5、A4 `3493ded`、A5 `5c865e7`、A7 `4c48db0`、A16 `39592d7`、科创板成交量 `24d4f1d`（A6 `b7a3425` 只是 Python 的事，Swift 对应的 A8 已修）。以 `git log d58e547..HEAD -- stockagent ':!stockagent/web'` 为准。
+- 第二阶段做完之前，对着工作区（HEAD）跑 `tests/test_ios_fixtures.py`、`tests/test_ios_shared_data.py` 会失败，是预期的：2026-12-03 跑过，stage2、backtest、screen、tools 的期望结果和 `recorded/screen.json` 对不上，`shared.json` 过期。
+- 没走真实网络：排行榜整池是合成的，K 线和个股行情是阶段 1 录的。第 1 节第 6 条（`kanpan-serve` 起服务，和 Python 版同一时刻对一遍）没做，留到第二阶段一起做。
+- 没在模拟器、真机上跑。
