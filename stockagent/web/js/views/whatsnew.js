@@ -39,7 +39,8 @@ export class WhatsNewView {
       h("div", { class: "wn-open" },
         h("p", { class: "lede" }, "策略是纪律，不是预测。",
           this.app.has("screen") || this.app.has("signals")
-            ? `这一期加了${[this.app.has("screen") ? "按规则选股" : null, this.app.has("signals") ? "个股和自选股的策略信号" : null].filter(Boolean).join("、")}，`
+            ? `这一期加了${[this.app.has("screen") ? "按规则选股" : null,
+              this.app.has("signals") ? "个股和自选股的策略信号、三个新的买卖策略" : null].filter(Boolean).join("、")}，`
               + "换了一套更清楚的版式，加了上手引导、名词解释和脚注；"
             : "这一期换了一套更清楚的版式，加了上手引导、名词解释和脚注；",
           "每一条都能直接点过去试。")),
@@ -64,6 +65,7 @@ export class WhatsNewView {
       if (it.run === "screen-custom") { this.app.openScreen({ custom: true }); return; }
       if (it.run === "screen-runs") { this.app.openScreen({ runs: true }); return; }
       if (it.run === "watch-signals") { this.app.openWatchSignals(); return; }
+      if (it.run === "strategies") { this.app.backtestStrategy("chandelier", { symbol: "600519.SH", name: "贵州茅台" }); return; }
       this.app.go(it.go);
     };
     return h("button", { class: `btn btn-small ${kind}`, type: "button", onClick: run }, it.action, icon("forward"));

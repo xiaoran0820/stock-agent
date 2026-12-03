@@ -10,7 +10,7 @@ export const EDITION = {
   season: "2026 冬",
   name: "选股与策略",
   // 最要紧的几条（按顺序，看不到的跳过，最多 3 条）
-  top: ["screen", "signals", "screen-track", "guide", "terms"],
+  top: ["screen", "strategies", "signals", "screen-track", "guide", "terms"],
   chapters: [
     {
       id: "screen", title: "选股",
@@ -20,7 +20,7 @@ export const EDITION = {
         { id: "screen-custom", needs: "screen", title: "自己搭条件", run: "screen-custom", action: "去搭条件",
           text: "市盈率、换手率、近 N 日涨跌这些数据随意组合，同时满足的才算；还能加一条按日 K 判断的技术条件，比如收盘价站上 60 日均线。" },
         { id: "screen-track", needs: "screen", title: "选股记录和之后的涨跌", run: "screen-runs", action: "看选股记录",
-          text: "每次选股都会记下来。过几天回来，能看到这批股票后来涨跌多少、和同期的指数比怎样；不复权、样本少这些说明都列在旁边。" },
+          text: "每次选股都会记下来。过几天回来，能看到这批股票后来涨跌多少、和同期的指数比怎样；中间有分红送转的按复权算，样本少这些说明都列在旁边。" },
         { id: "chat-screen", needs: "screen", title: "助手也会选股、看信号", go: "#/chat", action: "去助手",
           text: "接入 AI 助手以后，可以直接说「从沪深300 里按低估值选几只」「茅台现在各个策略是什么信号」，结果以卡片显示，点开是完整的规则和说明。" },
       ],
@@ -28,6 +28,10 @@ export const EDITION = {
     {
       id: "signals", title: "买卖策略",
       items: [
+        // 三个策略和策略信号是同一批后端改动（docs/strategy-plan.md 第 5 节），iPhone 版搬完才报 signals，所以借它当开关
+        { id: "strategies", needs: "signals", title: "三个新的买卖策略", run: "strategies", action: "去回测",
+          text: "突破 + 吊灯止损、动量 + 波动率定仓、三个周期表决，参数用文献里的常用值，没在股票上调过。事先写好规则，在 38 只股票近 10 年上评估过一次："
+            + "三个都比一直拿着赚得少（年化收益中位数 2.2%、7.5%、6.8%，买入持有 11.1%），回撤小一些（最大回撤中位数 −29.7%、−45.6%、−47.4%，买入持有 −52.5%）。" },
         { id: "signals", needs: "signals", title: "个股的策略信号", run: "signals", action: "看一只股票的信号",
           text: "个股详情里多了「策略信号」一栏：几种买卖规则按已经收盘的日 K 现在各是什么状态、从哪天开始，旁边是各自的历史回测和买入持有；点一行带着股票和策略去回测。" },
         { id: "watch-signals", needs: "signals", title: "自选股的信号视图", run: "watch-signals", action: "切到信号视图",
@@ -54,6 +58,18 @@ export const EDITION = {
     {
       id: "fixes", title: "修正",
       items: [
+        { id: "stop-t1", title: "回测：A 股加仓那天也查止损",
+          text: "以前当天只要有买入，整天都不查止损、止盈，之前买的那部分跌穿止损线也不卖。现在能卖的部分当天按触发价卖，当天买的部分下一个交易日开盘卖。" },
+        { id: "grid", title: "回测：网格不再多加一档",
+          text: "以前价格比基准价低一点点就加一档；现在和往上减仓一样，要跌满一整格才加。" },
+        { id: "etf-limit", title: "回测：ETF 的涨跌停",
+          text: "跟踪创业板、科创板指数的 ETF 涨跌幅是 20%，以前一律按 10% 算，涨了 19.95% 的那天会被当成涨停、买不进。现在按行情里当天的涨停价判断。" },
+        { id: "calmar", title: "参数寻优：按卡玛比率挑时也有过拟合提醒",
+          text: "以前让助手按卡玛比率挑参数（页面上的寻优按夏普比率），样本外明显变差也不提醒；现在和按夏普比率挑一样会说。" },
+        { id: "star-volume", title: "科创板的成交量",
+          text: "科创板股票的成交量以前显示成真实值的 100 倍（行情、日 K 的量柱、分时），已改正。" },
+        { id: "races", title: "点得快时页面不再错乱",
+          text: "行情详情、个股的几栏、对话、回测、选股：前一个还没出来就点了下一个，晚到的结果不再盖掉后点的内容，地址也不会跳到别的页。" },
         { id: "auth", title: "访问口令更可靠",
           text: "改了访问口令以后，之前登录过的设备都要重新登录；没设口令时只认本机地址，别的网页借浏览器读写的路被堵上了。" },
         { id: "startup", title: "启动设置的两处小毛病",

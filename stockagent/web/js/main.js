@@ -58,6 +58,13 @@ const app = {
     views.backtest.prefill(symbol, `${name} ${symbol}`, strategy);
     location.hash = "#/backtest";
   },
+  /** 去回测页，策略选好（新功能页的「去回测」）：回测页已经填了股票就留着，没填就用 example。 */
+  backtestStrategy(strategy, example) {
+    const bt = views.backtest;
+    if (bt.symbol) bt.prefill(bt.symbol, bt.symbolName, strategy);
+    else bt.prefill(example.symbol, `${example.name} ${example.symbol}`, strategy);
+    location.hash = "#/backtest";
+  },
   /** 去选股页，股票池和策略选好（"从这里开始"）。 */
   screenWith(universe, preset) {
     if (views.screen) views.screen.prefill(universe, preset);
