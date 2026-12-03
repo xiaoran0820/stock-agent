@@ -1,5 +1,5 @@
 // 选股结果的画法：选股页（views/screen.js）和对话里的选股卡片（cards.js）共用。
-// 一句话的结论（多少只里几只符合哪条规则、数据时间、是不是盘中），逐条的规则，结果表，逻辑和局限，说明做成脚注；
+// 一句话的结论（多少只里几只符合哪条规则、数据时间、今天的数据定没定下来），逐条的规则，结果表，逻辑和局限，说明做成脚注；
 // 打开选股记录时再加上之后的涨跌（GET /api/screen/runs/{id}/track）。接口见 docs/strategy-plan.md 第 6 节。
 // 规则、逻辑、局限、说明都原样来自后端，这里不自己编；红绿只给涨跌（涨跌幅、近 N 日涨跌、之后的涨跌）。
 
@@ -149,6 +149,9 @@ export function trackBlock(t) {
 
 // ---------------------------------------------------------------- 整块 ----
 const COMPACT_ROWS = 5;      // 对话里的卡片只放前几行，全部的在选股页
+// r.intraday：今天的数据还没定下来（开盘起到日 K 定下来之前，含午休和刚收盘那一段，后端 markets.day_bar_pending），
+// 不只是盘中，所以不说"盘中""收盘前"。和接口 notes 里那句一个意思，那句的括号里写了是哪几段
+const PENDING = "今天的数据还没定下来，之后还会变";
 /** 一次选股的结果。opts：
  *  track（打开记录时的之后涨跌；给一个元素就原样放在那个位置，比如"正在取现价"）、act（行内操作，见 screenTable）、onPick（点了一行）、
  *  exclusions（meta.exclusions，用来把"剔除了几只"写成人话）、compact（对话里的卡片：只要结论和前几行）。 */
@@ -160,8 +163,9 @@ export function screenResult(r, { track = null, act = null, onPick, exclusions =
       : c.matched > c.shown ? `列出前 ${c.shown} 只` : null;
     return h("div", { class: "sc-compact" },
       h("p", { class: "sc-line" }, conclusion(r)),
-      h("p", { class: "hint" }, [few, dataTime(r) ? `数据时间 ${dataTime(r)}` : null,
-        r.intraday ? "盘中快照，收盘前还会变" : null].filter(Boolean).join(" · ")),
+      // 一段一段不折开，只在 · 两边换行：卡片窄，"今天的数据还没定下来"折成两半就读不顺了
+      h("p", { class: "hint" }, ...[few, dataTime(r) ? `数据时间 ${dataTime(r)}` : null, r.intraday ? PENDING : null]
+        .filter(Boolean).flatMap((s, i) => [i ? " · " : null, h("span", { class: "nowrap" }, s)])),
       r.items.length ? screenTable(r, { onPick, limit: COMPACT_ROWS, panel: false }) : null,
       h("p", { class: "hint sc-note" }, "选出来的只是符合这条规则，不代表会涨。策略是纪律，不是预测。"));
   }
@@ -182,7 +186,7 @@ export function screenResult(r, { track = null, act = null, onPick, exclusions =
     h("div", { class: "result-head" },
       h("h2", { class: "sc-line" }, conclusion(r), refs(1, d))),
     h("p", { class: "sc-sub" }, ...sub.flatMap((s, i) => (i ? [" · ", s] : [s])),
-      r.intraday ? [" · ", h("b", {}, "盘中快照"), "，收盘前还会变"] : null),
+      r.intraday ? [" · ", h("span", { class: "nowrap" }, "今天的数据", h("b", {}, "还没定下来"), "，之后还会变")] : null),
     track instanceof Node ? track : track ? trackBlock(track) : null,
     r.items.length ? screenTable(r, { track: track instanceof Node ? null : track, act, onPick })
       : h("div", { class: "notice-box" }, `一只都没有选出来：条件可能太严了。放宽一点${r.preset ? "参数" : "条件"}、或者换一个股票池再试一次。`),
