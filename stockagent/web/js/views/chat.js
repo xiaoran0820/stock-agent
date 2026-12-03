@@ -87,6 +87,7 @@ export class ChatView {
     try {
       view = await api.conversation(id);
     } catch (e) {
+      if (this.convId !== id) return;          // 读的时候已经打开了别的对话：别拿这一个的出错提示盖掉那一个（A11）
       if (e.status === 404) { this.convId = null; this.renderEmpty(); return; }
       fill(this.inner, h("div", { class: "error-box" }, e.message));
       return;

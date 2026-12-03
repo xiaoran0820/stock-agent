@@ -257,6 +257,7 @@ export class MarketView {
     try {
       q = (await api.quotes([symbol])).quotes[0];
     } catch (e) {
+      if (this.symbol !== symbol) return;      // 读的时候已经换了别的股票：别拿这只的出错提示盖掉那只（A11）
       fill(this.detail, this.backBar(symbol), errorBox(e.message, () => this.openDetail(symbol)));
       return;
     }
