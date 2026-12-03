@@ -357,7 +357,8 @@ export class BacktestView {
     try {
       const data = await call();
       this.shownId = data.id;
-      history.replaceState(null, "", `#/backtest/${data.id}`);
+      // 算的时候切到了别的页：不改地址，不然地址成了 #/backtest/…，页面却还在那一页（A12）。回来时结果还在
+      if (this.el.isConnected) history.replaceState(null, "", `#/backtest/${data.id}`);
       this.renderResult(data, true);
       this.loadRecent();
       this.revealResult(true);

@@ -379,7 +379,8 @@ export class ScreenView {
       const r = await api.screen(body);
       if (r.id) this.tracks.delete(r.id);       // 同一天同样的选股，后端更新原来那条（id 不变）：之前取的之后的涨跌作废
       this.shown = { kind: "result", id: r.id || null };
-      history.replaceState(null, "", r.id ? `#/screen/${encodeURIComponent(r.id)}` : "#/screen");
+      // 选的时候切到了别的页：不改地址（和回测页的 A12 一样）。回来时结果还在
+      if (this.el.isConnected) history.replaceState(null, "", r.id ? `#/screen/${encodeURIComponent(r.id)}` : "#/screen");
       this.renderResult(r, null);
       this.revealResult(true);
       haptic("success");
