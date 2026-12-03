@@ -28,7 +28,8 @@ export const EDITION = {
     {
       id: "signals", title: "买卖策略",
       items: [
-        // 三个策略和策略信号是同一批后端改动（docs/strategy-plan.md 第 5 节），iPhone 版搬完才报 signals，所以借它当开关
+        // 三个策略没有自己的开关，借 signals（和策略信号同出一份方案，docs/strategy-plan.md）。所以后端报 signals 时也得有这三个策略：
+        // 没有的话这条照样出现，点「去回测」时回测页找不到这个策略，退回第一个。Swift 版报 signals 早于搬这三个策略（7119b61），搬完前打的 App 就是这样
         { id: "strategies", needs: "signals", title: "三个新的买卖策略", run: "strategies", action: "去回测",
           text: "突破 + 吊灯止损、动量 + 波动率定仓、三个周期表决，参数用文献里的常用值，没在股票上调过。事先写好规则，在 38 只股票近 10 年上评估过一次："
             + "三个都比一直拿着赚得少（年化收益中位数 2.2%、7.5%、6.8%，买入持有 11.1%），回撤小一些（最大回撤中位数 −29.7%、−45.6%、−47.4%，买入持有 −52.5%）。" },
