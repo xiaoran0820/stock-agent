@@ -446,6 +446,20 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - 改完跑 `python -m stockagent.brain.setup export` 更新 `agents/stock-agent.md`，`... setup check` 要过。
 - 这会让 `tests/test_ios_shared_data.py` 失败，这是预期的（见团队文档），留给 ios 会话。
 
+### 7.1 两个工具带给页面的卡片（第 4 步定下的）
+
+卡片就是对应接口的返回，页面可以用同一套代码画：
+
+| 工具 | 卡片 `type` | 内容 |
+|---|---|---|
+| `screen_stocks` | `screen` | `POST /api/screen` 的返回（6.3），去掉 `market_status`（重放旧对话时已经过时）和 `elapsed_ms`。选出了股票就存成选股记录，`id` 是记录的 id（可以拿去 `GET /api/screen/runs/{id}/track`）；一只都没选出来时 `id` 是 `null`。 |
+| `get_strategy_signals`（单只） | `signals` | `GET /api/signals` 的返回（6.4），去掉 `elapsed_ms`。 |
+| `get_strategy_signals`（`watchlist: true`） | `signal_overview` | `GET /api/signals/watchlist` 的返回（6.5），去掉 `elapsed_ms`。 |
+
+工具出错（参数不对、取数失败、自选股是空的）时没有卡片，和现有工具一样只有错误文字。
+
+给模型看的是另一份精简的数据（`tools.py` 的 `_screen_stocks`、`_get_strategy_signals`）：选股每只只有代码、名称、价格、涨跌幅和这条规则相关的几列（金额换成亿，列名带单位），加上规则原文、数据时间、局限、说明；信号每个策略只有状态、从哪天开始、最近一次变化、回测和同期买入持有的几个数。两份都带「策略是纪律，不是预测」：卡片在 `disclaimer` 里，模型那份在 `reminder` 里。
+
 ## 8. 测试
 
 - 一律不联网。排行榜接口的解析用录下来的样本（裁到够用的大小，放在 `tests/` 里），照 `tests/` 里现有的做法替换掉 `data/http.py` 的请求。
@@ -541,3 +555,22 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - **用不复权的价格直接比**，没有用复权因子修正：修正要逐只取 K 线（腾讯的复权接口取得密了会被封），一条记录最多 100 只，不值得。分红会让涨幅少算、送转拆股会显示成大跌，`notes` 里写明。
 - **"同一天"按每个市场基准指数的行情日期判断**：记录时和现在是同一个交易日，就不算涨跌（盘中选、收盘后看，也还是同一天）。自选股的记录可能有几个市场，各自判断、各自和自己市场的指数比。
 - **基准**：池本身是指数的用那个指数（沪深300、中证500、科创50……），全部 A 股、科创板、创业板用沪深300 / 科创50 / 创业板指，港股用恒生指数，自选股按市场取沪深300、恒生指数、标普500。
+
+### 第 4 步：助手的工具和提示词
+
+做了什么：`tools.py` 加了 `screen_stocks`（条件选股）和 `get_strategy_signals`（查看策略信号），工具从 14 个变成 16 个；`brain/prompts.py` 的开头一句、「怎么做事」里加三段（什么时候用、怎么转述、让用户看到"策略是纪律，不是预测"和这个项目的结论）、「表达」里提到新卡片，「边界」一节没动；`AGENT_DESCRIPTION` 加上"条件选股和策略信号"；演示模式（`brain/fake.py`）加了"选股""信号"两条固定脚本；重新生成了 `agents/stock-agent.md`（`setup check` 通过，`environments/stock-agent.yaml` 没变）。测试在 `tests/test_tools_screen_signals.py`。
+
+不在我能改的文件里、但跟着改了的：`tests/test_brain_direct.py` 第 104 行，工具个数 14 → 16（只改这一个数）。
+
+测试：`./run.sh test` 548 个通过、1 个失败，失败的是预期中的 `tests/test_ios_shared_data.py::test_ios_shared_data_is_current`——共用数据表里过期的只有 `system_prompt` 和 `tools` 两项（新提示词、两个新工具），没有跑 `ios/shared_data.py export`，留给 ios 会话。`tests/test_ios_fixtures.py` 通过。
+
+定下来的事和理由：
+
+- **助手给的金额条件以亿为单位**，工具里乘 1e8 再交给引擎（接口和页面仍按元）。模型在结果里看到的金额是亿，条件也用亿，不会出现把"100 亿"写成 100 元的错。百分比照旧写百分数。
+- **工具定义里的比较符只列 `>` `>=` `<` `<=`**，`value` 只是一个数：有的服务商只支持 JSON Schema 的一个子集，`value` 写成"数或数组"容易出问题。区间用两个条件表达；模型真给了 `between` 和 `[下限, 上限]`，引擎照样接受（测试核对过）。
+- **`limit` 默认 20、最多 50**（接口最多 100），省 token；网页卡片和记录里就是这些。
+- **助手选出来的也存成选股记录**（和页面默认一样），这样用户之后能在选股页看这批股票后来的涨跌；一只都没有的不存。
+- **股票池、内置选股策略（含参数默认值）、字段的说明都从 `screen.py` 生成**，改了选股的定义，工具说明跟着变；`setup check` 会提醒重新导出。选股工具的说明约 2400 字。
+- **信号给模型的是每个策略的几项状态，不给现成的句子**：看自选股总览时同一句"按「××」"会重复几十遍；怎么说由提示词规定（"按××策略的规则，截至××收盘，现在的状态是……"）。卡片里有完整的句子（`text`）。
+- **自选股是空的时候直接报错**（"自选股里还没有股票；可以给 symbol 查单只股票"），不给一张空卡片。
+- **工具说明和提示词里不出现"推荐""建议买入""目标价""必涨"**（"不是推荐"这种否定说法除外；「边界」里原有的"不要给出……目标价"是禁止的话），测试逐字检查。

@@ -1,9 +1,9 @@
-"""Agent 可调用的工具：行情、K 线、指标、新闻、回测、强化学习实验、自选股。
+"""Agent 可调用的工具：行情、K 线、指标、新闻、回测、强化学习实验、选股、策略信号、自选股。
 
 每个工具返回两份东西：
 - data：给大模型看的精简 JSON（省 token）；
 - card：给网页渲染的卡片描述（行情表、K 线、回测图等）。
-工具全部是只读查询或本地计算，唯一的写操作是维护自选股列表；没有任何下单/交易能力。
+工具全部是只读查询或本地计算，写操作只有维护自选股列表和保存结果（回测、选股记录）；没有任何下单/交易能力。
 """
 
 from __future__ import annotations
@@ -16,7 +16,9 @@ from typing import Callable
 import numpy as np
 
 from . import indicators as ind
+from . import screen as screen_mod
 from .backtest import rl, runner
+from .backtest import signals as signals_mod
 from .backtest.expr import DOC as EXPR_DOC
 from .backtest.strategies import STRATEGIES
 from .data import service as ds
@@ -405,6 +407,137 @@ def _update_watchlist(args: dict, ctx: ToolContext) -> ToolResult:
                       {"type": "quotes", "title": "自选股", "items": [_card_quote(q) for q in quotes]})
 
 
+def _money_unit(market: str) -> str:
+    return {"CN": "亿元", "HK": "亿港元"}.get(market, "亿（本币）")
+
+
+def _yi_to_yuan(v):
+    """助手给的金额条件以亿为单位（和它看到的结果一致），引擎按元比较。"""
+    if isinstance(v, (list, tuple)):
+        return [_yi_to_yuan(x) for x in v]
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return v                                   # 不是数字的交给引擎报错
+    try:
+        return float(v) * 1e8
+    except ValueError:
+        return v
+
+
+def _screen_conditions(items):
+    if not isinstance(items, list):
+        return items or None                       # 空的当没给；不是列表的交给引擎报错
+    out = []
+    for it in items:
+        f = screen_mod.FIELDS.get(str(it.get("field"))) if isinstance(it, dict) else None
+        out.append({**it, "value": _yi_to_yuan(it.get("value"))} if f and f.kind == "money" else it)
+    return out or None
+
+
+def _screen_stocks(args: dict, ctx: ToolContext) -> ToolResult:
+    tech = args.get("tech")
+    if tech is not None and len(str(tech)) > 600:
+        raise ToolError("tech 最多 600 个字符")
+    exclude = args.get("exclude")
+    if exclude is not None and not isinstance(exclude, list):
+        raise ToolError("exclude 应为数组，例如 [\"st\", \"suspended\"]；给 [] 表示什么都不剔除")
+    req = screen_mod.ScreenRequest(
+        universe=_str(args, "universe", max_len=20),
+        preset=_str(args, "preset", required=False, max_len=30) or None,
+        params=args.get("params") if isinstance(args.get("params"), dict) else None,
+        conditions=_screen_conditions(args.get("conditions")),
+        tech=str(tech).strip() if tech else None,
+        sort=args.get("sort") if isinstance(args.get("sort"), dict) else None,
+        limit=_int(args, "limit", 20, 1, 50),
+        exclude=exclude)
+    try:
+        result = screen_mod.run(req, ctx.store.watchlist())
+    except screen_mod.ScreenError as exc:
+        raise ToolError(str(exc)) from None
+    if result["items"]:
+        result["id"] = ctx.store.save_screen_run(result)
+    market = result["universe"]["market"]
+    labels = {c["key"]: f"{c['label']}({_money_unit(market) if c['kind'] == 'money' else c['unit']})"
+              for c in result["columns"]}
+    kinds = {c["key"]: c["kind"] for c in result["columns"]}
+    items = []
+    for it in result["items"]:
+        row = {"symbol": it["symbol"], "name": it["name"], "price": it["price"], "change_pct": it["change_pct"]}
+        for k, v in it["values"].items():
+            row[labels[k]] = round(v / 1e8, 2) if v is not None and kinds[k] == "money" else v
+        if it.get("tech_as_of"):
+            row["tech_as_of"] = it["tech_as_of"]
+        items.append(row)
+    counts = result["counts"]
+    data = {
+        "run_id": result["id"], "title": result["title"],
+        "data_time": result["as_of"] or result["fetched_at"], "intraday": result["intraday"],
+        "market_status": "、".join(f"{m['name']}{m['phase']}" for m in result["market_status"]),
+        "rules": result["rules"],
+        "counts": {"pool": counts["pool"], "excluded": {_EXCLUSION_LABELS.get(k, k): n for k, n in counts["excluded"].items()},
+                   "matched": counts["matched"], "shown": counts["shown"]},
+        "items": items,
+        "limitations": result["limitations"],
+        "notes": result["notes"],
+        "reminder": "这是按写明的规则机械筛出来的结果，不是推荐，也不预测涨跌；转述时说「按××规则筛出来的」，"
+                    "带上数据时间和局限，不要替用户从里面挑「最值得买」的。",
+    }
+    card = {k: v for k, v in result.items() if k not in ("market_status", "elapsed_ms")}
+    return ToolResult(data, card)
+
+
+_EXCLUSION_LABELS = {e["id"]: e["label"] for e in screen_mod.EXCLUSIONS}
+
+
+def _signal_brief(s: dict) -> dict:
+    state = s["state_text"] + (f" {s['position_pct']:g}%" if s["state"] == "partial" else "")
+    ch = s["last_change"]
+    return {"state": state, "since": s["since"] if s["since_known"] else f"至少从 {s['since']}（回测区间开头）",
+            "bars_since": s["bars"], "last_change": f"{ch['date']} {ch['direction_text']}" if ch else None,
+            "changed_on_last_bar": s["changed_on_last_bar"]}
+
+
+def _get_strategy_signals(args: dict, ctx: ToolContext) -> ToolResult:
+    strategy = _str(args, "strategy", required=False, max_len=40) or None
+    params = args.get("params") if isinstance(args.get("params"), dict) else None
+    reminder = ("信号是按写明的规则、用已收盘的日 K 机械算出来的状态，不是买卖建议，也不预测涨跌；策略是纪律，不是预测。"
+                "转述时说「按××策略的规则，现在的状态是……」，带上数据截至哪天，并和同期买入持有的回测比。")
+    try:
+        if args.get("watchlist"):
+            if not strategy:
+                raise ToolError("看自选股总览要指定一个策略（strategy）")
+            watchlist = ctx.store.watchlist()
+            if not watchlist:
+                raise ToolError("自选股里还没有股票；可以给 symbol 查单只股票")
+            res = signals_mod.for_watchlist(watchlist, strategy, params)
+            data = {"strategy": f"{res['strategy']['title']}（{res['strategy']['description']}）",
+                    "items": [{"symbol": i["symbol"], "name": i["name"], "price": i["price"],
+                               "change_pct": i["change_pct"], "as_of_close": i["as_of"], **_signal_brief(i),
+                               **({"tradable": False} if not i["tradable"] else {})} for i in res["items"]],
+                    "counts": res["counts"], "errors": res["errors"], "notes": res["notes"], "reminder": reminder}
+            return ToolResult(data, {k: v for k, v in res.items() if k != "elapsed_ms"})
+        res = signals_mod.for_symbol(_str(args, "symbol"), strategy, params)
+    except signals_mod.SignalError as exc:
+        raise ToolError(str(exc)) from None
+    p = res["period"]
+    data = {
+        "symbol": res["symbol"], "name": res["name"], "as_of_close": res["as_of"], "intraday": res["intraday"],
+        "backtest_period": f"{p['start']} ~ {p['end']}（{p['bars']} 个交易日，默认成本，信号次日开盘成交）",
+        "strategies": [{"name": s["name"], "strategy": f"{s['title']}（{s['description']}）", **_signal_brief(s),
+                        "backtest": {"return_pct": s["backtest"]["total_return_pct"],
+                                     "max_drawdown_pct": s["backtest"]["max_drawdown_pct"],
+                                     "trades": s["backtest"]["trades"], "win_rate_pct": s["backtest"]["win_rate_pct"],
+                                     "exposure_pct": s["backtest"]["exposure_pct"],
+                                     "buy_hold_return_pct": s["backtest"]["buy_hold"]["total_return_pct"],
+                                     "buy_hold_max_drawdown_pct": s["backtest"]["buy_hold"]["max_drawdown_pct"]},
+                        **({"notes": s["notes"]} if s["notes"] else {})} for s in res["strategies"]],
+        "not_signalled": [f"{x['title']}：{x['reason']}" for x in res["skipped"]],
+        "errors": res["errors"], "notes": res["notes"], "reminder": reminder,
+    }
+    if not res["tradable"]:
+        data["tradable"] = False
+    return ToolResult(data, {k: v for k, v in res.items() if k != "elapsed_ms"})
+
+
 # ------------------------------------------------------------------ 工具表 ----
 
 def _strategy_doc() -> str:
@@ -414,6 +547,33 @@ def _strategy_doc() -> str:
                        for p in s.params) or "无参数"
         lines.append(f"- {s.name}（{s.title}）：{s.summary} 参数：{ps}")
     return "\n".join(lines)
+
+
+_POOL_NAMES = {"CN": "A 股的股票池", "HK": "港股主板", "MIXED": "自选股"}
+
+
+def _screen_doc() -> str:
+    pools = "\n".join(f"- {u.id}：{u.name}" + (f"（约 {u.nominal} 只）" if u.nominal else "")
+                       for u in screen_mod.UNIVERSES.values())
+    presets = "\n".join(
+        f"- {p.id}（{p.title}）：{p.summary}参数：" + "，".join(f"{x.name}={x.default:g}（{x.label}）" for x in p.params)
+        + f"。能用在：{'、'.join(_POOL_NAMES[m] for m in p.markets)}" for p in screen_mod.PRESETS.values())
+
+    def names(keys):
+        return "、".join(f"{k}（{screen_mod.FIELDS[k].label}）" for k in keys)
+    everywhere = [k for k, f in screen_mod.FIELDS.items() if {"CN", "HK", "QUOTE"} <= set(f.markets)]
+    cn_only = [k for k, f in screen_mod.FIELDS.items() if f.markets == ("CN",)]
+    quote_only = [k for k, f in screen_mod.FIELDS.items() if f.markets == ("QUOTE",)]
+    money = [k for k, f in screen_mod.FIELDS.items() if f.kind == "money"]
+    return (f"股票池 universe：\n{pools}\n"
+            f"内置选股策略 preset（参数省略的用默认值）：\n{presets}\n"
+            f"可筛字段 field——所有股票池都有：{names(everywhere)}；只有 A 股的股票池有：{names(cn_only)}；"
+            f"{names(quote_only)}要逐只查行情，A 股和港股只查第一段排在前面的 {screen_mod.QUOTE_LIMIT} 只。"
+            f"百分比字段的 value 写百分数（5 表示 5%）；金额字段 {'、'.join(money)} 的 value 以亿为单位"
+            "（A 股亿元、港股亿港元，100 表示 100 亿），和返回结果里的单位一样。"
+            "市盈率亏损时是负数，筛低市盈率要写 pe_ttm > 0 和 pe_ttm < 15 两个条件。\n"
+            "剔除项 exclude：" + "、".join(f"{e['id']}（{e['label']}）" for e in screen_mod.EXCLUSIONS)
+            + "；不给就全部剔除，给 [] 表示都不剔除。")
 
 
 _BT_COMMON_PROPS = {
@@ -557,6 +717,49 @@ TOOLS: list[Tool] = [
              "slippage_pct": _BT_COMMON_PROPS["slippage_pct"],
              "commission_rate_pct": _BT_COMMON_PROPS["commission_rate_pct"]},
           "required": ["symbol"]}, _run_rl_experiment),
+    Tool("screen_stocks", "条件选股",
+         "按写明的规则从一个股票池里筛股票：用内置选股策略（preset），或者自己搭条件（conditions，全部同时满足），"
+         "二选一。返回符合条件的股票、完整的规则、数据时间、这条规则的局限（包括这个项目自己的检验结论）和说明；"
+         "网页上会显示成选股结果表，并存成一条选股记录（之后可以在选股页看这批股票后来的涨跌）。"
+         "数据来自腾讯财经的排行榜快照，盘中会变；只支持 A 股和港股主板（美股没有全市场的数据），自选股可以跨市场。\n"
+         "结果是按规则机械筛出来的，不是推荐：转述时说「按××规则筛出来的」，带上数据时间和局限，"
+         "不要替用户从里面挑「最值得买」的。\n" + _screen_doc() + "\n"
+         "技术条件 tech（可选）：用 run_backtest 里 custom 策略的条件表达式写一个条件，如 close > ma(close, 60)；"
+         f"按最近一根完整的日 K 判断，要逐只取 K 线，只检查排在前面的 {screen_mod.TECH_LIMIT} 只，会慢一些。",
+         {"type": "object", "properties": {
+             "universe": {"type": "string", "enum": list(screen_mod.UNIVERSES), "description": "股票池"},
+             "preset": {"type": "string", "enum": list(screen_mod.PRESETS), "description": "内置选股策略；和 conditions 二选一"},
+             "params": {"type": "object", "description": "内置选股策略的参数，只给要改的"},
+             "conditions": {"type": "array", "description": f"自己搭的条件，全部同时满足，最多 {screen_mod.MAX_CONDITIONS} 个；和 preset 二选一",
+                            "items": {"type": "object", "properties": {
+                                "field": {"type": "string", "enum": list(screen_mod.FIELDS)},
+                                "op": {"type": "string", "enum": [">", ">=", "<", "<="]},
+                                "value": {"type": "number"}},
+                                "required": ["field", "op", "value"]}},
+             "sort": {"type": "object", "description": "自己搭条件时的排序，默认按总市值从高到低；内置选股策略的排序是规则的一部分，不能改",
+                      "properties": {"field": {"type": "string", "enum": list(screen_mod.FIELDS)},
+                                     "direction": {"type": "string", "enum": ["desc", "asc"]}},
+                      "required": ["field"]},
+             "tech": {"type": "string", "description": "可选的技术条件，如 close > ma(close, 60)"},
+             "exclude": {"type": "array", "items": {"type": "string", "enum": screen_mod.EXCLUSION_IDS},
+                         "description": "剔除哪些股票，不给就全部剔除"},
+             "limit": {"type": "integer", "description": "最多列出几只，默认 20，最大 50"}},
+          "required": ["universe"]}, _screen_stocks),
+    Tool("get_strategy_signals", "查看策略信号",
+         "按回测里内置策略的规则，算出一只股票现在处在什么状态（持有 / 空仓 / 部分持有）、从哪天开始、"
+         "最近一根日 K 有没有变化，并附上近 3 年这个策略的回测和同期买入持有的对比；网页上会显示成信号卡片。"
+         "只用已经收盘的日 K，取数、区间、预热和回测页一样，所以和回测结果对得上。\n"
+         "不给 strategy 就看全部能出信号的策略（买入持有、网格交易不出信号，custom 要带 params）；"
+         f"watchlist=true 时看用户自选股在某一个策略下的总览（最多 {signals_mod.WATCHLIST_MAX} 只，要逐只取 K 线，只数多时要等一会儿）。\n"
+         "信号是规则机械算出来的状态，不是买卖建议，也不预测涨跌：转述时说「按××策略的规则，现在的状态是……」，"
+         "带上数据截至哪天，并和同期买入持有比。策略是纪律，不是预测。",
+         {"type": "object", "properties": {
+             "symbol": {"type": "string", "description": _SYMBOL_DESC + "。看自选股总览时不用给"},
+             "strategy": {"type": "string", "enum": [*signals_mod.signal_strategies(), *signals_mod.NEEDS_PARAMS],
+                          "description": "只看一个策略；看自选股总览时必填"},
+             "params": {"type": "object", "description": "策略参数（和 strategy 一起给），省略的用默认值；custom 要给 buy_when、sell_when"},
+             "watchlist": {"type": "boolean", "description": "true：看自选股在这个策略下的总览"}}},
+         _get_strategy_signals),
     Tool("get_watchlist", "查看自选股",
          "返回用户的自选股列表及最新行情。用户说「我的自选 / 我关注的股票」时调用。",
          {"type": "object", "properties": {}}, _get_watchlist),
@@ -593,6 +796,14 @@ def describe_call(name: str, args: dict) -> str:
         preset = rl.PRESETS.get(pid)
         if preset or pid == "custom":
             detail += f"，{preset.title if preset else '自定义奖惩'}"
+    if name == "screen_stocks":
+        u, p = screen_mod.UNIVERSES.get(str(a.get("universe"))), screen_mod.PRESETS.get(str(a.get("preset")))
+        detail = "，".join(x for x in (u.name if u else "", p.title if p else "自定义条件" if a.get("conditions") else "") if x)
+    if name == "get_strategy_signals":
+        if a.get("watchlist"):
+            detail = "自选股"
+        if a.get("strategy") in STRATEGIES:
+            detail += ("，" if detail else "") + STRATEGIES[a["strategy"]].title
     if name == "compare_backtests" and isinstance(a.get("variants"), list):
         detail += f"，{len(a['variants'])} 个方案"
     return f"{title}：{detail[:60]}" if detail else title

@@ -33,7 +33,7 @@ class FakeBrain:
         m = _CODE.search(text)
         if m:
             return m.group(1)
-        runs = re.findall(r"[一-鿿]{2,}", re.sub(r"回测|对比|新闻|行情|分析|帮我|一下|看看|最近|策略|怎么样", " ", text))
+        runs = re.findall(r"[一-鿿]{2,}", re.sub(r"回测|对比|新闻|行情|分析|帮我|一下|看看|最近|策略|信号|怎么样", " ", text))
         for run in runs[:2]:
             for size in (4, 3, 2):                      # 股票简称多为 2~4 个字，从长到短试
                 if len(run) < size:
@@ -66,9 +66,29 @@ class FakeBrain:
     def run_turn(self, conversation: dict, text: str, sink: TurnSink, stop: threading.Event) -> None:
         if not conversation.get("session_id"):
             sink.session("demo-session")
-        symbol = self._symbol(text)
+        screening = "选股" in text or "筛股" in text
+        symbol = "" if screening else self._symbol(text)
         head = "**演示模式**：当前没有连接大模型，下面是固定脚本调用真实工具得到的结果，不是 AI 分析。\n\n"
-        if "对比" in text:
+        if screening:
+            r = self._call(sink, 1, "screen_stocks", {"universe": "hs300", "preset": "value", "limit": 10})
+            if r.is_error:
+                body = f"选股失败：{r.data['error']}"
+            else:
+                d = r.data
+                body = (f"按「{d['title']}」的规则筛了一遍（数据时间 {d['data_time']}）：{d['counts']['pool']} 只里"
+                        f"符合条件的有 {d['counts']['matched']} 只，列表、规则和局限见上方卡片。"
+                        "这是按写明的规则机械筛出来的，不是推荐。策略是纪律，不是预测。")
+        elif "信号" in text:
+            r = self._call(sink, 1, "get_strategy_signals", {"symbol": symbol})
+            if r.is_error:
+                body = f"没有算出信号：{r.data['error']}"
+            else:
+                d = r.data
+                held = sum(1 for x in d["strategies"] if x["state"] != "空仓")
+                body = (f"按 {len(d['strategies'])} 个内置策略的规则，截至 {d['as_of_close']} 收盘，**{d['name']}** "
+                        f"处在持有或部分持有状态的有 {held} 个；各策略的状态、从哪天开始和近 3 年的回测见上方卡片。"
+                        "信号是规则机械算出来的状态，不是买卖建议。策略是纪律，不是预测。")
+        elif "对比" in text:
             r = self._call(sink, 1, "compare_backtests", {"symbols": [symbol], "variants": [
                 {"strategy": "buy_hold"}, {"strategy": "ma_cross"}, {"strategy": "macd"}, {"strategy": "rsi"}]})
             body = "已在同一段时间上对比了 4 个方案，对比表和净值曲线见上方卡片。" if not r.is_error else f"对比失败：{r.data['error']}"

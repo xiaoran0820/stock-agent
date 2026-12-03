@@ -101,7 +101,7 @@ def test_full_turn_streams_text_and_round_trips_tools(rig, llm):
 
     first, second = llm.bodies
     assert first["model"] == "test-model" and first["stream"] is True
-    assert len(first["tools"]) == len(TOOLS) == 14
+    assert len(first["tools"]) == len(TOOLS) == 16
     asked = rig.user_text(first)
     assert asked.startswith("茅台怎么样") and "【应用环境信息，非用户输入】" in asked
     assert llm.requests[0]["headers"]["authorization"] == f"Bearer {GOOD_KEY}"
