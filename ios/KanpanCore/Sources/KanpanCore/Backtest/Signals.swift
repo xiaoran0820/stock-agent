@@ -13,6 +13,7 @@ public struct SignalError: Error, CustomStringConvertible {
 /// 回测摘要用 Runner.simulate。所以「现在的状态」就是回测页上同一只股票、同一组参数、截止到同一天的目标仓位序列的最后一个值。
 ///
 /// - 只用完整的日 K：交易时段（以及午休、开盘前）去掉今天还没走完的那根（DataService.completeBars），结果里 intraday 为真。
+///   收盘以后还要再过一段（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，见 MarketHours.dayBarFinal），今天这根才算数。
 /// - 状态是「收盘后按规则应有的仓位」，不是成交：「转为持有」的日期是出信号的那天，不是买入的那天。
 /// - 区间和回测页的默认一样：最近一根完整日 K 往前 3 年，默认成本和成交方式。
 /// - K 线不够预热的不出信号；网格、买入持有不出信号；自定义条件要带上买卖条件才能算。
@@ -64,12 +65,6 @@ public enum Signals {
         do {
             return try Strategies.normalize(name, params)
         } catch let error as StrategyError {
-            // 整数参数给了无穷大：Python 版的 normalize_params 在 int(float("inf")) 上漏出 OverflowError，信号这里接住了
-            let ints = (Strategies.spec(name)?["params"]?.arrayValue ?? [])
-                .filter { $0["type"]?.stringValue == "int" }.compactMap { $0["name"]?.stringValue }
-            if ints.contains(where: { error.message == "参数 \($0) 不是有效数字" }) {
-                throw SignalError("参数里有不是有效数字的值")
-            }
             throw SignalError(error.message)
         }
     }
@@ -207,7 +202,10 @@ public enum Signals {
 
     static func topNotes(_ prep: Runner.Prepared, _ intraday: Bool, _ asOf: String) -> [String] {
         var notes: [String] = []
-        if intraday { notes.append("今天的日 K 还没走完，不算；下面的状态截至 \(asOf) 收盘，收盘以后才会更新。") }
+        if intraday {
+            notes.append("今天的日 K 还没定下来（交易时段，或者刚收盘、收盘价和成交量还在更新），不算；"
+                         + "下面的状态截至 \(asOf) 收盘，今天这根定下来以后才会更新。")
+        }
         notes += prep.notes
         if !prep.hist.note.isEmpty { notes.append(prep.hist.note) }
         return notes
@@ -332,7 +330,7 @@ public enum Signals {
             }
             items.append(item)
         }
-        if intradayAny { notes.insert("交易时段里今天的日 K 还没走完，不算；状态截至各自上一个交易日收盘。", at: 0) }
+        if intradayAny { notes.insert("今天的日 K 还没定下来（交易时段，或者刚收盘、数据还在更新），不算；状态截至各自上一个交易日收盘。", at: 0) }
         if items.contains(where: { $0["tradable"]?.boolValue == false }) { notes.append("指数不能直接交易，它的信号只作走势参考。") }
         var counts = JSONObject()
         for k in ["hold", "partial", "flat"] { counts[k] = .int(items.filter { $0["state"]?.stringValue == k }.count) }

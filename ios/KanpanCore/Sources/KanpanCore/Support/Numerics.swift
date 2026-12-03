@@ -306,6 +306,51 @@ public enum PD {
         return out
     }
 
+    /// ewm(com=c, min_periods=m).std()：pandas 默认的 adjust=True、ignore_na=False、带偏差修正（bias=False）的
+    /// 指数加权标准差（pandas 的 ewmcov 逐行照抄，x、y 是同一列）。缺失值不算观测，但权重照样衰减；
+    /// 方差是负数（浮点误差）时取 0。和 pandas 3.1 比，相对误差在 1e-15 以内（编译器合成乘加指令的差别），不是逐位一致。
+    public static func ewmStd(_ values: [Double], com: Double, minPeriods: Int) -> [Double] {
+        let n = values.count
+        guard n > 0 else { return [] }
+        let alpha = 1.0 / (1.0 + com)
+        let oldWtFactor = 1.0 - alpha
+        let newWt = 1.0
+        var out = [Double](repeating: .nan, count: n)
+        var mean = values[0]
+        var nobs = mean.isNaN ? 0 : 1
+        var cov = 0.0, sumWt = 1.0, sumWt2 = 1.0, oldWt = 1.0
+        for i in 1..<n {
+            let cur = values[i]
+            let isObservation = !cur.isNaN
+            if isObservation { nobs += 1 }
+            if !mean.isNaN {
+                sumWt *= oldWtFactor
+                sumWt2 *= oldWtFactor * oldWtFactor
+                oldWt *= oldWtFactor
+                if isObservation {
+                    let oldMean = mean
+                    if mean != cur { mean = (oldWt * oldMean + newWt * cur) / (oldWt + newWt) }
+                    cov = (oldWt * (cov + (oldMean - mean) * (oldMean - mean)) + newWt * ((cur - mean) * (cur - mean)))
+                        / (oldWt + newWt)
+                    sumWt += newWt
+                    sumWt2 += newWt * newWt
+                    oldWt += newWt
+                }
+            } else if isObservation {
+                mean = cur
+            }
+            if nobs >= minPeriods {
+                let numerator = sumWt * sumWt
+                let denominator = numerator - sumWt2
+                if denominator > 0 {
+                    let variance = numerator / denominator * cov
+                    out[i] = variance < 0 ? 0 : variance.squareRoot()
+                }
+            }
+        }
+        return out
+    }
+
     // MARK: 其他
 
     /// Series.std(ddof=1)：两遍法（先求平均，再求离差平方和），缺失值不算。

@@ -55,6 +55,33 @@ final class MarketsTests: XCTestCase {
         }
     }
 
+    /// ETF 以行情里今天的涨跌幅为准（涨停价 ÷ 昨收 − 1）；没取到行情时按代码（588 / 589 开头 20%）
+    func testETFLimitsFollowTodaysQuote() throws {
+        let cases = fixture["price_limit_etf"]?.arrayValue ?? []
+        XCTAssertGreaterThan(cases.count, 10)
+        for case_ in cases {
+            let sym = try Symbol.parse(case_["symbol"]!.stringValue!)
+            let today = case_["etf_today_pct"]?.doubleValue
+            XCTAssertEqual(PriceLimits.pct(sym, case_["date"]!.stringValue!, etfTodayPct: today), case_["pct"]?.doubleValue,
+                           "\(sym) \(case_["date"]!) \(String(describing: today))")
+        }
+    }
+
+    /// 今天的日 K 定下来没有、数据还在不在变、选股结果要不要提示"还会变"（含午休，R8）
+    func testDayBarTimingLikePython() {
+        let formatter = ISO8601DateFormatter()
+        let cases = fixture["day_bars"]?.arrayValue ?? []
+        XCTAssertGreaterThan(cases.count, 50)
+        for case_ in cases {
+            let now = formatter.date(from: case_["now"]!.stringValue!)!
+            let market = case_["market"]!.stringValue!
+            let label = "\(market) @ \(case_["now"]!)"
+            XCTAssertEqual(MarketHours.isDayBarFinal(market, now: now), case_["final"]?.boolValue, label)
+            XCTAssertEqual(MarketHours.dayBarPending(market, now: now), case_["pending"]?.boolValue, label)
+            XCTAssertEqual(MarketHours.pricesMoving(market, now: now), case_["moving"]?.boolValue, label)
+        }
+    }
+
     func testMarketStatusAcrossTimeZonesAndDaylightSaving() {
         let formatter = ISO8601DateFormatter()
         for case_ in fixture["market_status"]?.arrayValue ?? [] {

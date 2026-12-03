@@ -34,7 +34,7 @@ final class AIBrainTests: XCTestCase {
             XCTAssertEqual(bodies.count, 2)
             XCTAssertEqual(bodies[0]["model"], "test-model")
             XCTAssertEqual(bodies[0]["stream"], true)
-            XCTAssertEqual(bodies[0]["tools"]?.arrayValue?.count, 14)
+            XCTAssertEqual(bodies[0]["tools"]?.arrayValue?.count, 16)              // 第二阶段加了选股、策略信号两个工具
             let asked = Rig.userText(bodies[0])
             XCTAssertTrue(asked.hasPrefix("茅台怎么样") && asked.contains("【应用环境信息，非用户输入】"), asked)
             XCTAssertEqual(requests[0]["headers"]?["authorization"], .string("Bearer \(FakeLLM.goodKey)"))

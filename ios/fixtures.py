@@ -344,8 +344,9 @@ def backtest_cases() -> dict:
     from stockagent.backtest import expr, runner
     from stockagent.backtest.strategies import STRATEGIES, StrategyError, describe, normalize_params, warmup_bars
     df = offline_frame()
-    d100 = df["date"].iloc[100].date().isoformat()
+    d30, d100, d150, d300 = (df["date"].iloc[i].date().isoformat() for i in (30, 100, 150, 300))
     frame = frame_json(df)
+    big, nines = "1" + "0" * 309, "9" * 310             # 都超过浮点数能表示的范围（约 1.8e308）
     specs = [
         {"strategy": "buy_hold", "start": d100},
         {"strategy": "buy_hold", "start": d100, "initial_capital": 1000},
@@ -374,6 +375,25 @@ def backtest_cases() -> dict:
         {"strategy": "ma_cross", "start": "not-a-date"}, {"strategy": "ma_cross", "slippage_pct": 9},
         {"strategy": "ma_cross", "commission_rate_pct": 5},
         {"strategy": "custom", "params": {"buy_when": "close > ma(close, 0)", "sell_when": "close < 1"}},
+        # A6：超大的数、inf（以前回 500）
+        {"strategy": "custom", "params": {"buy_when": "close > " + nines, "sell_when": "close < 1"}, "start": d100},
+        {"strategy": "ma_cross", "params": {"fast": "inf"}}, {"strategy": "ma_cross", "params": {"slow": "1e999"}},
+        {"strategy": "ma_cross", "params": {"fast": 1e300}},
+        # R6：自定义条件语法错，规整参数时就报
+        {"strategy": "custom", "params": {"buy_when": "close >", "sell_when": "close < 1"}},
+        {"strategy": "custom", "params": {"buy_when": "close > 1", "sell_when": "foo(close) < 1"}},
+        # A7：A 股加仓那天穿了止损 / 移动止损 / 止盈线：之前买的当天卖，当天买的下一个交易日开盘卖
+        {"strategy": "grid", "params": {"step_pct": 3, "levels": 5}, "start": d150, "stop_loss_pct": 3},
+        {"strategy": "grid", "params": {"step_pct": 2, "levels": 8}, "start": d30, "trailing_stop_pct": 4},
+        {"strategy": "grid", "params": {"step_pct": 3, "levels": 5}, "start": d150, "take_profit_pct": 5},
+        # 自有的三个买卖策略
+        {"strategy": "chandelier", "start": d100},
+        {"strategy": "chandelier", "params": {"entry": 20, "atr_period": 10, "atr_mult": 2}, "start": d100,
+         "execution": "close"},
+        {"strategy": "vol_target", "start": d300},
+        {"strategy": "vol_target", "params": {"lookback": 60, "target_vol_pct": 20, "vol_com": 20}, "start": d100},
+        {"strategy": "trend_vote", "start": d300},
+        {"strategy": "trend_vote", "params": {"short": 10, "mid": 30, "long": 60, "need": 3}, "start": d100},
     ]
     backtests = []
     with offline_runner(df):
@@ -401,7 +421,19 @@ def backtest_cases() -> dict:
                          ("custom", {"buy_when": "close > 1"}), ("rsi", {"buy_below": "abc"}), ("rsi", {"buy_below": None}),
                          ("rsi", {"buy_below": True}), ("bollinger", {"k": "1.5", "mode": "BREAKOUT"}),
                          ("grid", {"levels": 20.0, "step_pct": 0.5}), ("buy_hold", {"x": 1}), ("momentum", {"threshold_pct": -50}),
-                         ("ma_cross", {"ma_type": None}), ("kdj", {"buy_below": "inf"})]:
+                         ("ma_cross", {"ma_type": None}), ("kdj", {"buy_below": "inf"}),
+                         # A6
+                         ("ma_cross", {"fast": "inf"}), ("ma_cross", {"fast": "1e999"}), ("ma_cross", {"fast": "nan"}),
+                         ("ma_cross", {"fast": "-inf"}), ("ma_cross", {"fast": 1e300}), ("grid", {"step_pct": "inf"}),
+                         ("custom", {"buy_when": "close > " + nines, "sell_when": "close < 1"}),
+                         # R6：语法错、太长在规整参数时就报
+                         ("custom", {"buy_when": "close >", "sell_when": "close < 1"}),
+                         ("custom", {"buy_when": "close > 1", "sell_when": "close < 1 and " * 50 + "close < 1"}),
+                         ("custom", {"buy_when": "bar > 1", "sell_when": "close < 1"}),
+                         # 自有的三个买卖策略
+                         ("chandelier", {"entry": 20, "atr_mult": "2.5"}), ("chandelier", {"entry": 300}),
+                         ("vol_target", {"lookback": 10}), ("vol_target", {"target_vol_pct": 30.5, "vol_com": 250}),
+                         ("trend_vote", {"need": 4}), ("trend_vote", {"short": 5, "mid": 10, "long": 20})]:
         try:
             out = normalize_params(name, params)
             params_cases.append({"name": name, "params": params, "output": out, "warmup": warmup_bars(name, out),
@@ -431,7 +463,16 @@ def backtest_cases() -> dict:
                  "macd_dif(26, 12) > 0", "cross(1, 2)", "rsi(close) > 1", "ma(1, 5) > 1", "boll_upper(20, close) > 1",
                  "close > None", "(close > 1, close < 2)", "{1: 2}", "close >> 1 > 0", "ma(close, True) > 1",
                  "close > 1 and (close < 2", "close > 1)", "收盘价 > 1", "close > 0x10", "close > 1_000",
-                 "close > 1e1 and close < 1e5", "close > .5", "close > 1j"]:
+                 "close > 1e1 and close < 1e5", "close > .5", "close > 1j",
+                 # A6：几百位的整数、1e999（表达式最长 600 个字符，一个式子里只放一个大数）
+                 "close > " + nines, "close > ma(close, 1e999)", "close > ma(close, 1e300)", "ma(close, " + "9" * 30 + ") > 1",
+                 "ma(close, " + nines + ") > 1", "close > " + big + " * 0", "close > 1 / " + big, "close > " + big + " / 3",
+                 "(" + big + " > 5) and close > 50", "-" + nines + " < close", "abs(-" + nines + ") > close",
+                 "max(" + nines + ", 1) > close", "min(" + nines + ", close) > 50", "close > 0x" + "f" * 300,
+                 "close > 1e999", "close > -1e999", "close * 1e999 > 1", "close > 12345678901234567890",
+                 "ref(close, 1e20) > 1", "close + 9223372036854775807 > 1", "-9223372036854775808 < close",
+                 "abs(-9223372036854775808) > close", "close > 9223372036854775807 * 2 - 9223372036854775807 * 2 + 40",
+                 "cross(close, " + nines + ")", "close > 0 and " + big + " > 1", "not " + big + " or close > 50"]:
         try:
             value = expr.evaluate(text, df)
             expressions.append({"text": text, "bits": "".join("1" if x else "0" for x in value)})
@@ -798,7 +839,13 @@ def ai_cases() -> dict:
              ("run_rl_experiment", {"symbol": "600519", "reward": {"loss_mult": 2}}),
              ("run_rl_experiment", {"symbol": "600519", "preset": "nope"}), ("compare_backtests", {"symbols": ["a"], "variants": [{}, {}]}),
              ("get_watchlist", {}), ("unknown_tool", {"symbol": "x"}), ("get_quotes", None),
-             ("get_stock_news", {"symbol": "x" * 100}), ("update_watchlist", {"add": ["茅台"]})]
+             ("get_stock_news", {"symbol": "x" * 100}), ("update_watchlist", {"add": ["茅台"]}),
+             ("screen_stocks", {"universe": "hs300", "preset": "value"}), ("screen_stocks", {"universe": "a_all"}),
+             ("screen_stocks", {"universe": "watchlist", "preset": "nope"}), ("screen_stocks", {"universe": "zz"}),
+             ("screen_stocks", {}), ("get_strategy_signals", {"symbol": "600519"}),
+             ("get_strategy_signals", {"watchlist": True, "strategy": "macd"}),
+             ("get_strategy_signals", {"watchlist": True, "strategy": "nope"}), ("get_strategy_signals", {"watchlist": True}),
+             ("get_strategy_signals", {"symbol": "00700", "strategy": "chandelier"})]
     described = [{"name": n, "args": a, "text": describe_call(n, a)} for n, a in calls]
     moments = ["2026-12-01T10:30:00+08:00", "2026-12-05T23:45:00+08:00", "2026-12-07T03:10:00+08:00",
                "2026-07-01T21:40:00+08:00", "2026-03-09T22:00:00+08:00"]
@@ -1238,8 +1285,9 @@ class SyntheticSource:
     """选股、信号的数据源：先看这一组的故障，再看阶段 1 录到的返回，最后是合成的排行榜和批量行情。
     记下合成的返回用到了哪些（Swift 测试回放同一份），没有的当作连不上。"""
 
-    def __init__(self, stage1: dict[str, dict], world: ScreenWorld, overrides: dict[str, dict], tweak=None) -> None:
-        self.stage1, self.world, self.overrides, self.tweak = stage1, world, overrides, tweak
+    def __init__(self, stage1: dict[str, dict], world: ScreenWorld, overrides: dict[str, dict], tweak=None,
+                 slicer=None) -> None:
+        self.stage1, self.world, self.overrides, self.tweak, self.slicer = stage1, world, overrides, tweak, slicer
         self.served: dict[str, dict] = {}
         self.missing: list[str] = []
         self.boards: set[tuple[str, str, str]] = set()                 # 翻过页的股票池：(市场, 池, 排序)
@@ -1250,6 +1298,10 @@ class SyntheticSource:
             return self.overrides[key]
         if key in self.stage1:
             return self.stage1[key]
+        if self.slicer is not None:
+            item = self.slicer(url, params)
+            if item is not None:
+                return item
         base = url.split("?")[0]
         for market, rank_url in RANK_URLS.items():
             if base == rank_url:
@@ -1435,7 +1487,10 @@ SCREEN_SCENARIOS: dict[str, dict[str, list[tuple]]] = {
                     _signals("/api/signals", symbol="600519", strategy="custom", params=CUSTOM_SIGNAL),
                     _signals("/api/signals", symbol="AAPL", strategy="rsi", params='{"period": 6}'),
                     _signals("/api/signals", symbol="000300.SH", strategy="ma_trend"),
-                    _signals("/api/signals", symbol="510300", strategy="bollinger", params='{"mode": "breakout"}')],
+                    _signals("/api/signals", symbol="510300", strategy="bollinger", params='{"mode": "breakout"}'),
+                    _signals("/api/signals", symbol="600519", strategy="chandelier"),
+                    _signals("/api/signals", symbol="AAPL", strategy="vol_target"),
+                    _signals("/api/signals", symbol="00700.HK", strategy="trend_vote", params='{"need": 3}')],
         "signals_errors": [_signals("/api/signals", symbol="600519", strategy="grid"),
                            _signals("/api/signals", symbol="600519", strategy="buy_hold"),
                            _signals("/api/signals", symbol="600519", strategy="nope"),
@@ -1449,12 +1504,36 @@ SCREEN_SCENARIOS: dict[str, dict[str, list[tuple]]] = {
                            _signals("/api/signals"), _signals("/api/signals", symbol=""),
                            _signals("/api/signals", symbol="600519", strategy="x" * 41),
                            _signals("/api/signals", symbol="600519", strategy="ma_cross", params="{" + " " * 2000 + "}"),
-                           _signals("/api/signals", symbol="x" * 41)],
+                           _signals("/api/signals", symbol="x" * 41),
+                           # R6：自定义条件语法错，回 400（以前 500）
+                           _signals("/api/signals", symbol="600519", strategy="custom",
+                                    params=json.dumps({"buy_when": "close >", "sell_when": "close < 1"}))],
         "signals_watchlist": [_signals("/api/signals/watchlist", strategy="ma_cross"),
                               _signals("/api/signals/watchlist", strategy="macd", params='{"above_zero": true}'),
                               _signals("/api/signals/watchlist", strategy="grid"),
                               _signals("/api/signals/watchlist", strategy="custom"),
-                              _signals("/api/signals/watchlist"), _signals("/api/signals/watchlist", strategy="")],
+                              _signals("/api/signals/watchlist"), _signals("/api/signals/watchlist", strategy=""),
+                              _signals("/api/signals/watchlist", strategy="chandelier"),
+                              _signals("/api/signals/watchlist", strategy="custom",
+                                       params=json.dumps({"buy_when": "close > 1", "sell_when": "close <"}))],
+        # 选股记录：选股时存下（同一天、同样的请求只存一条），列表、单条、事后跟踪（和记录时同一个交易日：还没有可比的数据）、删除
+        "runs": [("GET", "/api/screen/runs"),
+                 _screen(universe="hs300", preset="value"),
+                 ("GET", "/api/screen/runs/{last_id}"),
+                 ("GET", "/api/screen/runs/{last_id}/track"),
+                 _screen(universe="hs300", preset="value"),
+                 ("GET", "/api/screen/runs"),
+                 _screen(universe="hs300", preset="value", limit=5),
+                 _screen(universe="hk_main", preset="value", save=False),
+                 _screen(universe="a_all", conditions=[{"field": "pe_ttm", "op": ">", "value": 1e6}]),
+                 ("GET", "/api/screen/runs"), ("GET", "/api/screen/runs?limit=1"),
+                 ("GET", "/api/screen/runs?limit=0"), ("GET", "/api/screen/runs?limit=201"),
+                 ("GET", "/api/screen/runs?limit=abc"),
+                 ("DELETE", "/api/screen/runs/{last_id}"),
+                 ("GET", "/api/screen/runs/{last_id}"), ("GET", "/api/screen/runs/{last_id}/track"),
+                 ("DELETE", "/api/screen/runs/{last_id}"),
+                 ("GET", "/api/screen/runs/" + "x" * 41), ("GET", "/api/screen/runs/" + "x" * 41 + "/track"),
+                 ("GET", "/api/screen/runs")],
     },
     # 盘中：股票池是盘中的数据、今天的日 K 还没走完。自选股单独一个场景：前面的场景缓存了单个基准的行情（带时间），
     # 接着查自选股时几个基准都有时间，Python 版取哪个当数据时间要看集合的顺序（每次运行可能不同）
@@ -1478,9 +1557,28 @@ SCREEN_SCENARIOS: dict[str, dict[str, list[tuple]]] = {
     "faults_b": {"pools": [_screen(universe="a_all", preset="value"), _screen(universe="hk_main", preset="value"),
                            _screen(universe="watchlist", preset="value")],
                  "signals": [_signals("/api/signals/watchlist", strategy="ma_cross")]},
+    # 午休（R8）：A 股、港股上午的数，下午还会变，要提示；缓存时间另算
+    "lunch": {"screen": [_screen(universe="a_all", preset="momentum"), _screen(universe="hk_main", preset="value")],
+              "watchlist": [_screen(universe="watchlist", preset="value")]},
+    # 合成的行情（见 synthetic_rules）：科创板的成交量本来就是股；两只同样价格的 ETF，行情里的涨停价一个 20%、一个 10%，
+    # 还有一只没取到行情的科创板 ETF（按代码 20%）。ETF_JUMP 那天按 10% 算是涨停开盘、第二天跌停开盘，按 20% 算都不是
+    "rules": {
+        "star": [("GET", "/api/quotes?symbols=688981"), ("GET", "/api/history?symbol=688981&period=day&count=160"),
+                 ("GET", "/api/history?symbol=688981&period=week&count=160"), ("GET", "/api/minute?symbol=688981"),
+                 ("GET", "/api/indicators?symbol=688981")],
+        "etf": [("GET", "/api/quotes?symbols=159915"), ("GET", "/api/quotes?symbols=159919"),
+                *[("POST", "/api/backtest", {"symbol": c, "strategy": "buy_hold", "start": "2026-10-21"})
+                  for c in ("159915", "159919", "588000")],
+                *[("POST", "/api/backtest", {"symbol": c, "strategy": "buy_hold", "start": "2026-10-09",
+                                             "trailing_stop_pct": 10}) for c in ("159915", "159919", "588000")],
+                ("GET", "/api/history?symbol=159915&period=day&count=160")],
+    },
+    # 不走接口：直接跟踪几条手工记录（TRACK_RECORDS）
+    "track": {},
 }
 
-SCREEN_NOW = {"open": "2026-12-01T10:30:00+08:00", "preopen": "2026-12-01T09:20:00+08:00"}
+SCREEN_NOW = {"open": "2026-12-01T10:30:00+08:00", "preopen": "2026-12-01T09:20:00+08:00",
+              "lunch": "2026-12-01T12:00:00+08:00"}
 WATCH_CODES = "sh600519,sz300750,hk00700,usAAPL,usNVDA"      # 自选股（默认的去掉指数）选股时查的行情
 
 
@@ -1500,8 +1598,8 @@ def _text(key: str, payload, status: int = 200, content_type: str = JSON_TYPE) -
     return key, {"status": status, "content_type": content_type, "text": text}
 
 
-def screen_faults(world: ScreenWorld, name: str) -> tuple[dict[str, dict], object]:
-    """每组的故障：{请求: 返回}，以及改批量行情的函数。"""
+def screen_faults(world: ScreenWorld, name: str, stage1: dict[str, dict]) -> tuple[dict[str, dict], object]:
+    """每组的故障和合成的返回：{请求: 返回}，以及改批量行情的函数。"""
     if name == "preopen":
         def tweak(code, f):
             if code in ("sh600519", "sz300750", "hk00700"):
@@ -1525,6 +1623,8 @@ def screen_faults(world: ScreenWorld, name: str) -> tuple[dict[str, dict], objec
                   {"code": 0, "msg": "ok", "data": {"rank_list": world.hk[400:420], "total": len(world.hk) + 1}}),
             _text(request_key(QUOTE_URL + "sh000300", None), "Service Unavailable", 503, "text/plain"),
         ])
+    elif name == "rules":
+        out.update({k: {kk: vv for kk, vv in v.items() if kk != "key"} for k, v in synthetic_rules(stage1).items()})
     elif name == "faults_b":
         out.update([
             _text(_rank_key("CN", "aStock", "marketValue", 600), "<html>系统维护中</html>", 200, "text/html; charset=UTF-8"),
@@ -1539,14 +1639,241 @@ def screen_faults(world: ScreenWorld, name: str) -> tuple[dict[str, dict], objec
     return {k: {"key": k, **v} for k, v in out.items()}, None
 
 
+RUN_TYPES = {"screen", "screen_track", "backtest"}
+
+
 def normalize_run(value):
-    """选股、信号结果里随真实时间变的：取数时间、耗时。Swift 测试做同样的替换。"""
+    """选股、信号结果里随真实时间变的：取数时间、耗时；存下的记录（选股结果、跟踪、回测、记录列表的一项）的编号
+    （随机的）和存的时间，助手工具返回的 run_id。Swift 测试做同样的替换。"""
     if isinstance(value, dict):
-        return {k: ("<time>" if k == "fetched_at" and isinstance(v, str) else 0 if k == "elapsed_ms" else normalize_run(v))
-                for k, v in value.items()}
+        record = value.get("type") in RUN_TYPES or ("created_at" in value and "universe" in value)
+        out = {}
+        for k, v in value.items():
+            if k == "fetched_at" and isinstance(v, str):
+                out[k] = "<time>"
+            elif k == "elapsed_ms":
+                out[k] = 0
+            elif (k == "run_id" or (record and k == "id")) and isinstance(v, str):
+                out[k] = "<id>"
+            elif record and k == "created_at" and isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = 0
+            else:
+                out[k] = normalize_run(v)
+        return out
     if isinstance(value, list):
         return [normalize_run(v) for v in value]
     return value
+
+
+# ----- 合成的行情：科创板成交量、ETF 涨跌幅（"rules" 这一组）
+STAR_PAIRS = [("sh600519", "sh688981"), ("~600519~", "~688981~"), ('"600519"', '"688981"'), ("贵州茅台", "中芯国际")]
+ETF_BASE = "sh510300"
+ETF_CODES = {"sz159915": ("创业板ETF", 1.2), "sz159919": ("沪深300ETF深", 1.1), "sh588000": ("科创50ETF", None)}
+ETF_JUMP = "2026-10-21"
+KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/"
+RAW_KLINE = KLINE_URL + "kline/kline"
+
+
+def _swap(item: dict, pairs: list[tuple[str, str]]) -> dict:
+    """录到的一个返回换代码和名字（地址、内容一起换）；GBK 的照样存成 base64。"""
+    key = item["key"]
+    for a, b in pairs:
+        key = key.replace(a, b)
+    out = {"key": key, "status": item["status"], "content_type": item["content_type"]}
+    text = base64.b64decode(item["base64"]).decode("gbk") if "base64" in item else item["text"]
+    for a, b in pairs:
+        text = text.replace(a, b)
+    if "base64" in item:
+        out["base64"] = base64.b64encode(text.encode("gbk")).decode()
+    else:
+        out["text"] = text
+    return out
+
+
+def _etf_jump(item: dict, code: str) -> dict:
+    """ETF_JUMP 那天开盘、收盘都比前一天收盘高 12%，第二天开盘跌 13%、收盘跌 14%（不复权和前复权两页一样改：
+    510300 从 2026-01-19 起两页的价相同）。按 10% 算这两天是涨停开盘、跌停开盘，按 20% 算都不是。"""
+    page = json.loads(item["text"])
+    node = page["data"][code]
+    rows = node["qfqday"] if "qfqday" in node else node["day"]
+    i = next(k for k, r in enumerate(rows) if r[0] == ETF_JUMP)
+    c0 = float(rows[i - 1][2])
+    up = f"{c0 * 1.12:.3f}"
+    rows[i][1:5] = [up, up, up, f"{c0 * 1.07:.3f}"]                   # 开、收、高、低
+    c1 = float(up)
+    rows[i + 1][1:5] = [f"{c1 * 0.87:.3f}", f"{c1 * 0.86:.3f}", f"{c1 * 0.88:.3f}", f"{c1 * 0.85:.3f}"]
+    return {**item, "text": json.dumps(page, ensure_ascii=False, separators=(",", ":"))}
+
+
+def synthetic_rules(stage1: dict[str, dict]) -> dict[str, dict]:
+    """科创板（成交量本来就是股）和 ETF（涨跌幅看行情）的合成返回：从阶段 1 录到的茅台、沪深300ETF 改出来。"""
+    out: dict[str, dict] = {}
+    for key, item in stage1.items():                       # 茅台的单只行情、日 K 各页、分时 → 中芯国际
+        if key == QUOTE_URL + "sh600519" or "param=sh600519," in key or key.endswith("code=sh600519"):
+            new = _swap(item, STAR_PAIRS)
+            out[new["key"]] = new
+    base = [stage1[QUOTE_URL + ETF_BASE], stage1[RAW_KLINE + "?param=sh510300,day,,,2000"],
+            stage1[KLINE_URL + "fqkline/get?param=sh510300,day,,,800,qfq"]]
+    for code, (name, limit) in ETF_CODES.items():
+        pairs = [(ETF_BASE, code), ("~510300~", f"~{code[2:]}~"), ('"510300"', f'"{code[2:]}"'),
+                 ("沪深300ETF华泰柏瑞", name)]
+        quote, raw, qfq = (_swap(x, pairs) for x in base)
+        for page in (raw, qfq):
+            page = _etf_jump(page, code)
+            out[page["key"]] = page
+        if limit is None:                                    # 行情没取到：按代码判断（588 开头 20%）
+            text = 'v_pv_none_match="1";\n'
+        else:
+            var, f = _quote_body(base64.b64decode(quote["base64"]).decode("gbk").strip())
+            prev = float(f[4])
+            f[47], f[48] = f"{prev * limit:.3f}", f"{prev * (2 - limit):.3f}"     # 涨停价、跌停价
+            text = _quote_line(var, f) + "\n"
+        out[quote["key"]] = {**quote, "base64": base64.b64encode(text.encode("gbk")).decode()}
+    return out
+
+
+# ----- 事后跟踪（"track" 这一组）
+class KlineSlicer:
+    """除权核对取的不复权日 K（kline/kline?param=代码,day,,,根数）：从录到的 2000 根那页切最后几根，和真实接口一样。
+    extra 是手工造的页：只切，不给 2000 根那页（取复权数据时就取不到）。"""
+
+    def __init__(self, stage1: dict[str, dict], extra: dict[str, dict] | None = None) -> None:
+        prefix = RAW_KLINE + "?param="
+        self.pages = {key[len(prefix):].split(",")[0]: item for key, item in stage1.items()
+                      if key.startswith(prefix) and key.endswith(",day,,,2000")}
+        self.pages.update(extra or {})
+
+    def __call__(self, url: str, params: dict | None) -> dict | None:
+        parts = str((params or {}).get("param", "")).split(",")
+        if url != RAW_KLINE or len(parts) != 5 or parts[1:4] != ["day", "", ""] or parts[0] not in self.pages:
+            return None
+        count = int(parts[4])
+        if count >= 2000:
+            return None
+        item = self.pages[parts[0]]
+        page = json.loads(item["text"])
+        node = page["data"].get(parts[0]) or next(iter(page["data"].values()))
+        node["day"] = node["day"][-count:]
+        return {"status": item["status"], "content_type": item["content_type"],
+                "text": json.dumps(page, ensure_ascii=False, separators=(",", ":"))}
+
+
+def track_pages(stage1: dict[str, dict]) -> dict[str, dict]:
+    """hk00005：腾讯的日 K 改个代码，2026-09-02 加一条派息。只有除权核对那一页，取不到复权数据（不算进平均）。"""
+    item = stage1[RAW_KLINE + "?param=hk00700,day,,,2000"]
+    page = json.loads(item["text"].replace("hk00700", "hk00005").replace("腾讯控股", "汇丰控股"))
+    row = next(r for r in page["data"]["hk00005"]["day"] if r[0] >= "2026-09-02")
+    info = {"cqr": row[0], "FHcontent": "第二次中期息0.1美元", "HGcontent": "", "paixiri": "", "hgcgContent": "",
+            "ggContent": ""}
+    row[6:] = [info]
+    return {"hk00005": {**item, "text": json.dumps(page, ensure_ascii=False, separators=(",", ":"))}}
+
+
+@contextlib.contextmanager
+def frozen_today(moment: datetime):
+    """tencent.corporate_actions 按 date.today()（本机日期）算取几根：冻结成那一刻的本机日期。Swift 版用 clock 和本机时区，
+    算出同一天（阶段 1 录制的时刻是 UTC 中午，时区在 -12 到 +11 之间的机器上都是同一天）。"""
+    from stockagent.data import tencent
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return moment.astimezone().date()
+    saved = tencent.date
+    tencent.date = Today
+    try:
+        yield
+    finally:
+        tencent.date = saved
+
+
+TRACK_BENCH = {"CN": ("000300.SH", "沪深300"), "HK": ("HSI.HK", "恒生指数"), "US": ("INX.US", "标普500")}
+CURRENCIES = {"CN": "CNY", "HK": "HKD", "US": "USD"}
+
+
+def _track_bench(market: str, price: float, time: str) -> dict:
+    return {"symbol": TRACK_BENCH[market][0], "name": TRACK_BENCH[market][1], "price": price, "time": time}
+
+
+def _track_item(symbol: str, name: str, market: str, price: float) -> dict:
+    return {"symbol": symbol, "name": name, "market": market, "currency": CURRENCIES[market], "price": price}
+
+
+# 直接跟踪的几条手工记录（不走选股：记录要在几个月以前，才有除权除息和可比的涨跌）。现在的行情是阶段 1 录到的。
+# 第一条：A 股有除权的（茅台 2026-06-26 派息，按复权算）、没有的（ETF）、核对不了的（招商银行没录到日 K）；
+# 港股和记录时同一天（不可比）；美股苹果 11-12 派息，还有一只取不到价的。第二条：港股有除权、取不到复权数据的（汇丰）。
+TRACK_RECORDS = [
+    {"id": "track-mixed", "title": "合成的记录：三个市场", "created_at": None, "as_of": "2026-06-01T15:00:03+08:00",
+     "fetched_at": "2026-06-01T16:30:00+08:00",
+     "benchmarks": {"CN": _track_bench("CN", 3850.5, "2026-06-01T15:00:03+08:00"),
+                    "HK": _track_bench("HK", 25500.0, "2026-12-01T16:08:24+08:00"),
+                    "US": _track_bench("US", 6400.25, "2026-09-01T16:00:00-04:00")},
+     "items": [_track_item("600519.SH", "贵州茅台", "CN", 1420.0), _track_item("510300.SH", "沪深300ETF", "CN", 3.95),
+               _track_item("600036.SH", "招商银行", "CN", 42.1), _track_item("00700.HK", "腾讯控股", "HK", 380.0),
+               _track_item("AAPL.US", "苹果", "US", 230.5), _track_item("ZZZZZZ.US", "取不到", "US", 12.0)]},
+    {"id": "track-hk", "title": "合成的记录：港股", "created_at": None, "as_of": "2026-06-01T16:10:00+08:00",
+     "fetched_at": "2026-06-01T16:30:00+08:00",
+     "benchmarks": {"HK": _track_bench("HK", 23800.0, "2026-06-01T16:10:00+08:00")},
+     "items": [_track_item("00700.HK", "腾讯控股", "HK", 470.0), _track_item("00005.HK", "汇丰控股", "HK", 98.0)]},
+    {"id": "track-no-bench", "title": "合成的记录：没有基准", "created_at": None, "as_of": None,
+     "fetched_at": "2026-11-20T10:00:00+08:00", "benchmarks": {},
+     "items": [_track_item("510300.SH", "沪深300ETF", "CN", 4.3)]},
+    {"id": "track-empty", "title": None, "created_at": None, "fetched_at": "not-a-date", "items": [], "benchmarks": None},
+]
+
+# 选股记录的去重键（同一个数据日期、同样的请求算一条）：键里的摘要是 JSON 的 SHA-1，两边要逐字一致
+RECORD_KEY_CASES = [
+    {"universe": {"id": "hs300", "name": "沪深300"}, "preset": {"id": "value", "title": "低估值"}, "conditions": None,
+     "sort": {"field": "pe_ttm", "direction": "asc"}, "tech": None, "exclude": ["st", "suspended"], "limit": 30,
+     "as_of": "2026-12-01T15:00:03+08:00", "fetched_at": "2026-12-01T21:13:19+09:00"},
+    {"universe": {"id": "a_all"}, "preset": None,
+     "conditions": [{"field": "market_cap", "op": ">=", "value": 1.5e12, "text": "总市值 ≥ 15000 亿元"},
+                    {"field": "pe_ttm", "op": "between", "value": [0, 20.5]}],
+     "sort": None, "tech": "收盘价 > ma(close, 20)", "exclude": [], "limit": 5, "as_of": None,
+     "fetched_at": "2026-11-30T10:00:00+08:00"},
+    {"universe": None, "as_of": "", "fetched_at": None, "limit": 7, "tech": "close > 1e-7 and close < 1e22"},
+]
+
+# 助手的选股、策略信号工具（"closed" 这一组的数据）
+SCREEN_TOOL_CALLS = [
+    ("screen_stocks", {"universe": "hs300", "preset": "value"}),
+    ("screen_stocks", {"universe": "a_all", "conditions": [{"field": "market_cap", "op": ">=", "value": 15000}],
+                       "tech": "close > ma(close, 20)", "limit": 5}),
+    ("screen_stocks", {"universe": "a_all", "conditions": [{"field": "amount", "op": "between", "value": [10, "50"]}],
+                       "sort": {"field": "amount", "direction": "desc"}, "exclude": ["st", "bj"], "limit": 8}),
+    ("screen_stocks", {"universe": "hk_main", "preset": "small_cap", "params": {"cap_max_yi": 20}, "limit": 3}),
+    ("screen_stocks", {"universe": "watchlist", "preset": "momentum"}),
+    ("screen_stocks", {"universe": "watchlist", "preset": "value", "limit": 3}),
+    ("screen_stocks", {"universe": "hs300", "preset": "value"}),
+    ("screen_stocks", {"universe": "hs300", "preset": "value", "exclude": "st"}),
+    ("screen_stocks", {"universe": "hs300", "preset": "value", "tech": "x" * 601}),
+    ("screen_stocks", {"universe": "zz", "preset": "value"}), ("screen_stocks", {}),
+    ("screen_stocks", {"universe": "hs300", "preset": "value", "limit": 99}),
+    ("screen_stocks", {"universe": "hs300", "conditions": "pe < 10"}),
+    ("get_strategy_signals", {"symbol": "600519"}),
+    ("get_strategy_signals", {"symbol": "00700.HK", "strategy": "macd", "params": {"above_zero": True}}),
+    ("get_strategy_signals", {"symbol": "AAPL", "strategy": "chandelier"}),
+    ("get_strategy_signals", {"watchlist": True, "strategy": "ma_cross"}),
+    ("get_strategy_signals", {"watchlist": True}),
+    ("get_strategy_signals", {"symbol": "600519", "strategy": "grid"}),
+    ("get_strategy_signals", {"symbol": "600519", "strategy": "custom",
+                              "params": {"buy_when": "close >", "sell_when": "close < 1"}}),
+    ("get_strategy_signals", {}),
+]
+
+
+def run_screen_tools(calls: list[tuple]) -> list[dict]:
+    """助手的选股、策略信号工具：同一个对话（前面存的选股记录后面看得到），每次调用前清掉缓存，Swift 那边也是。"""
+    from stockagent import tools
+    from stockagent.store import Store
+    ctx = tools.ToolContext(Store(":memory:"))
+    out = []
+    for name, args in calls:
+        fresh_state()
+        r = tools.execute(name, args, ctx)
+        out.append({"name": name, "args": args, "data": normalize_run(clean(r.data)),
+                    "card": normalize_run(clean(r.card)), "is_error": r.is_error, "text_length": len(r.text())})
+    return out
 
 
 def screen_cases() -> tuple[dict, dict]:
@@ -1559,14 +1886,29 @@ def screen_cases() -> tuple[dict, dict]:
     sets_exp: dict[str, dict] = {}
     for name, scenarios in SCREEN_SCENARIOS.items():
         now = SCREEN_NOW.get(name, recording["now"])
-        overrides, tweak = screen_faults(world, name)
-        source = SyntheticSource(stage1, world, overrides, tweak)
-        results, missing = {}, {}
-        with network(source), no_waiting(), FrozenClock(datetime.fromisoformat(now)).active():
+        overrides, tweak = screen_faults(world, name, stage1)
+        slicer = KlineSlicer(stage1, track_pages(stage1)) if name == "track" else None
+        source = SyntheticSource(stage1, world, overrides, tweak, slicer)
+        results, missing, extra = {}, {}, {}
+        moment = datetime.fromisoformat(now)
+        with network(source), no_waiting(), FrozenClock(moment).active(), frozen_today(moment):
             for scenario, steps in scenarios.items():
                 source.missing = []
                 results[scenario] = run_scenarios({scenario: steps}, normalize_run)[scenario]
                 missing[scenario] = sorted(set(source.missing))
+            if name == "closed":
+                source.missing = []
+                extra["tools"] = run_screen_tools(SCREEN_TOOL_CALLS)
+                missing["tools"] = sorted(set(source.missing))
+            if name == "track":
+                from stockagent import screen
+                source.missing = []
+                cases = []
+                for record in TRACK_RECORDS:
+                    fresh_state()
+                    cases.append({"record": record, "result": normalize_run(clean(screen.track(record)))})
+                extra["cases"] = cases
+                missing["cases"] = sorted(set(source.missing))
         # 这一组的故障全部录下（有的请求出错早的话 Python 版取不到，录不录不该看运气）；改过的批量行情也只属于这一组
         own = [overrides[k] for k in sorted(overrides)]
         keys = []
@@ -1579,10 +1921,12 @@ def screen_cases() -> tuple[dict, dict]:
                 pool.setdefault(key, item)
                 keys.append(key)
         sets_rec[name] = {"now": now, "keys": keys, "overrides": own}
-        sets_exp[name] = {"now": now, "scenarios": results, "missing_requests": missing}
+        sets_exp[name] = {"now": now, "scenarios": results, "missing_requests": missing, **extra}
     synthetic = {"_comment": "合成的数据源返回（ios/fixtures.py 按固定种子生成，不联网），见那里「选股和策略信号」一节",
                  "seed": SCREEN_SEED, "responses": [pool[k] for k in sorted(pool)], "sets": sets_rec}
-    return synthetic, {"sets": sets_exp}
+    from stockagent import screen
+    keys = [{"result": r, "key": screen.record_key(r)} for r in RECORD_KEY_CASES]
+    return synthetic, {"sets": sets_exp, "record_keys": keys}
 
 
 # ------------------------------------------------------- 不联网的计算素材 ----
@@ -1654,13 +1998,16 @@ def numerics_cases() -> dict:
 
 
 def markets_cases() -> dict:
-    from stockagent.markets import (CN_TZ, US_TZ, SymbolError, default_rules, from_tencent, market_status,
-                                    parse_symbol, price_limit_pct, round_price)
+    from stockagent.markets import (CN_TZ, US_TZ, SymbolError, day_bar_final, day_bar_pending, default_rules,
+                                    from_tencent, market_status, parse_symbol, price_limit_pct, prices_moving,
+                                    round_price)
     texts = ["600519", "sh600519", "600519.SS", "000001", "300750.sz", "920819", "430047", "688981", "510300",
              "159915", "700", "00700.HK", "hk00005", "9988.hk", "AAPL", "aapl.us", "usNVDA.OQ", "BABA.N", "BRK.B",
              "BRK.B.N", "USB", "000300.SH", "HSI.HK", "us.DJI", "899050.BJ", "HSTECH.HK", " 600519 ", "sz000001",
              "bj920819", "hkHSI", "SPY.AM", "TCEHY.PS", "brk-b", "500", "12345", "", "贵州茅台", "1234567",
-             "A" * 30, "600519.XX.YY", "$$$", "700000", "100000", "us", "usb", "9AAPL"]
+             "A" * 30, "600519.XX.YY", "$$$", "700000", "100000", "us", "usb", "9AAPL",
+             # A16："HK" 后面跟字母的只认恒生系列指数，其余是不带后缀的美股代码
+             "HKIT", "HKXCY", "hkit", "HKHSI", "HKHSCEI", "HKHSTECH", "HKHSCCI", "HK700", "HKIT.US"]
     parsed = []
     for t in texts:
         try:
@@ -1682,6 +2029,16 @@ def markets_cases() -> dict:
                     ("000300.SH", "2024-01-02"), ("AAPL", "2024-01-02"), ("510300", "2024-01-02"),
                     ("00700", "2024-01-02")]:
         limits.append({"symbol": code, "date": d, "pct": price_limit_pct(parse_symbol(code), date.fromisoformat(d))})
+    # ETF 以行情里今天的涨跌幅为准（etf_today_pct，涨停价 ÷ 昨收 − 1）；None 是没取到行情，按代码（588 / 589 开头 20%）
+    etf_limits = []
+    for code, d, today in [("159915", "2020-08-21", 0.2), ("159915", "2020-08-24", 0.2), ("159781", "2024-10-09", 0.2),
+                           ("159919", "2024-10-09", 0.0999), ("159995", "2024-10-09", 0.0996),
+                           ("588000", "2024-10-18", 0.1997), ("589360", "2026-12-03", 0.1994), ("588000", "2024-10-18", 0.1),
+                           ("510300", "2024-09-30", 0.1), ("600519", "2024-09-30", 0.2), ("300750", "2024-09-30", 0.1),
+                           ("588000", "2024-10-18", None), ("589360", "2019-01-02", None), ("159915", "2024-10-09", None),
+                           ("510300", "2024-10-09", None), ("159915", "2024-10-09", 0.1501), ("159915", "2024-10-09", 0.15)]:
+        etf_limits.append({"symbol": code, "date": d, "etf_today_pct": today,
+                           "pct": price_limit_pct(parse_symbol(code), date.fromisoformat(d), today)})
     rounding = [{"x": x, "digits": dg, "output": round_price(x, dg)}
                 for x in (2.52 * 1.1, 1.05 * 1.1, 10.005, 3.3333, 2.675, 0.5049999, 7.7 * 0.9)
                 for dg in (2, 3)]
@@ -1699,8 +2056,17 @@ def markets_cases() -> dict:
     for moment in moments:
         for market in ("CN", "HK", "US"):
             status.append({"now": moment.isoformat(), "market": market, "status": market_status(market, moment)})
-    return {"parse": parsed, "from_tencent": tencent, "price_limit": limits, "round_price": rounding,
-            "rules": rules, "market_status": status}
+    # 今天的日 K 定下来没有（DAY_BAR_FINAL）、数据还在不在变、选股结果要不要提示"还会变"（含午休）
+    day_bars = []
+    bar_moments = moments + [datetime(2026, 11, 18, h, m, tzinfo=CN_TZ)
+                             for h, m in ((9, 29), (11, 45), (12, 59), (15, 34), (15, 35), (16, 19), (16, 20))]
+    bar_moments += [datetime(2026, 11, 18, h, m, tzinfo=US_TZ) for h, m in ((9, 29), (16, 19), (16, 20))]
+    for moment in bar_moments:
+        for market in ("CN", "HK", "US"):
+            day_bars.append({"now": moment.isoformat(), "market": market, "final": day_bar_final(market, moment),
+                             "pending": day_bar_pending(market, moment), "moving": prices_moving(market, moment)})
+    return {"parse": parsed, "from_tencent": tencent, "price_limit": limits, "price_limit_etf": etf_limits,
+            "round_price": rounding, "rules": rules, "market_status": status, "day_bars": day_bars}
 
 
 def _synthetic(events, n=600, decimals=3, seed=1, start_price=40.0, drift=0.0003):

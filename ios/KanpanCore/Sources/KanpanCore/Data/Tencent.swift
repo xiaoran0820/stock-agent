@@ -95,6 +95,16 @@ public final class Tencent {
                       a / 3600, (a % 3600) / 60)
     }
 
+    /// 行情、日 K、分时里的成交量换成"股"要乘的数。
+    ///
+    /// A 股多数是"手"（×100），科创板（688 / 689）本来就是"股"：2026-12-03 拿新浪的日线（2022-09 起逐日）
+    /// 和周线（上市起逐周）核对过金山办公、中芯国际、九号公司、天合光能，上市以来一直是股，当天的行情和分时也是
+    /// （成交额 ÷ 成交量 ≈ 价格）。港股、美股是股。排行榜接口另算：科创板在那里也是手（见 parseRankRow）。
+    static func volumeMult(_ sym: Symbol) -> Double {
+        guard sym.market == "CN" else { return 1.0 }
+        return sym.code.hasPrefix("688") || sym.code.hasPrefix("689") ? 1.0 : 100.0
+    }
+
     func parseQuote(_ variable: String, _ body: String) -> JSONObject? {
         let f = body.components(separatedBy: "~")
         guard f.count >= 40 else { return nil }
@@ -133,7 +143,7 @@ public final class Tencent {
             let vol = num(36), amt = num(37)
             let lu = num(47), ld = num(48)
             q["currency"] = "CNY"
-            q["volume"] = JSON(vol.map { $0 * 100 })                // 手 -> 股
+            q["volume"] = JSON(vol.map { $0 * Self.volumeMult(sym) })   // 统一成股（科创板本来就是股）
             q["amount"] = JSON(amt.map { $0 * 1e4 })                // 万元 -> 元
             q["turnover_pct"] = JSON(nz(38))
             q["pe_ttm"] = JSON(nz(39))
@@ -267,7 +277,7 @@ public final class Tencent {
             rawRows = wanted
             exhausted = false
         }
-        let volMult = sym.market == "CN" ? 100.0 : 1.0
+        let volMult = Self.volumeMult(sym)
         var bars = DailyBars()
         bars.exhausted = exhausted
         for r in rawRows {
@@ -280,12 +290,8 @@ public final class Tencent {
             bars.raw.append([o, h, l, c])
             bars.volume.append(v)
             if r.count > 6, case let .object(info) = r[6] {
-                let text = ["FHcontent", "hgcgContent", "ggContent"].map { key -> String in
-                    let value = info[key] ?? .null
-                    return Py.strip(Py.falsy(value) ? "" : Py.str(value))
-                }.joined(separator: " ")
-                let trimmed = Py.strip(text)
-                if !trimmed.isEmpty { bars.events[day] = trimmed }
+                let text = Self.actionText(info)
+                if !text.isEmpty { bars.events[day] = text }
             }
         }
         if sym.kind != "index" && !bars.dates.isEmpty {
@@ -309,6 +315,36 @@ public final class Tencent {
             if !fqMap.isEmpty { bars.vendor = bars.dates.map { fqMap[$0] } }
         }
         return bars
+    }
+
+    /// 日 K 上的除权标注里算数的几项：分红送转、拆股合股、配股；回购（HGcontent）不改价格，不算
+    static let actionKeys = ["FHcontent", "hgcgContent", "ggContent"]
+
+    static func actionText(_ info: JSONObject) -> String {
+        Py.strip(actionKeys.map { key -> String in
+            let value = info[key] ?? .null
+            return Py.strip(Py.falsy(value) ? "" : Py.str(value))
+        }.joined(separator: " "))
+    }
+
+    /// start 以后（不含 start 那天）不复权日 K 上标注的除权除息：分红、送转、拆股合股、配股。对应 Python 版
+    /// tencent.corporate_actions。
+    ///
+    /// 只用不复权的 K 线接口（复权接口取得密了会被封，这个不会），取一页，页长按需要的天数算（自然日数不会少于交易日数）；
+    /// today 是本机的日期（Python 版用 date.today()）。标注的样子：A 股「10派25.2元转8股」，港股「末期息1.2港元」
+    /// 「每1股拆分成5股」，美股「每股分配0.01美元」。
+    func corporateActions(_ sym: Symbol, start: Day, today: Day) async throws -> [JSONObject] {
+        let count = min(Self.rawPage, max(10, (today - start) + 10))
+        let rows = try await klinePage("kline/kline", try await klineCode(sym), nil, count, nil)
+        var out: [JSONObject] = []
+        for row in rows {
+            guard case let .array(r) = row, r.count > 6, case let .object(info) = r[6] else { continue }
+            let day = Py.str(r[0])
+            guard day > start.iso else { continue }
+            let text = Self.actionText(info)
+            if !text.isEmpty { out.append(["date": .string(day), "text": .string(text)]) }
+        }
+        return out
     }
 
     // MARK: - 搜索
@@ -403,7 +439,7 @@ public final class Tencent {
         let node = data["data"]?[code] ?? .null
         let inner = node["data"].flatMap { Py.falsy($0) ? nil : $0 } ?? .object([:])
         let rows = inner["data"].flatMap { Py.falsy($0) ? nil : $0 }?.arrayValue ?? []
-        let volMult = sym.market == "CN" ? 100.0 : 1.0
+        let volMult = Self.volumeMult(sym)
         var points: [JSON] = []
         for line in rows {
             let seg = Py.str(line).components(separatedBy: " ")

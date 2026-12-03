@@ -29,9 +29,9 @@ public struct ToolContext {
     let backtest: BacktestData
 }
 
-/// Agent 可调用的工具：行情、K 线、指标、新闻、回测、强化学习实验、自选股。对应 Python 版 stockagent/tools.py。
+/// Agent 可调用的工具：行情、K 线、指标、新闻、回测、强化学习实验、选股、策略信号、自选股。对应 Python 版 stockagent/tools.py。
 /// 工具的名字、说明和参数定义来自共用数据表（Python 版导出），这里实现处理函数。
-/// 工具全部是只读查询或本地计算，唯一的写操作是维护自选股列表；没有任何下单 / 交易能力。
+/// 工具全部是只读查询或本地计算，写操作只有维护自选股列表和保存结果（回测、选股记录）；没有任何下单 / 交易能力。
 enum Tools {
     /// 给模型的工具定义：name、title、description、input_schema
     static let definitions: [JSON] = Shared.data["tools"]?.arrayValue ?? []
@@ -172,6 +172,8 @@ enum Tools {
         case "compare_backtests": return try await compareBacktests(a, ctx)
         case "optimize_strategy": return try await optimizeStrategy(a, ctx)
         case "run_rl_experiment": return try await runRL(a, ctx)
+        case "screen_stocks": return try await screenStocks(a, ctx)
+        case "get_strategy_signals": return try await strategySignals(a, ctx)
         case "get_watchlist": return try await getWatchlist(ctx)
         case "update_watchlist": return try await updateWatchlist(a, ctx)
         default: throw ToolError("没有名为 \(name) 的工具")
@@ -443,6 +445,188 @@ enum Tools {
                                               "train_return_pct": result["vote"]?["train"]?["total_return_pct"] ?? .null]])
     }
 
+    // MARK: 选股、策略信号
+
+    static func moneyUnit(_ market: String) -> String {
+        ["CN": "亿元", "HK": "亿港元"][market] ?? "亿（本币）"
+    }
+
+    /// 助手给的金额条件以亿为单位（和它看到的结果一致），引擎按元比较。不是数字的原样交给引擎报错。
+    static func yiToYuan(_ v: JSON) -> JSON {
+        switch v {
+        case let .array(items): return .array(items.map(yiToYuan))
+        case .int, .double, .string:
+            guard let x = Py.float(v) else { return v }
+            return .double(x * 1e8)
+        default: return v
+        }
+    }
+
+    static func screenConditions(_ items: JSON?) -> JSON? {
+        guard let items, case let .array(list) = items else {
+            return items.flatMap { Py.falsy($0) ? nil : $0 }          // 空的当没给；不是列表的交给引擎报错
+        }
+        let out: [JSON] = list.map { item in
+            guard case var .object(it) = item, Screen.fieldByKey[Py.str(it["field"] ?? .null)]?.kind == "money" else {
+                return item
+            }
+            it["value"] = yiToYuan(it["value"] ?? .null)
+            return .object(it)
+        }
+        return out.isEmpty ? nil : .array(out)
+    }
+
+    static let screenReminder = "这是按写明的规则机械筛出来的结果，不是推荐，也不预测涨跌；转述时说「按××规则筛出来的」，"
+        + "带上数据时间和局限，不要替用户从里面挑「最值得买」的。"
+
+    static func screenStocks(_ a: JSONObject, _ ctx: ToolContext) async throws -> ToolResult {
+        let tech = present(a["tech"])
+        if let tech, Py.len(Py.str(tech)) > 600 { throw ToolError("tech 最多 600 个字符") }
+        let exclude = present(a["exclude"])
+        if let exclude, exclude.arrayValue == nil {
+            throw ToolError("exclude 应为数组，例如 [\"st\", \"suspended\"]；给 [] 表示什么都不剔除")
+        }
+        var req = ScreenRequest(universe: try str(a, "universe", maxLength: 20))
+        let preset = try str(a, "preset", required: false, maxLength: 30)
+        req.preset = preset.isEmpty ? nil : preset
+        req.params = a["params"]?.objectValue
+        req.conditions = screenConditions(a["conditions"])
+        req.tech = tech.flatMap { Py.falsy($0) ? nil : Py.strip(Py.str($0)) }
+        req.sort = a["sort"]?.objectValue.map(JSON.object)
+        req.limit = try int(a, "limit", 20, 1, 50)
+        req.exclude = exclude
+        var result: JSONObject
+        do {
+            result = try await Screen.run(req, watchlist: try ctx.store.watchlist(), data: ctx.data)
+        } catch let error as ScreenError {
+            throw ToolError(error.message)
+        }
+        if let items = result["items"]?.arrayValue, !items.isEmpty {
+            result["id"] = .string(try ctx.store.saveScreenRun(result, key: Screen.recordKey(result)))
+        }
+        let market = result["universe"]?["market"]?.stringValue ?? ""
+        var labels: [String: String] = [:], kinds: [String: String] = [:]
+        for c in result["columns"]?.arrayValue ?? [] {
+            let key = Py.str(c["key"] ?? .null), kind = Py.str(c["kind"] ?? .null)
+            labels[key] = "\(Py.str(c["label"] ?? .null))(\(kind == "money" ? moneyUnit(market) : Py.str(c["unit"] ?? .null)))"
+            kinds[key] = kind
+        }
+        let items: [JSON] = (result["items"]?.arrayValue ?? []).map { it in
+            var row: JSONObject = ["symbol": it["symbol"] ?? .null, "name": it["name"] ?? .null,
+                                   "price": it["price"] ?? .null, "change_pct": it["change_pct"] ?? .null]
+            for (k, v) in it["values"]?.objectValue?.pairs ?? [] {
+                if kinds[k] == "money", let x = v.doubleValue {
+                    row[labels[k] ?? k] = .double(Py.round(x / 1e8, 2))
+                } else {
+                    row[labels[k] ?? k] = v
+                }
+            }
+            if let asOf = it["tech_as_of"], !Py.falsy(asOf) { row["tech_as_of"] = asOf }
+            return .object(row)
+        }
+        let counts = result["counts"]?.objectValue ?? JSONObject()
+        let exclusionLabels = Dictionary(Screen.exclusions.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        let excluded = JSONObject((counts["excluded"]?.objectValue?.pairs ?? []).map { (exclusionLabels[$0.key] ?? $0.key, $0.value) })
+        let asOf = result["as_of"] ?? .null
+        let status = (result["market_status"]?.arrayValue ?? []).map {
+            Py.str($0["name"] ?? .null) + Py.str($0["phase"] ?? .null)
+        }.joined(separator: "、")
+        let data: JSONObject = [
+            "run_id": result["id"] ?? .null, "title": result["title"] ?? .null,
+            "data_time": Py.falsy(asOf) ? (result["fetched_at"] ?? .null) : asOf, "intraday": result["intraday"] ?? .null,
+            "market_status": .string(status),
+            "rules": result["rules"] ?? .null,
+            "counts": ["pool": counts["pool"] ?? .null, "excluded": .object(excluded),
+                       "matched": counts["matched"] ?? .null, "shown": counts["shown"] ?? .null],
+            "items": .array(items),
+            "limitations": result["limitations"] ?? .null,
+            "notes": result["notes"] ?? .null,
+            "reminder": .string(screenReminder),
+        ]
+        var card = result
+        card["market_status"] = nil
+        card["elapsed_ms"] = nil
+        return ToolResult(data, .object(card))
+    }
+
+    static let signalsReminder = "信号是按写明的规则、用已收盘的日 K 机械算出来的状态，不是买卖建议，也不预测涨跌；策略是纪律，不是预测。"
+        + "转述时说「按××策略的规则，现在的状态是……」，带上数据截至哪天，并和同期买入持有的回测比。"
+
+    static func signalBrief(_ s: JSON) -> JSONObject {
+        var state = Py.str(s["state_text"] ?? .null)
+        if s["state"]?.stringValue == "partial" { state += " \(Py.general(s["position_pct"]?.doubleValue ?? 0))%" }
+        let since = Py.str(s["since"] ?? .null)
+        let change = s["last_change"].flatMap { Py.falsy($0) ? nil : $0 }
+        return ["state": .string(state),
+                "since": (s["since_known"].map { !Py.falsy($0) } ?? false) ? (s["since"] ?? .null) : .string("至少从 \(since)（回测区间开头）"),
+                "bars_since": s["bars"] ?? .null,
+                "last_change": change.map { .string("\(Py.str($0["date"] ?? .null)) \(Py.str($0["direction_text"] ?? .null))") } ?? .null,
+                "changed_on_last_bar": s["changed_on_last_bar"] ?? .null]
+    }
+
+    static func strategySignals(_ a: JSONObject, _ ctx: ToolContext) async throws -> ToolResult {
+        let name = try str(a, "strategy", required: false, maxLength: 40)
+        let strategy: String? = name.isEmpty ? nil : name
+        let params = a["params"]?.objectValue
+        let res: JSONObject
+        do {
+            if a["watchlist"].map({ !Py.falsy($0) }) ?? false {
+                guard let strategy else { throw ToolError("看自选股总览要指定一个策略（strategy）") }
+                let watchlist = try ctx.store.watchlist()
+                if watchlist.isEmpty { throw ToolError("自选股里还没有股票；可以给 symbol 查单只股票") }
+                let all = try await Signals.forWatchlist(watchlist, strategy: strategy, params: params, data: ctx.data)
+                let items: [JSON] = (all["items"]?.arrayValue ?? []).map { i in
+                    var row: JSONObject = ["symbol": i["symbol"] ?? .null, "name": i["name"] ?? .null, "price": i["price"] ?? .null,
+                                           "change_pct": i["change_pct"] ?? .null, "as_of_close": i["as_of"] ?? .null]
+                    row = row.merging(signalBrief(i))
+                    if Py.falsy(i["tradable"] ?? .null) { row["tradable"] = false }
+                    return .object(row)
+                }
+                let s = all["strategy"]
+                let data: JSONObject = [
+                    "strategy": .string("\(Py.str(s?["title"] ?? .null))（\(Py.str(s?["description"] ?? .null))）"),
+                    "items": .array(items), "counts": all["counts"] ?? .null, "errors": all["errors"] ?? .null,
+                    "notes": all["notes"] ?? .null, "reminder": .string(signalsReminder),
+                ]
+                var card = all
+                card["elapsed_ms"] = nil
+                return ToolResult(data, .object(card))
+            }
+            res = try await Signals.forSymbol(try str(a, "symbol"), strategy: strategy, params: params, data: ctx.data)
+        } catch let error as SignalError {
+            throw ToolError(error.message)
+        }
+        let p = res["period"]
+        let strategies: [JSON] = (res["strategies"]?.arrayValue ?? []).map { s in
+            var row: JSONObject = ["name": s["name"] ?? .null,
+                                   "strategy": .string("\(Py.str(s["title"] ?? .null))（\(Py.str(s["description"] ?? .null))）")]
+            row = row.merging(signalBrief(s))
+            let bt = s["backtest"]
+            row["backtest"] = ["return_pct": bt?["total_return_pct"] ?? .null, "max_drawdown_pct": bt?["max_drawdown_pct"] ?? .null,
+                               "trades": bt?["trades"] ?? .null, "win_rate_pct": bt?["win_rate_pct"] ?? .null,
+                               "exposure_pct": bt?["exposure_pct"] ?? .null,
+                               "buy_hold_return_pct": bt?["buy_hold"]?["total_return_pct"] ?? .null,
+                               "buy_hold_max_drawdown_pct": bt?["buy_hold"]?["max_drawdown_pct"] ?? .null]
+            if let notes = s["notes"], !Py.falsy(notes) { row["notes"] = notes }
+            return .object(row)
+        }
+        let skipped: [JSON] = (res["skipped"]?.arrayValue ?? []).map {
+            .string("\(Py.str($0["title"] ?? .null))：\(Py.str($0["reason"] ?? .null))")
+        }
+        var data: JSONObject = [
+            "symbol": res["symbol"] ?? .null, "name": res["name"] ?? .null, "as_of_close": res["as_of"] ?? .null,
+            "intraday": res["intraday"] ?? .null,
+            "backtest_period": .string("\(Py.str(p?["start"] ?? .null)) ~ \(Py.str(p?["end"] ?? .null))"
+                                       + "（\(Py.str(p?["bars"] ?? .null)) 个交易日，默认成本，信号次日开盘成交）"),
+            "strategies": .array(strategies), "not_signalled": .array(skipped),
+            "errors": res["errors"] ?? .null, "notes": res["notes"] ?? .null, "reminder": .string(signalsReminder),
+        ]
+        if Py.falsy(res["tradable"] ?? .null) { data["tradable"] = false }
+        var card = res
+        card["elapsed_ms"] = nil
+        return ToolResult(data, .object(card))
+    }
+
     // MARK: 自选股
 
     static func watchlistView(_ ctx: ToolContext) async throws -> ([JSONObject], [JSONObject]) {
@@ -532,6 +716,18 @@ enum Tools {
                 detail += "，\(preset.title)"
             } else if pid == "custom" {
                 detail += "，自定义奖惩"
+            }
+        }
+        if name == "screen_stocks" {
+            let universe = Screen.universes.first { $0.id == Py.str(a["universe"] ?? .null) }
+            let preset = Screen.presets.first { $0.id == Py.str(a["preset"] ?? .null) }
+            let second = preset?.title ?? (has("conditions") ? "自定义条件" : "")
+            detail = [universe?.name ?? "", second].filter { !$0.isEmpty }.joined(separator: "，")
+        }
+        if name == "get_strategy_signals" {
+            if has("watchlist") { detail = "自选股" }
+            if let s = a["strategy"]?.stringValue, let spec = Strategies.spec(s) {
+                detail += (detail.isEmpty ? "" : "，") + (spec["title"]?.stringValue ?? s)
             }
         }
         if name == "compare_backtests", case let .array(v)? = a["variants"] { detail += "，\(v.count) 个方案" }

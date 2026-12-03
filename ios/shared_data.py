@@ -5,7 +5,7 @@
 
 导出的是「数据」：版本号、内置策略的说明和参数、自定义条件的语法说明、强化学习方案的数值和说明、
 AI 服务预设（接口地址、模型、附加参数、读取模型列表的特殊做法）、系统提示词、给模型用的工具定义、
-选股的说明（GET /api/screen/meta 的全部内容，加上股票池取数用的排行榜板块、指数代码、起码的只数）、
+选股的说明（GET /api/screen/meta 的全部内容，加上股票池取数用的排行榜板块、指数代码、起码的只数，选股记录跟踪的固定说明）、
 策略信号的固定提示。算法、各家接口的特殊处理、动态拼出来的句子两边各自实现（用 ios/fixtures.py 的对照素材核对）。
 文件：ios/KanpanCore/Sources/KanpanCore/Resources/shared.json
 """
@@ -53,6 +53,10 @@ def build() -> dict:
             # meta 里没有的：股票池怎么取（排行榜的板块、指数代码、从全部 A 股里挑哪个板块、起码该有几只）
             "universes": [{"id": u.id, "board": u.board, "index": u.index, "segment": u.segment, "min_total": u.min_total}
                           for u in screen.UNIVERSES.values()],
+            # 选股记录的事后跟踪：固定的说明、一次最多按复权修正几只、核对除权除息的并发数
+            "track": {"price_note": screen.TRACK_PRICE_NOTE, "weight_note": screen.TRACK_WEIGHT_NOTE,
+                      "sample_note": screen.TRACK_SAMPLE_NOTE, "max_adjusted": screen.MAX_ADJUSTED,
+                      "action_workers": screen.ACTION_WORKERS},
         },
         "signals": {
             "years": signals.YEARS, "max_params_len": signals.MAX_PARAMS_LEN, "watchlist_max": signals.WATCHLIST_MAX,

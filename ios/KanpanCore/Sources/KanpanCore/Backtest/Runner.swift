@@ -436,13 +436,15 @@ public enum Runner {
         scored = scored.enumerated().sorted { a, b in a.element.0 != b.element.0 ? a.element.0 > b.element.0 : a.offset < b.offset }
             .map(\.element)
         let dates = prep.hist.dates
+        // 排序用的指标（卡玛不在 keyMetrics 里）也放进结果行：页面看得到排序依据，下面的过拟合提醒也要用它
+        let metricsShown = keyMetrics.contains(key) ? keyMetrics : keyMetrics + [key]
         var rows: [JSON] = []
         for (_, p, mIn) in scored.prefix(max(1, min(topN, 10))) {
             let (_, mOut) = try simulate(prep, strategy, p, i0: split, i1: prep.i1, riskFree: rf)
             var shown = JSONObject()
             for k in names { shown[k] = p[k] }
             var inSample = JSONObject(), outSample = JSONObject()
-            for k in keyMetrics {
+            for k in metricsShown {
                 inSample[k] = mIn[k] ?? .null
                 outSample[k] = mOut[k] ?? .null
             }

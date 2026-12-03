@@ -145,8 +145,7 @@ public final class DataService {
             }
             // 多取半年余量：相近的请求（看图、算指标、短回测）就能共用同一份缓存
             let built = try await self.buildHistory(sym, start: needFrom - 180)
-            let ttl: Double = self.isOpen(sym.market) ? 90 : 3 * 3600
-            self.cache.set(key, built, ttl: built.degraded ? 45 : ttl)
+            self.cache.set(key, built, ttl: built.degraded ? 45 : self.historyTTL(sym.market))
             return built
         }
         var keep = hist.dates.indices.filter { hist.dates[$0] >= needFrom.iso }
@@ -158,6 +157,44 @@ public final class DataService {
             return d >= lo && (end == nil || d <= end!.iso)
         }
         return out
+    }
+
+    /// 日 K 的缓存时间：数据还在变（交易时段、刚收盘还没定下来）时 90 秒；休市时缓存到下一段开盘（开盘前、午休），
+    /// 最多 3 小时。以前休市一律 3 小时：收盘后几分钟里取到的还会变的日 K、开盘前和午休取到的，会一直用到 3 小时以后。
+    func historyTTL(_ market: String) -> Double {
+        let now = clock()
+        if MarketHours.pricesMoving(market, now: now) { return 90 }
+        guard let wait = MarketHours.secondsToNextSession(market, now: now) else { return 3 * 3600 }
+        return max(60, min(3 * 3600, wait))
+    }
+
+    /// since 以后的除权除息（分红、送转、拆股），见 Tencent.corporateActions。指数没有。缓存时间和日 K 一样。
+    public func corporateActions(_ text: String, since: Day) async throws -> [JSONObject] {
+        let sym = try await resolve(text)
+        if sym.kind == "index" { return [] }
+        let key = "actions|\(sym.canonical)|\(since.iso)"
+        return try await locks.with(key) {
+            if let hit = self.cache.get(key) as? [JSONObject] { return hit }
+            let today = Day.today(self.clock(), TimeZone.current)          // Python 版是 date.today()：本机的日期
+            let found = try await self.tencent.corporateActions(sym, start: since, today: today)
+            self.cache.set(key, found, ttl: self.historyTTL(sym.market))
+            return found
+        }
+    }
+
+    /// ETF 今天的涨跌幅限制：行情里的涨停价 ÷ 昨收 − 1（ETF 是 10% 还是 20% 光看代码分不全，见 PriceLimits.pct）。
+    /// 行情没取到、没有涨停价（停牌等）时返回 nil，退回按代码判断。
+    func etfLimitToday(_ sym: Symbol) async throws -> Double? {
+        let q: JSONObject
+        do {
+            q = try await quote(sym)
+        } catch is DataError {
+            return nil
+        }
+        guard let up = q["limit_up"]?.doubleValue, up != 0, let prev = q["prev_close"]?.doubleValue, prev != 0 else {
+            return nil
+        }
+        return up / prev - 1
     }
 
     func buildHistory(_ sym: Symbol, start: Day) async throws -> History {
@@ -191,11 +228,12 @@ public final class DataService {
         h.upClose = h.upOpen
         h.dnClose = h.upOpen
         if sym.market == "CN" && sym.kind != "index" && n > 1 {
+            let etfPct = sym.kind == "etf" ? try await etfLimitToday(sym) : nil
             let digits = sym.kind == "etf" ? 3.0 : 2.0
             let k = pow(10.0, digits)
             func roundHalfUp(_ x: Double) -> Double { ((x * k + 0.5) + 1e-9).rounded(.down) / k }
             for i in 1..<n {
-                let limit = PriceLimits.pct(sym, bars.dates[i]) ?? 0.0
+                let limit = PriceLimits.pct(sym, bars.dates[i], etfTodayPct: etfPct) ?? 0.0
                 let step = factor[i - 1] / factor[i]                // 除权日当天的折算比例，平时为 1
                 let prevRef = h.rawClose[i - 1] * step              // 除权参考价（交易所据此算涨跌停）
                 let lu = roundHalfUp(prevRef * (1 + limit)), ld = roundHalfUp(prevRef * (1 - limit))

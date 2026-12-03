@@ -6,6 +6,11 @@ import Foundation
 /// 一个解析器，接受同样的写法、按同样的优先级组合（not 比 & | 低，a < b <= c 是连比，-x**2 是 -(x**2)），
 /// 不支持的写法报同样的「不支持的写法：节点名」；求值规则照 pandas（缺失值参与比较为假，!= 为真等）。
 /// 语法错误的说明是近似的（Python 的报错措辞很多），其余提示和 Python 版一字不差。
+///
+/// Python 的整数没有上限。超出 64 位的整数这里存成小数的近似（Scalar.big），大到转不成小数（≥ 2^1024，
+/// 几百位的整数）时是 ±inf：和序列、小数一起算，或者当成函数的数字参数时，Python 会 OverflowError，
+/// 这里同样报「表达式里的数字太大，算不了」。超出 64 位以后的整数运算只是近似（Python 是精确的），
+/// 只在这么大的数上才看得出来。
 public struct ExprError: Error, CustomStringConvertible {
     public let message: String
     init(_ message: String) { self.message = message }
@@ -17,6 +22,9 @@ public enum Expr {
     public static let maxNodes = Shared.int("expression", "max_nodes") ?? 300
     public static let maxWindow = Shared.int("expression", "max_window") ?? 2000
     public static var help: String { Shared.data["expression"]?["help"]?.stringValue ?? "" }
+
+    /// Python 版遇到 OverflowError（几百位的整数、int(inf) 这类）时的说法
+    static let tooBig = ExprError("表达式里的数字太大，算不了")
 
     static let seriesNames: [String: String] = [
         "open": "open", "high": "high", "low": "low", "close": "close", "volume": "volume",
@@ -60,9 +68,11 @@ public enum Expr {
     // MARK: - 语法树
 
     enum Constant {
-        /// 数（整数和小数都存成 Double；isInt 区分 Python 的 int 和 float）
+        /// 小数和 True / False（isBool）
         case number(Double, isBool: Bool)
         case int(Int)
+        /// 超出 64 位的整数（近似值；大到转不成小数时是 ±inf）
+        case big(Double)
         case other                       // 字符串、None、复数等：求值时报「只能出现数字」
     }
 
@@ -95,12 +105,36 @@ public enum Expr {
         case int(Int)
         case float(Double)
         case bool(Bool)
+        /// 超出 64 位的整数（Python 的 int 没有上限）：存小数的近似，大到转不成小数时是 ±inf
+        case big(Double)
+
+        /// 整数运算的结果：放得进 64 位的是 int，放不进的是 big
+        static func integer(_ v: Double) -> Scalar {
+            if let i = Int(exactly: v) { return .int(i) }
+            return .big(v)
+        }
 
         var double: Double {
             switch self {
             case let .int(v): return Double(v)
             case let .float(v): return v
             case let .bool(v): return v ? 1 : 0
+            case let .big(v): return v
+            }
+        }
+
+        /// 转成小数（Python 的 float(x)）：大到转不成的报「数字太大」
+        func toFloat() throws -> Double {
+            if case let .big(v) = self, v.isInfinite { throw Expr.tooBig }
+            return double
+        }
+
+        /// 放得进 64 位的整数（含布尔）
+        var exactInt: Int? {
+            switch self {
+            case let .int(v): return v
+            case let .bool(v): return v ? 1 : 0
+            case .float, .big: return nil
             }
         }
 
@@ -109,7 +143,24 @@ public enum Expr {
             case let .int(v): return v != 0
             case let .float(v): return v != 0      // NaN 为真，和 Python 一样
             case let .bool(v): return v
+            case .big: return true
             }
+        }
+
+        /// 比大小用的档次：-inf < 转不成小数的负整数 < 其余 < 转不成小数的正整数 < +inf（Python 的整数和小数按真实的值比）
+        var tier: Int {
+            switch self {
+            case let .big(v) where v.isInfinite: return v > 0 ? 1 : -1
+            case let .float(v) where v.isInfinite: return v > 0 ? 2 : -2
+            default: return 0
+            }
+        }
+
+        /// a 比 b 小（Python 的 a < b；有缺失值时为假）
+        static func less(_ a: Scalar, _ b: Scalar) -> Bool {
+            if a.double.isNaN || b.double.isNaN { return false }
+            if a.tier != b.tier { return a.tier < b.tier }
+            return a.double < b.double
         }
     }
 
@@ -128,11 +179,12 @@ public enum Expr {
         }
     }
 
-    static func asSeries(_ v: Value, _ n: Int) -> [Double] {
+    /// 标量铺满整段（和序列一起算时 pandas 先把它转成小数：大到转不成的报「数字太大」）
+    static func asSeries(_ v: Value, _ n: Int) throws -> [Double] {
         switch v {
         case let .series(s): return s
         case let .bools(b): return b.map { $0 ? 1 : 0 }
-        case let .scalar(x): return [Double](repeating: x.double, count: n)
+        case let .scalar(x): return [Double](repeating: try x.toFloat(), count: n)
         }
     }
 
@@ -152,6 +204,7 @@ public enum Expr {
                 switch c {
                 case let .number(v, isBool): return .scalar(isBool ? .bool(v != 0) : .float(v))
                 case let .int(v): return .scalar(.int(v))
+                case let .big(v): return .scalar(.big(v))
                 case .other: throw ExprError("表达式里只能出现数字")
                 }
             case let .name(id):
@@ -211,7 +264,8 @@ public enum Expr {
 
         func negate(_ v: Value) throws -> Value {
             switch v {
-            case let .scalar(.int(x)): return .scalar(.int(-x))
+            case let .scalar(.int(x)): return .scalar(x == .min ? .big(-Double(x)) : .int(-x))
+            case let .scalar(.big(x)): return .scalar(.big(-x))
             case let .scalar(.float(x)): return .scalar(.float(-x))
             case let .scalar(.bool(x)): return .scalar(.int(x ? -1 : 0))
             case let .series(s): return .series(s.map { -$0 })
@@ -220,32 +274,9 @@ public enum Expr {
         }
 
         func arith(_ op: String, _ x: Value, _ y: Value) throws -> Value {
-            if case let .scalar(a) = x, case let .scalar(b) = y {
-                // Python 的数：整数（含布尔）之间加减乘还是整数，除法和有小数参与的是小数
-                let ints: (Int, Int)?
-                switch (a, b) {
-                case (.float, _), (_, .float): ints = nil
-                default: ints = (Int(a.double), Int(b.double))
-                }
-                if let (p, q) = ints, op != "/" {
-                    let r: (Int, Bool)
-                    switch op {
-                    case "+": r = p.addingReportingOverflow(q)
-                    case "-": r = p.subtractingReportingOverflow(q)
-                    default: r = p.multipliedReportingOverflow(by: q)
-                    }
-                    if !r.1 { return .scalar(.int(r.0)) }
-                }
-                let p = a.double, q = b.double
-                switch op {
-                case "+": return .scalar(.float(p + q))
-                case "-": return .scalar(.float(p - q))
-                case "*": return .scalar(.float(p * q))
-                default: return .scalar(.float(p / q))
-                }
-            }
-            let a = Expr.asSeries(x, n)
-            var b = Expr.asSeries(y, n)
+            if case let .scalar(a) = x, case let .scalar(b) = y { return .scalar(try scalarArith(op, a, b)) }
+            let a = try Expr.asSeries(x, n)
+            var b = try Expr.asSeries(y, n)
             if op == "/", case .series = y { b = b.map { $0 == 0 ? .nan : $0 } }       // y.replace(0, nan)
             if op == "/", case .bools = y { b = b.map { $0 == 0 ? .nan : $0 } }
             var out = [Double](repeating: 0, count: n)
@@ -260,6 +291,44 @@ public enum Expr {
             return .series(out)
         }
 
+        /// 标量之间的加减乘除，照 Python 的数：整数（含布尔）之间加减乘还是整数（没有上限，超出 64 位的存成 big），
+        /// 除法和有小数参与的是小数；整数大到转不成小数时，碰到小数、除出来太大都报「数字太大」。
+        func scalarArith(_ op: String, _ a: Scalar, _ b: Scalar) throws -> Scalar {
+            var hasFloat = false
+            if case .float = a { hasFloat = true }
+            if case .float = b { hasFloat = true }
+            if !hasFloat, op != "/" {
+                if let p = a.exactInt, let q = b.exactInt {
+                    let r: (Int, Bool)
+                    switch op {
+                    case "+": r = p.addingReportingOverflow(q)
+                    case "-": r = p.subtractingReportingOverflow(q)
+                    default: r = p.multipliedReportingOverflow(by: q)
+                    }
+                    if !r.1 { return .int(r.0) }
+                }
+                let p = a.double, q = b.double
+                if op == "*", p == 0 || q == 0 { return .int(0) }          // 乘 0 还是 0（inf × 0 不是）
+                let r = op == "+" ? p + q : op == "-" ? p - q : p * q
+                return r.isNaN ? .int(0) : .integer(r)                      // 两个转不成小数的数相减：近似成 0
+            }
+            if !hasFloat {                                                  // 整数 ÷ 整数
+                if case let .big(q) = b, q.isInfinite, !(a.double.isInfinite) {
+                    return .float((a.double < 0) != (q < 0) ? -0.0 : 0.0)
+                }
+                let r = try a.toFloat() / b.toFloat()
+                if r.isInfinite || r.isNaN { throw Expr.tooBig }           // Python：结果太大，转不成小数
+                return .float(r)
+            }
+            let p = try a.toFloat(), q = try b.toFloat()
+            switch op {
+            case "+": return .float(p + q)
+            case "-": return .float(p - q)
+            case "*": return .float(p * q)
+            default: return .float(p / q)
+            }
+        }
+
         func compare(_ op: String, _ x: Value, _ y: Value) throws -> Value {
             func cmp(_ a: Double, _ b: Double) -> Bool {
                 switch op {
@@ -272,8 +341,13 @@ public enum Expr {
                 }
             }
             guard [">", ">=", "<", "<=", "==", "!="].contains(op) else { throw ExprError("不支持的比较运算符") }
-            if case let .scalar(a) = x, case let .scalar(b) = y { return .scalar(.bool(cmp(a.double, b.double))) }
-            let a = Expr.asSeries(x, n), b = Expr.asSeries(y, n)
+            if case let .scalar(a) = x, case let .scalar(b) = y {
+                if a.tier == 0, b.tier == 0 { return .scalar(.bool(cmp(a.double, b.double))) }
+                // 有无穷或转不成小数的整数：按档次比（Python 的整数和小数按真实的值比，不会溢出）
+                if a.double.isNaN || b.double.isNaN { return .scalar(.bool(op == "!=")) }
+                return .scalar(.bool(cmp(Double(a.tier), Double(b.tier))))
+            }
+            let a = try Expr.asSeries(x, n), b = try Expr.asSeries(y, n)
             return .bools((0..<n).map { cmp(a[$0], b[$0]) })
         }
 
@@ -290,9 +364,10 @@ public enum Expr {
             switch s {
             case .bool: throw ExprError("\(name) 的周期参数必须是整数")
             case let .int(i): x = Double(i)
+            case let .big(b): x = b                                      // 超出 64 位：下面报周期范围
             case let .float(f):
                 if f.isNaN { throw ExprError("表达式无法计算：cannot convert float NaN to integer") }
-                if f.isInfinite { throw ExprError("表达式无法计算：cannot convert float infinity to integer") }
+                if f.isInfinite { throw Expr.tooBig }                    // int(inf)：OverflowError
                 x = f
             }
             guard x.rounded(.towardZero) == x else { throw ExprError("\(name) 的周期参数必须是整数") }
@@ -305,7 +380,7 @@ public enum Expr {
         func number(_ v: Value, _ name: String) throws -> Double {
             guard case let .scalar(s) = v else { throw ExprError("\(name) 的参数必须是数字") }
             if case .bool = s { throw ExprError("\(name) 的参数必须是数字") }
-            return s.double
+            return try s.toFloat()
         }
 
         func series(_ v: Value, _ name: String) throws -> [Double] {
@@ -384,7 +459,8 @@ public enum Expr {
             case "abs":
                 try need(1)
                 switch a[0] {
-                case let .scalar(.int(v)): return .scalar(.int(abs(v)))
+                case let .scalar(.int(v)): return .scalar(v == .min ? .big(-Double(v)) : .int(abs(v)))
+                case let .scalar(.big(v)): return .scalar(.big(abs(v)))
                 case let .scalar(.float(v)): return .scalar(.float(abs(v)))
                 case let .scalar(.bool(v)): return .scalar(.int(v ? 1 : 0))
                 case let .series(s): return .series(s.map { abs($0) })
@@ -395,10 +471,10 @@ public enum Expr {
                 let x = a[0], y = a[1]
                 if case let .scalar(p) = x, case let .scalar(q) = y {
                     // Python 的 max(a, b)：b 更大才换成 b
-                    if name == "max" { return .scalar(q.double > p.double ? q : p) }
-                    return .scalar(q.double < p.double ? q : p)
+                    if name == "max" { return .scalar(Scalar.less(p, q) ? q : p) }
+                    return .scalar(Scalar.less(q, p) ? q : p)
                 }
-                let p = Expr.asSeries(x, n), q = Expr.asSeries(y, n)
+                let p = try Expr.asSeries(x, n), q = try Expr.asSeries(y, n)
                 return .series((0..<n).map { i in
                     if p[i].isNaN || q[i].isNaN { return .nan }               // np.maximum 遇缺失值得缺失值
                     return name == "max" ? Swift.max(p[i], q[i]) : Swift.min(p[i], q[i])
@@ -410,7 +486,7 @@ public enum Expr {
 
         func cross(_ x: Value, _ y: Value, above: Bool) throws -> Value {
             if case .scalar = x, case .scalar = y { throw ExprError("cross_above / cross_below 至少要有一个参数是序列") }
-            let a = Expr.asSeries(x, n), b = Expr.asSeries(y, n)
+            let a = try Expr.asSeries(x, n), b = try Expr.asSeries(y, n)
             return .bools(above ? Indicators.crossAbove(a, b) : Indicators.crossBelow(a, b))
         }
     }
@@ -575,8 +651,10 @@ private enum Lexer {
             take { $0.isHexDigit && Int(String($0), radix: radix) != nil }
             guard !text.isEmpty else { throw syntax("invalid \(radix == 16 ? "hexadecimal" : radix == 8 ? "octal" : "binary") literal") }
             if j < chars.count, isIdentifierContinue(chars[j]) { throw syntax("invalid syntax") }
-            let value = Int(text, radix: radix)
-            return (Token(kind: .number, text: text, constant: value.map { .int($0) } ?? .number(Double(text) ?? .infinity, isBool: false)), j)
+            if let value = Int(text, radix: radix) { return (Token(kind: .number, text: text, constant: .int(value)), j) }
+            var big = 0.0                                               // 超出 64 位：小数的近似，太大时是 inf
+            for ch in text { big = big * Double(radix) + Double(Int(String(ch), radix: radix) ?? 0) }
+            return (Token(kind: .number, text: text, constant: .big(big)), j)
         }
         var isFloat = false
         take(digit)
@@ -606,7 +684,7 @@ private enum Lexer {
         }
         if isFloat { return (Token(kind: .number, text: text, constant: .number(Double(text) ?? .infinity, isBool: false)), j) }
         if let v = Int(text) { return (Token(kind: .number, text: text, constant: .int(v)), j) }
-        return (Token(kind: .number, text: text, constant: .number(Double(text) ?? .infinity, isBool: false)), j)
+        return (Token(kind: .number, text: text, constant: .big(Double(text) ?? .infinity)), j)   // 超出 64 位的整数
     }
 
     static func string(_ chars: [Character], _ start: Int) throws -> (Token, Int)? {

@@ -61,7 +61,8 @@ final class ScreenTests: XCTestCase {
         }
     }
 
-    /// 自定义条件的表达式写错时：Python 版（d58e547）漏成 500「服务内部出错」，iPhone 版回 400 并说清楚（和回测一样）
+    /// 自定义条件的表达式写错时回 400 并说清楚（和回测一样）。Python 版 d58e547 漏成 500「服务内部出错」，R6（70e02d5）以后也回 400，
+    /// 对照素材 closed/signals_errors 里有一条
     func testCustomSignalWithBadExpressionIsABadRequest() async throws {
         let (service, _, dir) = try replayService(Fixture.load("recorded/stage1"))
         defer { withExtendedLifetime(dir) {} }

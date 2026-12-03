@@ -415,8 +415,9 @@ public enum Screen {
                 throw ScreenError(items.isEmpty ? "自选股里没有可以参加选股的股票" : "自选股的行情都没有取到，请稍后再试")
             }
             let now = data.clock()
-            let open = Set(rows.compactMap { $0["market"]?.stringValue }).contains { MarketHours.isOpen($0, now: now) }
-            return Pool(rows: rows, size: items.count, fetchedAt: Date().timeIntervalSince1970, intraday: open, notes: notes)
+            // 和排行榜那条路一样，含午休
+            let pending = Set(rows.compactMap { $0["market"]?.stringValue }).contains { MarketHours.dayBarPending($0, now: now) }
+            return Pool(rows: rows, size: items.count, fetchedAt: Date().timeIntervalSince1970, intraday: pending, notes: notes)
         }
         let snap = try await data.board(u.market, u.board,
                                         minTotal: u.market == "CN" ? (universe("a_all")?.minTotal ?? 1) : u.minTotal)
@@ -636,7 +637,7 @@ public enum Screen {
         var markets = Set(pool.rows.compactMap { $0["market"]?.stringValue })
         if markets.isEmpty { markets = [market] }
         let bench = try await fetchBenchmarks(markets, u, data)
-        if pool.intraday { notes.insert("交易时段的数据（盘中），收盘前还会变", at: 0) }
+        if pool.intraday { notes.insert("今天的数据还没定下来（交易时段、午休，或者刚收盘、收盘价和成交量还在更新时取的），之后还会变", at: 0) }
         notes.append("数据来自腾讯财经的排行榜和行情接口（没有公开文档，可能延迟、改版或限流）；近 N 日涨跌幅是含分红的复权口径。")
         let columns = columnKeys(preset, plan, u)
         let items = matched.prefix(limit).map { item($0, columns) }
@@ -661,6 +662,7 @@ public enum Screen {
             "sort": sort.json,
             "tech": tech.isEmpty ? .null : .string(tech),
             "exclude": .array(exclude.sorted().map(JSON.string)),
+            "limit": .int(limit),
             "rules": .array(rules.map(JSON.string)),
             "columns": .array(columns.map { fieldByKey[$0]!.json }),
             "items": .array(items.map(JSON.object)),
@@ -682,7 +684,10 @@ public enum Screen {
 
     static func excludedBy(_ row: JSONObject, _ which: Set<String>, _ ignoreSuspended: Bool) -> String? {
         let name = row["name"].map { Py.falsy($0) ? "" : Py.str($0) } ?? ""
-        if which.contains("st") && (name.uppercased().contains("ST") || name.contains("退")) { return "st" }
+        // 只有 A 股有 ST 标记；港股、美股的名字里带 ST 是别的意思
+        if which.contains("st"), row["market"]?.stringValue == "CN", name.uppercased().contains("ST") || name.contains("退") {
+            return "st"
+        }
         if which.contains("suspended"), row["suspended"].map({ !Py.falsy($0) }) ?? false, !ignoreSuspended { return "suspended" }
         if which.contains("new"), row["market"]?.stringValue == "CN",
            let head = name.unicodeScalars.first, head == "N" || head == "C" {
@@ -728,7 +733,7 @@ public enum Screen {
         if rows.count > techLimit {
             notes.append("技术条件只检查了排在前面的 \(techLimit) 只（共 \(rows.count) 只符合前面的条件），后面的没有检查")
         }
-        if intradayDropped { notes.append("技术条件按上一个交易日收盘的日 K 判断（今天的 K 线还没走完）") }
+        if intradayDropped { notes.append("技术条件按上一个交易日收盘的日 K 判断（今天的日 K 还没定下来）") }
         if !failed.isEmpty {
             notes.append("\(failed.count) 只没取到日 K，没有判断技术条件：\(failed.prefix(3).joined(separator: "、"))")
         }

@@ -10,7 +10,7 @@ public struct Board {
     public let total: Int
     /// 取数时的时间戳（真实时间，和缓存过期用的是同一个钟）
     public let fetchedAt: Double
-    /// 取数时是不是交易时段（盘中数据，收盘前还会变）
+    /// 取数时今天的数还没定下来（开盘以后到 MarketHours.dayBarFinal 之前，含午休），之后还会变
     public let intraday: Bool
     /// 翻页期间排名变动漏掉的只数
     public let missing: Int
@@ -48,10 +48,11 @@ extension DataService {
     /// 翻页期间排名变动漏掉的只数，超过总数的这个比例就算没取全
     static let rankTolerance = 0.005
 
-    /// 交易时段大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；休市时缓存到下一段开盘，最多半小时。
+    /// 数据还在变（交易时段、刚收盘还没定下来）时大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；
+    /// 休市时缓存到下一段开盘，最多半小时。
     func rankTTL(_ market: String) -> Double {
         let now = clock()
-        if MarketHours.isOpen(market, now: now) { return market == "CN" ? 60 : 180 }
+        if MarketHours.pricesMoving(market, now: now) { return market == "CN" ? 60 : 180 }
         guard let wait = MarketHours.secondsToNextSession(market, now: now) else { return 1800 }
         return max(60, min(1800, wait))
     }
@@ -141,7 +142,8 @@ extension DataService {
         let key = "board|\(market)|\(board)"
         return try await locks.with(key) {
             if let hit = self.cache.get(key) as? Board { return hit }
-            let intraday = MarketHours.isOpen(market, now: self.clock())
+            // 交易时段、午休，或者刚收盘、收盘价和成交量还在更新（缓存时间另算，见 rankTTL）
+            let intraday = MarketHours.dayBarPending(market, now: self.clock())
             let (raw, total, missing) = try await self.loadBoard(market, board, "marketValue", minTotal: minTotal)
             let rows = raw.values.compactMap { Tencent.parseRankRow(market, $0) }
             let snap = Board(market: market, board: board, rows: rows, total: total,
@@ -163,15 +165,15 @@ extension DataService {
         }
     }
 
-    /// 去掉今天还没走完的那根日 K，返回 (行情, 是否去掉了)。
+    /// 去掉今天还没定下来的那根日 K，返回 (行情, 是否去掉了)。
     ///
     /// 腾讯的日线在交易时段（以及午间休市、开盘前的集合竞价）会带上当天这根，拿它算信号，盘中会来回跳；
-    /// 只有收盘以后当天这根才算数。不识别节假日：节假日没有当天这根，自然也不会去掉什么。
+    /// 收盘以后也要再过一段才定下来（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，见 MarketHours.dayBarFinal）。
+    /// 不识别节假日：节假日没有当天这根，自然也不会去掉什么。
     public func completeBars(_ h: History, market: String) -> (History, Bool) {
         let now = clock()
         let today = Day.today(now, Markets.timeZone(market))
-        if let last = h.dates.last, let day = Day(iso: last), !(day < today),
-           MarketHours.status(market, now: now)["phase"]?.stringValue != "已收盘" {
+        if let last = h.dates.last, let day = Day(iso: last), !(day < today), !MarketHours.isDayBarFinal(market, now: now) {
             return (h.subset(Array(0..<(h.count - 1))), true)
         }
         return (h, false)

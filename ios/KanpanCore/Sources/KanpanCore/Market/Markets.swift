@@ -76,6 +76,9 @@ public struct Symbol: Hashable, CustomStringConvertible {
     private static let reCNPrefix = RE("^(SH|SZ|BJ)(\\d{6})$")
     private static let reCNSuffix = RE("^(\\d{6})\\.(SH|SS|SZ|BJ)$")
     private static let reHKPrefix = RE("^HK(\\d{1,5}|[A-Z]{2,8})$")
+    /// "HK" 后面跟字母的写法只认这几个恒生系列指数（恒生指数、国企指数、红筹指数、恒生科技指数）：
+    /// HKIT（纳斯达克）、HKXCY 这类不带后缀的美股代码也是 HK 开头。别的港股指数用 XXX.HK 的写法。
+    private static let hkPrefixIndexes: Set<String> = ["HSI", "HSCEI", "HSCCI", "HSTECH"]
     private static let reHKSuffix = RE("^(\\d{1,5}|[A-Z]{2,8})\\.HK$")
     private static let reUSTicker = RE("^[A-Z][A-Z0-9]{0,6}([.\\-][A-Z]{1,2})?$")
     private static let reTencentUS = RE("^us\\.?[A-Z]")
@@ -97,7 +100,11 @@ public struct Symbol: Hashable, CustomStringConvertible {
         let s = raw.uppercased().replacingOccurrences(of: " ", with: "")
         if let m = reCNPrefix.groups(s) { return Symbol(m[2], m[1]) }
         if let m = reCNSuffix.groups(s) { return Symbol(m[1], m[2] == "SS" ? "SH" : m[2]) }
-        if let m = reHKSuffix.groups(s) ?? reHKPrefix.groups(s) {
+        var hk = reHKSuffix.groups(s)
+        if hk == nil, let m = reHKPrefix.groups(s), Py.isDigit(m[1]) || hkPrefixIndexes.contains(m[1]) {
+            hk = m                                         // 别的字母交给美股（HKIT 这类）
+        }
+        if let m = hk {
             let body = m[1]
             return Symbol(Py.isDigit(body) ? Py.zfill(body, 5) : body, "HK")
         }
@@ -151,13 +158,24 @@ public struct Symbol: Hashable, CustomStringConvertible {
 // MARK: - 涨跌停
 
 public enum PriceLimits {
-    /// A 股涨跌幅限制比例；不适用返回 nil。没有识别 ST（5%）和新股前 5 日。day 是 "YYYY-MM-DD"。
-    public static func pct(_ sym: Symbol, _ day: String) -> Double? {
+    /// 创业板注册制改革：创业板股票和跟踪创业板指数的基金从这天起 ±20%
+    public static let chinextReform = "2020-08-24"
+
+    /// A 股涨跌幅限制比例；不适用返回 nil。没有识别 ST 和新股前 5 日。day 是 "YYYY-MM-DD"。
+    /// （主板 ST 在 2026-07-06 以前是 5%，这天起和普通股票一样是 10%；所以只有更早的 ST 会被当成 10%。）
+    ///
+    /// ETF 光看代码分不全：深交所 159 开头的里，跟踪创业板、科创创业指数的是 20%，沪深 300、芯片、纳指这些是 10%
+    /// （2026-12-03 行情里核对过）。所以 ETF 以行情里今天的幅度为准（etfTodayPct = 涨停价 ÷ 昨收 − 1，
+    /// DataService 取了传进来）：超过 15% 的从创业板改革那天起按 20%、之前 10%，其余按 10%。没取到行情时按代码：
+    /// 上交所 588 / 589 开头的是科创板 ETF，20%（2026-12-03 行情里这一段 153 只全是 ±20%），其余 10%。
+    public static func pct(_ sym: Symbol, _ day: String, etfTodayPct: Double? = nil) -> Double? {
         guard sym.market == "CN", sym.kind != "index" else { return nil }
         let c = sym.code
         if sym.exchange == "BJ" { return 0.30 }
+        if sym.kind == "etf", let today = etfTodayPct { return today > 0.15 && day >= chinextReform ? 0.20 : 0.10 }
         if c.hasPrefix("688") || c.hasPrefix("689") { return 0.20 }
-        if c.hasPrefix("300") || c.hasPrefix("301") { return day >= "2020-08-24" ? 0.20 : 0.10 }
+        if sym.exchange == "SH" && (c.hasPrefix("588") || c.hasPrefix("589")) { return 0.20 }
+        if c.hasPrefix("300") || c.hasPrefix("301") { return day >= chinextReform ? 0.20 : 0.10 }
         return 0.10
     }
 
@@ -271,6 +289,35 @@ public enum MarketHours {
 
     public static func isOpen(_ market: String, now: Date) -> Bool {
         status(market, now: now)["is_open"]?.boolValue ?? false
+    }
+
+    /// 收盘以后，今天这根日 K 要到几点才算定下来（当地时间，从零点起的秒数）。Python 版 DAY_BAR_FINAL，2026-12-03 查过的依据：
+    /// - A 股：14:57~15:00 收盘集合竞价，收盘价 15:00 就定了；但 2026-07-06 起全部 A 股和沪深 ETF 都有 15:05~15:30 的
+    ///   盘后固定价格交易（按收盘价成交，成交量、成交额会加进当天），等它结束，再留 5 分钟给数据源。
+    /// - 港股：16:00 起是收市竞价，16:08~16:10 之间随机收市，收盘价这时才定；再留 10 分钟。
+    /// - 美股：16:00 收盘竞价定出收盘价；没查到数据源什么时候更新完，留 20 分钟。
+    /// 不识别节假日（那天没有当天这根，无所谓）；港股半日市 12:10 就收市了，这里也按 16:20 算，只是多等一会儿。
+    static let dayBarFinal: [String: Double] = ["CN": 15 * 3600 + 35 * 60, "HK": 16 * 3600 + 20 * 60, "US": 16 * 3600 + 20 * 60]
+
+    /// 当地今天这根日 K 是不是已经定下来了（收盘后再过一段，见 dayBarFinal）。周末没有当天这根，返回 false。
+    public static func isDayBarFinal(_ market: String, now: Date) -> Bool {
+        let local = LocalTime(now, Markets.timeZone(market))
+        return local.weekday < 5 && local.secondsOfDay >= (dayBarFinal[market] ?? 0)
+    }
+
+    /// 今天的数还没定下来：开盘以后、dayBarFinal 之前，含午休（午休时拿到的是上午的数，下午还会变）。
+    /// 开盘前、周末拿到的是上一个交易日定下来的数，返回 false。选股结果"还会变"的提示用它；
+    /// 缓存时间看的是"此刻是不是正在变"（pricesMoving），午休时不变，两件事不一样。Python 版 day_bar_pending。
+    public static func dayBarPending(_ market: String, now: Date) -> Bool {
+        let local = LocalTime(now, Markets.timeZone(market))
+        guard local.weekday < 5, let first = sessions[market]?.first else { return false }
+        return first.0 <= local.secondsOfDay && local.secondsOfDay < (dayBarFinal[market] ?? 0)
+    }
+
+    /// 数据还在变：交易时段，或者已经收盘、但今天的收盘价和成交量还没定下来（收市竞价、盘后交易、数据源更新）。
+    public static func pricesMoving(_ market: String, now: Date) -> Bool {
+        let st = status(market, now: now)
+        return st["is_open"]?.boolValue == true || (st["phase"]?.stringValue == "已收盘" && !isDayBarFinal(market, now: now))
     }
 
     public static func anyOpen(_ markets: [String] = Markets.all, now: Date) -> Bool {

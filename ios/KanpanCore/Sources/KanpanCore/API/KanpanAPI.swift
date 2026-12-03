@@ -72,13 +72,9 @@ final class KanpanAPI {
     // MARK: - 路由
 
     /// 还没搬到 Swift 的接口：方法、路径、给用户看的功能名。搬好一个就从这里删掉一个。
-    /// （阶段 4 起全部搬完了；之后 Python 版新加的选股记录在 iPhone 版第二阶段搬，见 docs/ios-port-plan.md）
-    static let pending: [(String, String, String)] = [
-        ("GET", "/api/screen/runs", "选股记录"),
-        ("GET", "/api/screen/runs/{rid}", "选股记录"),
-        ("GET", "/api/screen/runs/{rid}/track", "选股记录"),
-        ("DELETE", "/api/screen/runs/{rid}", "选股记录"),
-    ]
+    /// （现在全部搬完了：选股记录在 iPhone 版第二阶段搬好，见 docs/ios-port-plan.md。Python 版以后再加接口，
+    /// Swift 版没跟上之前先登记在这里，页面上会说「iPhone 版还没做好」，而不是「接口不存在」。）
+    static let pending: [(String, String, String)] = []
 
     /// 页面据此决定显示哪些新功能（和 Python 版的 FEATURES 一样；搬过来一个加一个）
     static let features = ["screen", "signals"]

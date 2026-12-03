@@ -17,6 +17,25 @@ final class BigNumberTests: XCTestCase {
         XCTAssertEqual(try Strategies.normalize("ma_cross", ["fast": .double(10)])["fast"], .int(10))
     }
 
+    /// A6：策略参数给几百位的整数（JSON 里原样写的，读成无穷大）、1e999、"inf"，回 400 和中文提示，不再 500。
+    /// 几百位的整数 Python 版说"应为 int 类型"，这里说"不是有效数字"（Swift 读 JSON 时就成了无穷大），都是 400。
+    func testHugeStrategyParamsAreReadable400s() async throws {
+        let (service, transport, dir) = try replayService(["now": "2026-12-03T04:00:00Z", "responses": []])
+        defer { withExtendedLifetime(dir) {} }
+        for params in [#"{"fast": 1"# + String(repeating: "0", count: 400) + "}", #"{"slow": 1e999}"#, #"{"fast": "inf"}"#] {
+            let body = #"{"symbol": "600000", "strategy": "ma_cross", "params": "# + params + "}"
+            let raw = HTTPRequest(method: "POST", target: "/api/backtest",
+                                  headers: HTTPHeaders([("host", "127.0.0.1:37415"), ("x-requested-with", "stockagent"),
+                                                        ("content-type", "application/json")]),
+                                  body: Data(body.utf8))
+            let response = await service.handle(raw)
+            XCTAssertEqual(response.status, 400, params)
+            let error = response.bodyData.flatMap { try? JSON.parse($0) }?["error"]?.stringValue ?? ""
+            XCTAssertTrue(error.hasSuffix("不是有效数字"), error)
+        }
+        XCTAssertEqual(transport.requested, [])                    // 参数不对，不去取数
+    }
+
     func testIntegerFieldsTooBigForIntAreBadParams() async throws {
         let (service, transport, _) = try replayService(["now": "2026-12-03T04:00:00Z", "responses": []])
         // 页面的随机种子只查 Number.isInteger，1e20 拦不住

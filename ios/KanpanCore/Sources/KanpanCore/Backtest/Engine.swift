@@ -5,6 +5,8 @@ import Foundation
 /// 规则：目标仓位在 T 日收盘后确定，默认 T+1 日开盘价成交（next_open），也可以当日收盘价成交（close）；
 /// 买入数量按「手」取整；佣金（含最低收费）、印花税、过户费 / 规费、滑点全部计入；A 股涨停买不进、跌停卖不出
 /// （顺延）、T+1；止损 / 止盈 / 移动止损按盘中最高最低价触发，跳空时按开盘价成交，触发后等信号归零再重新入场；
+/// A 股 T+1：只要有当天能卖的持仓就检查，触发时当天买入的那部分卖不了，下一个交易日开盘卖出（成交原因用触发的
+/// 那一个，开盘跌停就顺延），卖完之前不再买入；
 /// 价格用涨跌幅复权价，下单数量和按股计费按当时的真实股价折算。详见 README「回测是怎么算的」。
 public struct EngineConfig {
     public var rules: TradingRules
@@ -75,6 +77,7 @@ public enum Engine {
         var peak = 0.0             // 持仓以来的最高价（到前一日为止）
         var current = 0.0          // 已经执行到位的目标仓位
         var stopped = false        // 止损 / 止盈离场后，等待信号归零
+        var pendingExit = ""       // 止损 / 止盈当天买入的部分（T+1 卖不了）等下一个交易日开盘卖出；值是触发的原因
         var trade: (entryDate: String, entryIndex: Int, cost: Double, proceeds: Double, entryPrice: Double, buyUnits: Double)?
         var boughtToday = 0.0
 
@@ -178,6 +181,7 @@ public enum Engine {
         func rebalance(_ i: Int, _ want: Double, _ px: Double, _ atOpen: Bool) {
             if abs(want - current) < 1e-9 { return }
             if want > current {
+                if !pendingExit.isEmpty { return }       // 止损后还有没卖完的，卖完之前不买
                 if limit && (atOpen ? upO[i] : upC[i]) {
                     res.blockedBuys += 1
                     return
@@ -200,9 +204,18 @@ public enum Engine {
         let benchBase = o[i0]
         for (k, i) in (i0...i1).enumerated() {
             boughtToday = 0.0
+            if !pendingExit.isEmpty && units > 0 {      // 前一天止损时卖不了的部分，今天开盘卖
+                if limit && dnO[i] {
+                    res.blockedSells += 1
+                } else {
+                    _ = sell(i, o[i], 0.0, pendingExit)
+                }
+            }
+            if units <= 1e-12 { pendingExit = "" }
             if cfg.execution == "next_open" { rebalance(i, desired(i - 1), o[i], true) }
 
-            if hasStops && units > 0 && !(rules.tPlus1 && boughtToday > 0) {
+            let sellable = units - (rules.tPlus1 ? boughtToday : 0.0)
+            if hasStops && pendingExit.isEmpty && sellable > 1e-12 {
                 var stopPx: Double?
                 var stopReason = ""
                 if let sl = cfg.stopLoss, sl != 0 {
@@ -232,6 +245,7 @@ public enum Engine {
                     } else if sell(i, fp, 0.0, reason) {
                         stopped = true
                         current = 0.0
+                        if units > 1e-12 { pendingExit = reason }   // 当天买入的部分（T+1）留到下一个交易日开盘卖
                     }
                 }
             }

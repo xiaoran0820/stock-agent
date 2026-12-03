@@ -133,7 +133,7 @@ final class AIParityTests: XCTestCase {
         for c in fixture["context_notes"]!.arrayValue! {
             XCTAssertEqual(Prompts.contextNote(parser.date(from: c["now"]!.stringValue!)!), c["note"]!.stringValue!)
         }
-        XCTAssertEqual(Tools.definitions.count, 14)
+        XCTAssertEqual(Tools.definitions.count, 16)                                // 和 Python 版的 TOOLS 一样多
         XCTAssertFalse(Prompts.system.isEmpty)
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-/// 本地存储（SQLite）：自选股、对话记录、回测结果。对应 Python 版 stockagent/store.py：
+/// 本地存储（SQLite）：自选股、对话记录、回测结果、选股记录。对应 Python 版 stockagent/store.py：
 /// 同一个文件名（stockagent.db）、同样的表结构，覆盖安装 Python 版之后原来的数据接着用。单用户应用，一把锁足够。
 public final class Store {
     static let schema = """
@@ -19,9 +19,15 @@ public final class Store {
         CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
         CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS brain_state (conversation_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS screen_runs (
+            id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, universe TEXT NOT NULL,
+            preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL, key TEXT);
+        CREATE INDEX IF NOT EXISTS idx_screen_runs_time ON screen_runs(created_at);
         """
 
     public static let maxArtifacts = 400
+    /// 选股记录单独一张表、单独的上限：要隔几周几个月回头看，不能被回测结果挤掉
+    public static let maxScreenRuns = 500
     public static let defaultWatchlist: [(String, String, String, String)] = [
         ("000300.SH", "沪深300", "CN", "index"), ("600519.SH", "贵州茅台", "CN", "stock"),
         ("300750.SZ", "宁德时代", "CN", "stock"), ("00700.HK", "腾讯控股", "HK", "stock"),
@@ -53,6 +59,14 @@ public final class Store {
         sqlite3_busy_timeout(db, 5000)
         try exec("PRAGMA journal_mode=WAL")
         try exec(Self.schema)
+        let columns = try all("PRAGMA table_info(screen_runs)").compactMap { row -> String? in
+            if case let .text(name)? = row["name"] { return name }
+            return nil
+        }
+        if !columns.contains("key") {          // Python 版第一版的选股记录表没有 key（同一天同样的选股只留一条）
+            try exec("ALTER TABLE screen_runs ADD COLUMN key TEXT")
+        }
+        try exec("CREATE INDEX IF NOT EXISTS idx_screen_runs_key ON screen_runs(key)")
         if getKV("watchlist_seeded") == nil {
             let now = Date().timeIntervalSince1970
             for (i, (sym, name, market, kind)) in Self.defaultWatchlist.enumerated() {
@@ -327,5 +341,73 @@ extension Store {
                 m["content"] = (m["content"]?.stringValue).flatMap { try? JSON.parse($0) } ?? .object([:])
                 return m
             }
+    }
+}
+
+// MARK: - 选股记录
+
+extension Store {
+    /// 存一次选股的完整结果（和接口当时返回的一样），返回记录 id。超过上限时删掉最老的。
+    ///
+    /// 已经有同一个 key 的记录（同一个数据日期、同样的请求，见 Screen.recordKey）时更新那一条，
+    /// id 不变、时间改成现在，不再加一条。
+    @discardableResult
+    public func saveScreenRun(_ result: JSONObject, key: String?) throws -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        var rid = Store.newID()
+        var exists = false
+        if let key, !key.isEmpty, let old = try one("SELECT id FROM screen_runs WHERE key=?", [.text(key)]),
+           case let .text(id)? = old["id"] {
+            rid = id
+            exists = true
+        }
+        func text(_ value: JSON?) -> String {
+            guard let value, !Py.falsy(value) else { return "" }
+            return Py.str(value)
+        }
+        let universe = result["universe"]?.objectValue?["id"].map { Py.str($0) } ?? ""
+        let preset: Value = result["preset"]?.objectValue?["id"].map { value in
+            if case .null = value { return .null }
+            return .text(Py.str(value))
+        } ?? .null
+        let matched = result["counts"]?.objectValue?["matched"].flatMap { Py.falsy($0) ? nil : $0.intValue } ?? 0
+        let shown = result["items"]?.arrayValue?.count ?? 0
+        var payload = result
+        payload["id"] = .string(rid)
+        let values: [Value] = [.real(Date().timeIntervalSince1970), .text(Py.prefix(text(result["title"]), 200)),
+                               .text(universe), preset, .int(matched), .int(shown),
+                               .text(JSON.object(payload).serialized(spaced: true)), key.map(Value.text) ?? .null, .text(rid)]
+        if exists {
+            try run("UPDATE screen_runs SET created_at=?, title=?, universe=?, preset=?, matched=?, shown=?, "
+                    + "payload=?, key=? WHERE id=?", values)
+        } else {
+            try run("INSERT INTO screen_runs(created_at, title, universe, preset, matched, shown, payload, key, id) "
+                    + "VALUES (?,?,?,?,?,?,?,?,?)", values)
+        }
+        try run("DELETE FROM screen_runs WHERE id NOT IN (SELECT id FROM screen_runs ORDER BY created_at DESC LIMIT ?)",
+                [.int(Store.maxScreenRuns)])
+        return rid
+    }
+
+    /// 一条选股记录：存的时候的完整结果，加上 id 和保存时间。
+    public func getScreenRun(_ id: String) throws -> JSONObject? {
+        guard let row = try one("SELECT created_at, payload FROM screen_runs WHERE id=?", [.text(id)]) else { return nil }
+        let r = Store.json(row, ["created_at", "payload"])
+        var out = (r["payload"]?.stringValue).flatMap { try? JSON.parse($0) }?.objectValue ?? JSONObject()
+        out["id"] = .string(id)
+        out["created_at"] = r["created_at"] ?? .null
+        return out
+    }
+
+    public func listScreenRuns(limit: Int = 50) throws -> [JSONObject] {
+        let columns = ["id", "created_at", "title", "universe", "preset", "matched", "shown"]
+        return try all("SELECT id, created_at, title, universe, preset, matched, shown FROM screen_runs "
+                       + "ORDER BY created_at DESC LIMIT ?", [.int(limit)]).map { Store.json($0, columns) }
+    }
+
+    @discardableResult
+    public func deleteScreenRun(_ id: String) throws -> Bool {
+        try run("DELETE FROM screen_runs WHERE id=?", [.text(id)]) > 0
     }
 }

@@ -104,13 +104,16 @@ final class ServerTests: XCTestCase {
 
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
-        // 阶段 4 起原来的接口都搬完了；Python 版后来加的选股记录在 iPhone 版第二阶段搬，现在回「还没做」
-        XCTAssertEqual(Set(KanpanAPI.pending.map(\.2)), ["选股记录"])
-        for (method, path) in [("GET", "/api/screen/runs"), ("GET", "/api/screen/runs/abc"),
-                               ("GET", "/api/screen/runs/abc/track"), ("DELETE", "/api/screen/runs/abc")] {
-            let pending = try RawHTTP.request(port: running.port, method, path, headers: ["X-Requested-With: stockagent"])
-            XCTAssertEqual(pending.status, 501, path)
-            XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（选股记录）", path)
+        // 第二阶段把选股记录也搬完了，没有「还没做」的接口
+        XCTAssertTrue(KanpanAPI.pending.isEmpty)
+        let runs = try RawHTTP.get(port: running.port, "/api/screen/runs")
+        XCTAssertEqual(runs.status, 200)
+        XCTAssertEqual(runs.json?["items"], .array([]))
+        for (method, path) in [("GET", "/api/screen/runs/abc"), ("GET", "/api/screen/runs/abc/track"),
+                               ("DELETE", "/api/screen/runs/abc")] {
+            let missing = try RawHTTP.request(port: running.port, method, path, headers: ["X-Requested-With: stockagent"])
+            XCTAssertEqual(missing.status, 404, path)
+            XCTAssertEqual(missing.json?["error"], "没有这条选股记录（可能已经删了）", path)
         }
         let models = try RawHTTP.request(port: running.port, "POST", "/api/ai/models", body: "{}",
                                          headers: ["X-Requested-With: stockagent"])

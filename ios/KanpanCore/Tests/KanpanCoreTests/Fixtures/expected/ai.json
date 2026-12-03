@@ -4126,6 +4126,79 @@
     ]
    },
    "text": "修改自选股"
+  },
+  {
+   "name": "screen_stocks",
+   "args": {
+    "universe": "hs300",
+    "preset": "value"
+   },
+   "text": "条件选股：沪深300，低估值"
+  },
+  {
+   "name": "screen_stocks",
+   "args": {
+    "universe": "a_all"
+   },
+   "text": "条件选股：全部 A 股"
+  },
+  {
+   "name": "screen_stocks",
+   "args": {
+    "universe": "watchlist",
+    "preset": "nope"
+   },
+   "text": "条件选股：自选股"
+  },
+  {
+   "name": "screen_stocks",
+   "args": {
+    "universe": "zz"
+   },
+   "text": "条件选股"
+  },
+  {
+   "name": "screen_stocks",
+   "args": {},
+   "text": "条件选股"
+  },
+  {
+   "name": "get_strategy_signals",
+   "args": {
+    "symbol": "600519"
+   },
+   "text": "查看策略信号：600519"
+  },
+  {
+   "name": "get_strategy_signals",
+   "args": {
+    "watchlist": true,
+    "strategy": "macd"
+   },
+   "text": "查看策略信号：自选股，MACD 金叉死叉"
+  },
+  {
+   "name": "get_strategy_signals",
+   "args": {
+    "watchlist": true,
+    "strategy": "nope"
+   },
+   "text": "查看策略信号：自选股"
+  },
+  {
+   "name": "get_strategy_signals",
+   "args": {
+    "watchlist": true
+   },
+   "text": "查看策略信号：自选股"
+  },
+  {
+   "name": "get_strategy_signals",
+   "args": {
+    "symbol": "00700",
+    "strategy": "chandelier"
+   },
+   "text": "查看策略信号：00700，突破 + 吊灯止损"
   }
  ],
  "context_notes": [
