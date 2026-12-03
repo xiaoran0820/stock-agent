@@ -540,13 +540,14 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - **措辞**：工具说明、提示词、选股和信号的返回里不出现「推荐」「建议买入」「目标价」「必涨」（"不是推荐"这种否定说法除外），`tests/test_tools_screen_signals.py` 逐字检查；用到选股和信号的地方都要让人看到"策略是纪律，不是预测"和这个项目的结论（35 种强化学习练法、38 个找规律的检验都没过关，没有办法稳定跑赢买入持有）。
 - **自有的三个策略**（`chandelier`、`vol_target`、`trend_vote`）的参数是文献里的常用值，评估规则事先写在 `docs/strategy-plan.md` 第 11 节，别在评估用的 38 只股票上调参数；预热按 `strategies._WARMUP` 里各自的窗口算（不套"每个数字参数都当周期、乘 3"的通用算法），每月调整的两个用 `strategies._monthly`，只看当天和前一天的日期。`strategy_eval.py` 是离线工具，网页和助手不调用。
 - **成交量的单位**：腾讯的单只行情、日 K、分时里，A 股成交量是手、科创板（688 / 689）是股，统一换成股用 `tencent._volume_mult`（2026-12-03 拿新浪的日线、周线核对过，科创板上市以来一直是股）；排行榜接口不一样，科创板在那里也是手。
-- **ETF 的涨跌幅看行情**：ETF 是 10% 还是 20% 光看代码分不全（深交所 159 开头的两种都有），所以 `service._build_history` 给 ETF 取一次行情（`_etf_limit_today`：涨停价 ÷ 昨收 − 1），交给 `markets.price_limit_pct(sym, d, etf_today_pct)`：超过 15% 的从 `CHINEXT_REFORM`（2020-08-24）起按 20%，其余 10%；行情没取到时按代码（上交所 588 / 589 开头 20%，其余 10%）。股票不取这次行情。离线的测试要把 `tencent.quotes` 也换掉，不然会联网。
+- **ETF 的涨跌幅看行情**：ETF 是 10% 还是 20% 光看代码分不全（深交所 159 开头的两种都有），所以 `service._build_history` 给 ETF 取一次行情（`_etf_limit_today`：涨停价 ÷ 昨收 − 1），交给 `markets.price_limit_pct(sym, d, etf_today_pct)`：超过 15% 的从 `CHINEXT_REFORM`（2020-08-24）起按 20%，其余 10%；行情没取到时按代码（上交所 588 / 589 开头 20%，其余 10%）。股票不取这次行情。测试里取 ETF 的日 K 时要把行情（`tencent.quotes` 或 `service.get_quote`）也换掉，不然会联网。
 - **Swift 版**：选股、策略信号、选股记录和跟踪、三个自有策略都要在 `ios/KanpanCore` 里有一份；Python 这边改了，按 CLAUDE.md「一处改动，两边都改」做。
 
 ### 发现的、不归 strategy 改的
 
 - **README「回测是怎么算的」里 ST 的说法过时了**（README 第 232 行）：2026-07-06 起沪深主板 ST、*ST 股票的涨跌幅限制从 5% 放宽到 10%（[新华网](https://www.news.cn/fortune/20260706/21958d63bab64ce180cc97d1a6af6b50/c.html)），创业板、科创板的 ST 本来就是 20%。建议改成："ST 股识别不出来，按普通规则处理：2026 年 7 月 6 日起主板 ST 也是 10%，这以前是 5%，所以只有更早的 ST 股回测会把涨跌停算宽。新股上市头几天不设涨跌幅，也识别不出来。"同一天起盘后固定价格交易（15:05~15:30）扩到全部 A 股和沪深 ETF，成交量会加进当天的日 K，所以 15:30 以后日 K 才定下来（R2）。`markets.price_limit_pct` 的注释已改；`stockagent/web/js/glossary.js` 第 28 行"ST 股 ±5%"和 Swift 的 `Markets.swift` 第 154 行注释不归我改，记在 `docs/bug-audit-2026-12-03.md`「别的会话顺手发现的」。
 - **页面的术语表**（`stockagent/web/js/glossary.js` 第 28 行"涨停"）只说了主板、创业板、科创板和 ST，没提 ETF；要补的话：跟踪创业板、科创板指数的 ETF 是 20%，其余 10%。里面"ST 股 ±5%"过时了，已经记在 `docs/bug-audit-2026-12-03.md`「别的会话顺手发现的」。
+- **测试没有统一的断网保护**：CLAUDE.md 说测试不访问真实行情接口，但没有东西拦着，漏了也照样通过（第 4 步的一条测试就是这样，见第 11 节「断网核对」）。可以在 `tests/conftest.py` 里拦下本机以外的连接（放行 127.0.0.1，模拟的模型服务要用）；`conftest.py` 不归 strategy 改，要不要加由 leader 定。
 
 ## 11. 完成情况
 
@@ -781,6 +782,8 @@ Swift 版要跟着改的（ios 会话）：`Strategies.swift` 加这三个策略
   3. 选股那组（`screen/sets/...` 和 `recorded/screen.json`）：iPhone 版的选股是对照我第 2 步的提交 `d58e547` 搬的（ios 的提交 `7119b61`），之后第 3 步的选股记录（返回里的 `id`）、R1（港股不再按名字剔除 ST，那个场景符合的从 88 只变成 94 只）、R5（返回里的 `limit`）还没跟上；R3 让跟踪多取不复权日 K，合成的数据源也跟着变了。
   
   A7、科创板成交量、ETF 的涨跌幅（包括看行情那次）没有让对照素材报错（素材里没有碰到这几种情况），所以 Swift 版这几处要照上一节的清单改，不会有现成的对照提醒。
+
+**断网核对**（ETF 改成看行情以后）：用一个临时的 pytest 插件拦下本机以外的连接，跑了一遍全量测试。ETF 多取的那次行情没有让任何测试联网；但第 4 步写的 `test_demo_brain_has_screen_and_signal_scripts` 每次都去腾讯排行榜接口取沪深 300 成分股（演示模式选的是沪深300 池，测试的假数据没替换 `get_index_members`），联网时碰巧能过，已补上（`e6648c9`），断网下这个文件 24 个全过、没有对外连接。另外被拦下的 `tests/test_launchers.py::test_an_invalid_host_is_explained` 是故意解析一个无效的主机名，属于插件误伤，不是联网。`e6648c9` 之后照常跑全量：632 个通过，失败的还是那 2 个 iPhone 对照。
 
 **`setup check`**：A4 改了网格的说明，`run_backtest` 工具说明里那一句跟着变；重新导出 `agents/stock-agent.md`（`473f499`）后通过。
 
