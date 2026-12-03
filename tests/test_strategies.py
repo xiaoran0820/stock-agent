@@ -200,11 +200,26 @@ def test_monthly_strategies_need_only_their_warmup(name):
         np.testing.assert_allclose(part[warm - 1:], full[i0 - 1:], atol=0.1 if name == "vol_target" else 0)
 
 
+def test_chandelier_needs_only_its_warmup():
+    """R7：吊灯止损带状态（持有以来的最高价）。预热只够指标（默认参数 61 根）时，区间开头"是不是持有"
+    取决于预热给了几根，这里的 400 个起点里有 31 个对不上；按 3 倍窗口留以后，只给预热和给全部历史一样。"""
+    params = normalize_params("chandelier", {})
+    warm = warmup_bars("chandelier", params)
+    assert warm == 3 * 55 + 5
+    for seed in range(8):
+        df = _long_frame(seed=seed)
+        full = compute_target("chandelier", params, df, 0)
+        for i0 in range(250, 890, 13):
+            part = compute_target("chandelier", params, df.iloc[i0 - warm:].reset_index(drop=True), warm)
+            np.testing.assert_array_equal(part[warm - 1:], full[i0 - 1:], err_msg=f"seed={seed} i0={i0}")
+
+
 def test_new_strategies_describe_and_warm_up_by_their_own_windows():
     assert describe("chandelier", normalize_params("chandelier", {})) == "55日突破 + 吊灯止损(22日ATR×3)"
     assert describe("vol_target", normalize_params("vol_target", {})) == "252日动量 + 波动率定仓(目标40%)"
     assert describe("trend_vote", normalize_params("trend_vote", {})) == "21/63/252日涨跌表决(至少2票)"
-    assert warmup_bars("chandelier", normalize_params("chandelier", {})) == 61
+    assert warmup_bars("chandelier", normalize_params("chandelier", {})) == 170
+    assert warmup_bars("chandelier", normalize_params("chandelier", {"entry": 20, "atr_period": 10})) == 65
     assert warmup_bars("vol_target", normalize_params("vol_target", {"vol_com": 120})) == 3 * 120 + 30
     assert warmup_bars("trend_vote", normalize_params("trend_vote", {"long": 750})) == 750 + 31
 

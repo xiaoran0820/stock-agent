@@ -344,10 +344,12 @@ def normalize_params(name: str, params: dict | None) -> dict:
     return out
 
 
-# 新加的三个策略按实际用到的窗口算预热（滚动窗口 + 1 根；指数加权取 3 倍质心；每月调整的再留一个月），
+# 新加的三个策略按实际用到的窗口算预热（指数加权取 3 倍质心；每月调整的再留一个月），
 # 不套下面"每个数字参数都当周期、乘 3"的通用算法：252 日的窗口按通用算法要预热 761 根，取数多出两年。
+# 吊灯止损带状态（持有以来的最高价）：窗口 + 1 根只够指标，区间开头"是不是持有"还取决于预热给了几根
+# （默认参数 61 根时，40 条随机行情 2000 个起点里 6.5% 开头状态和给全部历史时不一样），所以按 3 倍窗口留，量过是 0。
 _WARMUP = {
-    "chandelier": lambda p: max(p["entry"], p["atr_period"]) + 1,
+    "chandelier": lambda p: 3 * max(p["entry"], p["atr_period"]),
     "vol_target": lambda p: max(p["lookback"] + 1, 3 * p["vol_com"]) + 25,
     "trend_vote": lambda p: p["long"] + 1 + 25,
 }
