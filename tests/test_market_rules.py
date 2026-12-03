@@ -2,9 +2,46 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
+from stockagent.data import tencent
 from stockagent.markets import parse_symbol
+
+# 2026-12-03 收盘后腾讯接口的原值：代码、价格、成交量 f[36]、成交额 f[37]（万元）。
+# 科创板的成交量本来就是股（成交额 ÷ 成交量 ≈ 价格），创业板、主板是手。
+VOLUME_SAMPLES = [("sh688981", 130.0, 37707428, 492695, 37707428),        # 中芯国际
+                  ("sh689009", 31.08, 7809822, 24195, 7809822),           # 九号公司（科创板存托凭证）
+                  ("sz300750", 211.65, 378264, 805491, 37826400)]         # 宁德时代
+
+
+def _quote_body(code: str, price: float, vol: float, amount_wan: float) -> str:
+    f = ["0"] * 70
+    f[1], f[2], f[3], f[4], f[5] = "测试", code[2:], str(price), str(price), str(price)
+    f[30], f[33], f[34], f[36], f[37] = "20261203150000", str(price), str(price), str(vol), str(amount_wan)
+    return "~".join(f)
+
+
+@pytest.mark.parametrize("code, price, vol, amount_wan, shares", VOLUME_SAMPLES)
+def test_star_market_volume_is_already_in_shares(code, price, vol, amount_wan, shares, monkeypatch):
+    """科创板成交量：单只行情、日 K、分时三处都不再乘 100（以前是真实值的 100 倍）。"""
+    q = tencent._parse_quote(code, _quote_body(code, price, vol, amount_wan))
+    assert q["volume"] == shares
+    assert q["amount"] / q["volume"] == pytest.approx(price, rel=0.02)       # 成交额 ÷ 成交量 ≈ 价格
+
+    sym = parse_symbol(code[2:])
+    rows = [["2026-12-02", "129.000", "130.500", "131.000", "128.000", "1000.000"],
+            ["2026-12-03", f"{price:.3f}", f"{price:.3f}", f"{price:.3f}", f"{price:.3f}", f"{vol:.3f}"]]
+    monkeypatch.setattr(tencent, "_collect", lambda *a, **k: (rows, True))
+    bars = tencent.daily_bars(sym, date(2026, 12, 1))
+    assert bars["volume"] == [1000 * shares / vol, shares]
+
+    minute = {"data": {code: {"data": {"date": "20261203", "data": ["0930 130.50 1000 130500.00",
+                                                                     f"1500 {price} {vol} 0"]}}}}
+    monkeypatch.setattr(tencent.http, "get_json", lambda *a, **k: minute)
+    points = tencent.minute_series(sym)["points"]
+    assert [p["volume"] for p in points] == [1000 * shares / vol, shares]
 
 
 @pytest.mark.parametrize("text, canonical", [

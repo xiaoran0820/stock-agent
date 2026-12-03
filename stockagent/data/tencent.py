@@ -65,6 +65,18 @@ def _parse_time(market: str, text: str) -> str | None:
     return dt.isoformat(timespec="seconds")
 
 
+def _volume_mult(sym: Symbol) -> float:
+    """行情、日 K、分时里的成交量换成"股"要乘的数。
+
+    A 股多数是"手"（×100），科创板（688 / 689）本来就是"股"：2026-12-03 拿新浪的日线（2022-09 起逐日）
+    和周线（上市起逐周）核对过金山办公、中芯国际、九号公司、天合光能，上市以来一直是股，当天的行情和分时也是
+    （成交额 ÷ 成交量 ≈ 价格）。港股、美股是股。排行榜接口另算：科创板在那里也是手（见 parse_rank_row）。
+    """
+    if sym.market != "CN":
+        return 1.0
+    return 1.0 if sym.code.startswith(("688", "689")) else 100.0
+
+
 def _parse_quote(var: str, body: str) -> dict | None:
     f = body.split("~")
     if len(f) < 40:
@@ -106,7 +118,7 @@ def _parse_quote(var: str, body: str) -> dict | None:
         amt = _f(f, 37)
         q.update({
             "currency": "CNY",
-            "volume": vol * 100 if vol is not None else None,       # 手 -> 股
+            "volume": vol * _volume_mult(sym) if vol is not None else None,   # 统一成股（科创板本来就是股）
             "amount": amt * 1e4 if amt is not None else None,       # 万元 -> 元
             "turnover_pct": _nz(_f(f, 38)),
             "pe_ttm": _nz(_f(f, 39)),
@@ -250,7 +262,7 @@ def daily_bars(sym: Symbol, start: date) -> dict:
     wanted = [r for r in raw_rows if r[0] >= start.isoformat()]
     if wanted and len(wanted) < len(raw_rows):
         raw_rows, exhausted = wanted, False
-    vol_mult = 100.0 if sym.market == "CN" else 1.0
+    vol_mult = _volume_mult(sym)
     dates, raw, volume, events = [], [], [], {}
     for r in raw_rows:
         try:
@@ -415,7 +427,7 @@ def minute_series(sym: Symbol) -> dict:
     inner = node.get("data") or {}
     rows = inner.get("data") or []
     day = inner.get("date")
-    vol_mult = 100.0 if sym.market == "CN" else 1.0
+    vol_mult = _volume_mult(sym)
     points = []
     for line in rows:
         seg = str(line).split(" ")
