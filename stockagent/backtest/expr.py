@@ -265,6 +265,8 @@ def evaluate(expr: str, df: pd.DataFrame) -> pd.Series:
         value = _Evaluator(df).ev(tree)
     except ExprError:
         raise
+    except OverflowError:                 # 几百位的整数、int(inf) 这类
+        raise ExprError("表达式里的数字太大，算不了") from None
     except (TypeError, ValueError) as exc:
         raise ExprError(f"表达式无法计算：{exc}") from None
     if isinstance(value, pd.Series) and value.dtype != bool and not pd.api.types.is_bool_dtype(value):

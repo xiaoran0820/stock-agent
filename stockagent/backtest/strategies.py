@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -304,14 +305,15 @@ def normalize_params(name: str, params: dict | None) -> dict:
     for p in strat.params:
         v = params.get(p.name, p.default)
         try:
-            if p.type == "int":
-                if isinstance(v, bool) or float(v) != int(float(v)):
-                    raise ValueError
-                v = int(float(v))
-            elif p.type == "float":
+            if p.type in ("int", "float"):
                 if isinstance(v, bool):
                     raise ValueError
-                v = float(v)
+                x = float(v)                    # "inf"、1e999 在这里变成 inf；几百位的整数会抛 OverflowError
+                if not math.isfinite(x):
+                    raise StrategyError(f"参数 {p.name} 不是有效数字")
+                if p.type == "int" and x != int(x):
+                    raise ValueError
+                v = int(x) if p.type == "int" else x
             elif p.type == "bool":
                 if isinstance(v, str):
                     v = v.strip().lower() in ("1", "true", "yes", "是")
@@ -326,11 +328,10 @@ def normalize_params(name: str, params: dict | None) -> dict:
                     raise StrategyError(f"自定义策略必须提供 {p.name}（{p.label}）")
         except StrategyError:
             raise
-        except (TypeError, ValueError):
-            raise StrategyError(f"参数 {p.name}（{p.label}）应为 {p.type} 类型，收到 {v!r}") from None
+        except (TypeError, ValueError, OverflowError):
+            shown = repr(v) if len(repr(v)) <= 40 else repr(v)[:37] + "..."
+            raise StrategyError(f"参数 {p.name}（{p.label}）应为 {p.type} 类型，收到 {shown}") from None
         if p.type in ("int", "float"):
-            if not np.isfinite(v):
-                raise StrategyError(f"参数 {p.name} 不是有效数字")
             if (p.min is not None and v < p.min) or (p.max is not None and v > p.max):
                 raise StrategyError(f"参数 {p.name}（{p.label}）应在 {p.min:g} ~ {p.max:g} 之间，收到 {v:g}")
         out[p.name] = v

@@ -99,8 +99,6 @@ def _normalize(name: str, params: dict | None) -> dict:
         return normalize_params(name, params)
     except StrategyError as exc:
         raise SignalError(str(exc)) from None
-    except OverflowError:                      # int(float("inf")) 这类，normalize_params 没接住
-        raise SignalError("参数里有不是有效数字的值") from None
 
 
 # ---------------------------------------------------------------- 计算 ----

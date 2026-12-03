@@ -68,6 +68,25 @@ def test_normalize_params_validation():
         compute_target("ma_cross", normalize_params("ma_cross", {"fast": 30, "slow": 20}), make_frame([1] * 50), 0)
 
 
+def test_huge_or_infinite_numbers_are_rejected_politely(random_frame):
+    """A6：整数参数给 inf、1e999、1e300、几百位的整数，表达式里写几百位的整数，都要变成看得懂的错误，不能抛 OverflowError。"""
+    for bad, msg in (({"fast": "inf"}, "有效数字"), ({"fast": "1e999"}, "有效数字"), ({"fast": float("inf")}, "有效数字"),
+                     ({"fast": float("nan")}, "有效数字"), ({"fast": 1e300}, "之间"), ({"fast": 10 ** 400}, "fast")):
+        with pytest.raises(StrategyError, match=msg):
+            normalize_params("ma_cross", bad)
+    with pytest.raises(StrategyError, match="有效数字"):
+        normalize_params("grid", {"step_pct": float("inf")})
+    with pytest.raises(expr.ExprError, match="太大"):
+        expr.evaluate("close > " + "9" * 400, random_frame)
+    with pytest.raises(expr.ExprError, match="太大"):
+        expr.evaluate("close > ma(close, 1e999)", random_frame)            # int(inf)
+    with pytest.raises(expr.ExprError, match="之间"):
+        expr.evaluate("close > ma(close, 1e300)", random_frame)            # 有限的大数本来就有范围检查
+    params = normalize_params("custom", {"buy_when": "close > " + "9" * 400, "sell_when": "close < 1"})
+    with pytest.raises(StrategyError, match="太大"):
+        compute_target("custom", params, random_frame, 0)
+
+
 def test_catalog_and_descriptions():
     names = [s["name"] for s in list_strategies()]
     assert names[0] == "buy_hold" and "custom" in names and len(names) == len(set(names))

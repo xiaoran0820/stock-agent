@@ -273,6 +273,17 @@ def test_backtest_api_reports_readable_errors(env):
     assert len(client.get("/api/strategies").json()["strategies"]) >= 10
 
 
+@pytest.mark.parametrize("params", ['{"fast": 1e300}', '{"fast": "inf"}', '{"slow": 1e999}', '{"fast": 1' + "0" * 400 + '}',
+                                    '{"buy_when": "close > ' + "9" * 400 + '", "sell_when": "close < 1"}'])
+def test_backtest_rejects_numbers_too_big_with_a_readable_400(env, params):
+    """A6：超大的数、inf，以前抛出没接住的 OverflowError / TypeError，回 500。"""
+    client = env()
+    strategy = "custom" if "buy_when" in params else "ma_cross"
+    body = '{"symbol": "600000", "strategy": "%s", "params": %s}' % (strategy, params)
+    resp = client.post("/api/backtest", content=body, headers={**CSRF, "Content-Type": "application/json"})
+    assert resp.status_code == 400 and resp.json()["error"]
+
+
 def test_history_endpoint_shapes_bars_for_charts(env):
     client = env()
     data = client.get("/api/history", params={"symbol": "600000", "count": 60}).json()
