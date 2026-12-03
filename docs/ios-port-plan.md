@@ -1,6 +1,6 @@
 # iPhone 版（Swift）这一轮要跟上的东西
 
-leader 写的任务说明，ios 会话做。分工和规矩见 `docs/team-2026-12-03.md`（先读）；iPhone 版本身怎么回事见 `ios/README.md` 和 `docs/ios-swift-plan.md`。
+leader 写的任务说明。原计划另开一个 ios 会话，后来改由 audit 会话兼做（下文的"ios 会话"就是它）。分工和规矩见 `docs/team-2026-12-03.md`（先读）；iPhone 版本身怎么回事见 `ios/README.md` 和 `docs/ios-swift-plan.md`。
 
 ## 1. 要达成什么
 
