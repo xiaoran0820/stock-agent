@@ -170,6 +170,7 @@ a, button, input, select, textarea, label, summary { touch-action: manipulation;
 .flat { color: var(--ink-3); }
 .muted { color: var(--ink-3); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.nowrap { white-space: nowrap; }           /* 日期这类不该在连字符处折开的一段 */
 ::selection { background: color-mix(in srgb, var(--accent) 24%, transparent); }
 
 /* 价格跳动：涨了闪"涨"的底色，跌了闪"跌"的底色，一秒左右淡掉（哪个元素闪由 market.js 决定） */

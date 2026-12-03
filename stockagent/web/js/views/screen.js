@@ -377,6 +377,7 @@ export class ScreenView {
     else fill(this.main, h("div", { class: "panel panel-pad" }, loading("正在取股票池的行情：第一次取全部 A 股、港股主板要几秒到十几秒")));
     try {
       const r = await api.screen(body);
+      if (r.id) this.tracks.delete(r.id);       // 同一天同样的选股，后端更新原来那条（id 不变）：之前取的之后的涨跌作废
       this.shown = { kind: "result", id: r.id || null };
       history.replaceState(null, "", r.id ? `#/screen/${encodeURIComponent(r.id)}` : "#/screen");
       this.renderResult(r, null);

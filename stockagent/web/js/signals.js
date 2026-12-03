@@ -21,6 +21,9 @@ export function sinceText(s) {
 
 const pct = (v) => h("b", { class: `num ${dirClass(v)}` }, fmtPct(v));
 
+/** 日期别在连字符处折行（窄屏上出现过"2026-10-"、"30 起"分在两行）：把 YYYY-MM-DD 包成不折行的一段。 */
+const keepDates = (text) => text.split(/(\d{4}-\d{2}-\d{2})/).map((part, i) => (i % 2 ? h("span", { class: "nowrap" }, part) : part));
+
 /** 对话卡片里没有脚注，这句直接写在下面。 */
 export const NOT_ADVICE = "按规则算出的状态，不是买卖建议。策略是纪律，不是预测。";
 
@@ -31,10 +34,12 @@ export function signalsView(r, { onBacktest, compact = false } = {}) {
   const rows = r.strategies.map((s) => {
     const body = [
       h("span", { class: "sig-main" }, stateMark(s), h("span", { class: "sig-title" }, s.title)),
-      h("span", { class: "sig-since" }, `${s.description} · ${sinceText(s)}`),
-      compact || !s.backtest ? null : h("span", { class: "sig-bt" },
-        `回测 `, pct(s.backtest.total_return_pct), `，买入持有 `, pct(s.backtest.buy_hold.total_return_pct),
-        ` · 最大回撤 ${fmtPct(s.backtest.max_drawdown_pct)} · 交易 ${s.backtest.trades} 次`),
+      h("span", { class: "sig-since" }, keepDates(`${s.description} · ${sinceText(s)}`)),
+      compact || !s.backtest ? null : h("span", { class: "sig-bt" },        // 每个名字和它的数不分在两行
+        h("span", { class: "nowrap" }, "回测 ", pct(s.backtest.total_return_pct)), "，",
+        h("span", { class: "nowrap" }, "买入持有 ", pct(s.backtest.buy_hold.total_return_pct)), " · ",
+        h("span", { class: "nowrap" }, `最大回撤 ${fmtPct(s.backtest.max_drawdown_pct)}`), " · ",
+        h("span", { class: "nowrap" }, `交易 ${s.backtest.trades} 次`)),
     ];
     if (!onBacktest) return h("li", { class: "sig-row" }, ...body);
     return h("li", {}, h("button", { class: "sig-row", type: "button", onClick: () => onBacktest(s) },
@@ -54,7 +59,7 @@ export function signalsView(r, { onBacktest, compact = false } = {}) {
   return h("div", { class: "sig-block" },
     h("p", { class: "sig-lede" }, "每条规则按已经收盘的日 K 算出现在该是什么仓位，后面是它在这只股票上的历史回测。点一行，带着股票和策略去回测。",
       "策略是纪律，不是预测。", refs(1, d)),
-    h("p", { class: "sig-meta" }, h("b", {}, asOf), r.intraday ? "（交易时段里今天的日 K 还没走完，没算进去）" : "",
+    h("p", { class: "sig-meta" }, h("b", {}, asOf), r.intraday ? "（今天的日 K 还没定下来，没算进去）" : "",
       p.start ? ` · 回测 ${p.start} ~ ${p.end}，${p.bars} 个交易日，默认参数和成本` : "", refs(d + 1, notes.length)),
     h("ul", { class: "sig-list" }, ...rows),
     (r.errors || []).length ? h("ul", { class: "sig-errors" },
@@ -72,7 +77,7 @@ export function overviewList(r, { onPick, current } = {}) {
     const inner = [
       h("span", { class: "ov-name" }, h("b", {}, it.name), h("span", {}, it.symbol)),
       stateMark(it),
-      h("span", { class: "ov-since" }, sinceText(it), it.tradable === false ? " · 指数不能直接交易" : ""),
+      h("span", { class: "ov-since" }, keepDates(sinceText(it)), it.tradable === false ? " · 指数不能直接交易" : ""),
     ];
     return h("li", {}, onPick ? h("button", { class: "ov-row", type: "button", "aria-current": it.symbol === current ? "true" : null,
       onClick: () => onPick(it) }, ...inner)
