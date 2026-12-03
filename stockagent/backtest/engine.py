@@ -7,6 +7,8 @@
 - A 股：涨停价买不进、跌停价卖不出（顺延到能成交的那天）；T+1，当日买入不能当日卖出。
 - 止损 / 止盈 / 移动止损按盘中最高最低价触发；跳空时按开盘价成交；
   触发后等到策略信号归零、再次给出买入信号才重新入场。
+  A 股 T+1：只要有当天能卖的持仓就检查；触发时当天买入的那部分卖不了，下一个交易日开盘卖出
+  （成交原因用触发的那一个，开盘跌停就顺延），卖完之前不再买入。
 - 价格使用涨跌幅复权价（等价于分红再投资），下单数量和按股计费按当时的真实股价折算。
 """
 
@@ -85,6 +87,7 @@ def run(df: pd.DataFrame, target: np.ndarray, cfg: EngineConfig, i0: int, i1: in
     peak = 0.0             # 持仓以来的最高价（到前一日为止）
     current = 0.0          # 已经执行到位的目标仓位
     stopped = False        # 止损/止盈离场后，等待信号归零
+    pending_exit = ""      # 止损/止盈当天买入的部分（T+1 卖不了）等下一个交易日开盘卖出；值是触发的原因
     trade: dict | None = None
     bought_today = 0.0
 
@@ -184,6 +187,8 @@ def run(df: pd.DataFrame, target: np.ndarray, cfg: EngineConfig, i0: int, i1: in
         if abs(want - current) < 1e-9:
             return
         if want > current:
+            if pending_exit:                     # 止损后还有没卖完的，卖完之前不买
+                return
             if limit and (up_o[i] if at_open else up_c[i]):
                 res.blocked_buys += 1
                 return
@@ -201,10 +206,18 @@ def run(df: pd.DataFrame, target: np.ndarray, cfg: EngineConfig, i0: int, i1: in
     bench_base = o[i0]
     for k, i in enumerate(range(i0, i1 + 1)):
         bought_today = 0.0
+        if pending_exit and units > 0:           # 前一天止损时卖不了的部分，今天开盘卖
+            if limit and dn_o[i]:
+                res.blocked_sells += 1
+            else:
+                sell(i, o[i], 0.0, pending_exit)
+        if units <= 1e-12:
+            pending_exit = ""
         if cfg.execution == "next_open":
             rebalance(i, desired(i - 1), o[i], True)
 
-        if has_stops and units > 0 and not (rules.t_plus_1 and bought_today > 0):
+        sellable = units - (bought_today if rules.t_plus_1 else 0.0)
+        if has_stops and not pending_exit and sellable > 1e-12:
             stop_px, stop_reason = None, ""
             if cfg.stop_loss:
                 stop_px, stop_reason = entry_px * (1 - cfg.stop_loss), "止损"
@@ -224,6 +237,8 @@ def run(df: pd.DataFrame, target: np.ndarray, cfg: EngineConfig, i0: int, i1: in
                 elif sell(i, fill_px, 0.0, reason):
                     stopped = True
                     current = 0.0
+                    if units > 1e-12:            # 当天买入的部分（T+1）留到下一个交易日开盘卖
+                        pending_exit = reason
         if units > 0:
             peak = max(peak, h[i])
 

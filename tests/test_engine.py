@@ -182,3 +182,37 @@ def test_yearly_returns_split_by_calendar_year():
     out = metrics.yearly_returns(dates, np.array([100, 110, 121, 133.1]), np.array([100, 100, 90, 99.0]), 100.0)
     assert out == [{"year": "2023", "strategy_pct": 10.0, "benchmark_pct": 0.0},
                    {"year": "2024", "strategy_pct": 21.0, "benchmark_pct": -1.0}]
+
+
+def test_stop_loss_on_an_add_on_day_sells_what_can_be_sold():
+    """A7：A 股加仓那天也要查止损。01-03 开盘买 5000 股，01-04 开盘加 4900 股、盘中最低 9.0 跌破止损线 9.5：
+    01-03 买的 5000 股当天按 9.5 卖出；当天买的 4900 股 T+1 卖不了，01-05 开盘按 9.9 卖出，原因都是"止损"。"""
+    df = make_frame([10, 10, 9.9, 9.9], opens=[10, 10, 10, 9.9], lows=[10, 10, 9.0, 9.8])
+    res = run(df, [0.5, 1, 1, 1], rules=CN, capital=100_000, stop_loss=0.05)
+    assert [(f["date"], f["side"], f["shares"], f["price"], f["reason"]) for f in res.fills] == [
+        ("2024-01-03", "buy", 5000, 10.0, "信号"), ("2024-01-04", "buy", 4900, 10.0, "信号"),
+        ("2024-01-04", "sell", 5000, 9.5, "止损"), ("2024-01-05", "sell", 4900, 9.9, "止损")]
+    # 费用：买 50000×0.025%+0.001% = 13.00、49000 → 12.74；卖再加 0.05% 印花税：47500 → 36.10、48510 → 36.8676
+    assert [f["fee"] for f in res.fills] == [13.0, 12.74, 36.1, 36.87]
+    assert res.equity[-1] == pytest.approx(100_000 - 50_013 - 49_012.74 + 47_500 - 36.1 + 48_510 - 36.8676)
+    assert res.position[-1] == 0
+    assert len(res.trades) == 1 and res.trades[0]["exit_date"] == "2024-01-05" and res.trades[0]["exit_reason"] == "止损"
+    assert not res.trades[0]["open"]
+    # 收盘成交的方式不受影响：止损检查时当天还没买，整个仓位当天按 9.5 卖完
+    close_mode = run(df, [0.5, 1, 1, 1], rules=CN, capital=100_000, stop_loss=0.05, execution="close")
+    assert [(f["date"], f["side"], f["reason"]) for f in close_mode.fills][-1] == ("2024-01-04", "sell", "止损")
+    assert close_mode.position[-1] == 0
+
+
+def test_rest_of_a_stopped_position_waits_out_limit_down_opens_and_blocks_new_buys():
+    """A7：止损那天买入的部分，后面几天开盘跌停卖不出就顺延（计入 blocked_sells）；没卖完之前，信号重新给出买入也不买。"""
+    dn = [False, False, False, True, True, True, False]
+    df = make_frame([10, 10, 9.9, 9.0, 8.1, 7.3, 7.5], opens=[10, 10, 10, 9.0, 8.1, 7.3, 7.4],
+                    lows=[10, 10, 9.0, 8.9, 8.1, 7.3, 7.3], dn_open=dn)
+    res = run(df, [0.5, 1, 1, 0, 1, 1, 1], rules=CN, capital=100_000, stop_loss=0.05)
+    assert [(f["date"], f["side"], f["reason"]) for f in res.fills] == [
+        ("2024-01-03", "buy", "信号"), ("2024-01-04", "buy", "信号"), ("2024-01-04", "sell", "止损"),
+        ("2024-01-10", "sell", "止损"), ("2024-01-10", "buy", "信号")]
+    assert res.blocked_sells == 3
+    assert res.fills[3]["shares"] == 4900 and res.fills[3]["price"] == 7.4
+    assert res.trades[0]["exit_date"] == "2024-01-10" and res.trades[0]["exit_reason"] == "止损"
