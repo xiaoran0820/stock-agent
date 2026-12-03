@@ -341,10 +341,19 @@ export class ChatView {
   }
 
   async openList() {
-    const body = h("div", { class: "conv-list" }, loading());
+    if (this.listOpening) return;
+    this.listOpening = true;
+    const got = api.conversations().catch((e) => ({ error: e }));
+    // 列表先等一会儿：本机几十毫秒就回来，回来了再开，浮层按最终的高度滑上来。先开着转圈的话，列表在半路读到时
+    // 浮层一帧长高，上沿往上跳（25 个对话时 144 → 692px，跳 270~550px，无界面 Edge 里量的）。150 毫秒还没回来就先开着转圈
+    const early = await Promise.race([got, new Promise((r) => setTimeout(r, 150))]);
+    this.listOpening = false;
+    const body = h("div", { class: "conv-list" }, early ? null : loading());
     const close = openSheet("历史对话", body);
     try {
-      const { items } = await api.conversations();
+      const res = early || await got;
+      if (res.error) throw res.error;
+      const { items } = res;
       if (!items.length) { fill(body, h("div", { class: "empty" }, "还没有对话")); return; }
       fill(body, ...items.map((c) => {
         const row = h("div", { class: "conv-row" },
