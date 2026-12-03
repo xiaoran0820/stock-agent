@@ -60,6 +60,10 @@ final class KanpanAPI {
             return .error(error.message, status: 400)
         } catch let error as StrategyError {
             return .error(error.message, status: 400)
+        } catch let error as ScreenError {
+            return .error(error.message, status: 400)
+        } catch let error as SignalError {
+            return .error(error.message, status: 400)
         } catch {
             return .error("服务内部出错（\(type(of: error))）", status: 500)
         }
@@ -67,8 +71,17 @@ final class KanpanAPI {
 
     // MARK: - 路由
 
-    /// 还没搬到 Swift 的接口：方法、路径、给用户看的功能名。搬好一个就从这里删掉一个（阶段 4 起全部搬完了）。
-    static let pending: [(String, String, String)] = []
+    /// 还没搬到 Swift 的接口：方法、路径、给用户看的功能名。搬好一个就从这里删掉一个。
+    /// （阶段 4 起全部搬完了；之后 Python 版新加的选股记录在 iPhone 版第二阶段搬，见 docs/ios-port-plan.md）
+    static let pending: [(String, String, String)] = [
+        ("GET", "/api/screen/runs", "选股记录"),
+        ("GET", "/api/screen/runs/{rid}", "选股记录"),
+        ("GET", "/api/screen/runs/{rid}/track", "选股记录"),
+        ("DELETE", "/api/screen/runs/{rid}", "选股记录"),
+    ]
+
+    /// 页面据此决定显示哪些新功能（和 Python 版的 FEATURES 一样；搬过来一个加一个）
+    static let features = ["screen", "signals"]
 
     private func registerRoutes() {
         router.get("/api/status") { [unowned self] request, _ in .json(self.status(request)) }
@@ -86,6 +99,7 @@ final class KanpanAPI {
         registerMarketRoutes()
         registerBacktestRoutes()
         registerAIRoutes()
+        registerScreenRoutes()
 
         for (method, pattern, feature) in KanpanAPI.pending {
             router.add([method], pattern) { _, _ in
@@ -106,6 +120,7 @@ final class KanpanAPI {
         if authed {
             out["agent"] = agentStatus()
             out["session_budget_usd"] = .double(config.sessionBudgetUSD)
+            out["features"] = .array(KanpanAPI.features.map(JSON.string))
         }
         return .object(out)
     }

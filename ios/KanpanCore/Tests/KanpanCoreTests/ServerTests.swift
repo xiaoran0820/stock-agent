@@ -20,6 +20,7 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(json["authenticated"], true)
         XCTAssertEqual(json["agent"], ["ready": false, "mode": "off", "missing": ["api"], "ignored_env": []])
         XCTAssertEqual(json["session_budget_usd"], .double(2.0))
+        XCTAssertEqual(json["features"], ["screen", "signals"])           // 页面据此显示选股、策略信号
     }
 
     func testStaticFiles() throws {
@@ -103,8 +104,14 @@ final class ServerTests: XCTestCase {
 
     func testPendingAndUnknownEndpoints() throws {
         let running = try RunningService()
-        // 阶段 4 起所有接口都搬完了，原来回「还没做」的现在都是真接口
-        XCTAssertTrue(KanpanAPI.pending.isEmpty)
+        // 阶段 4 起原来的接口都搬完了；Python 版后来加的选股记录在 iPhone 版第二阶段搬，现在回「还没做」
+        XCTAssertEqual(Set(KanpanAPI.pending.map(\.2)), ["选股记录"])
+        for (method, path) in [("GET", "/api/screen/runs"), ("GET", "/api/screen/runs/abc"),
+                               ("GET", "/api/screen/runs/abc/track"), ("DELETE", "/api/screen/runs/abc")] {
+            let pending = try RawHTTP.request(port: running.port, method, path, headers: ["X-Requested-With: stockagent"])
+            XCTAssertEqual(pending.status, 501, path)
+            XCTAssertEqual(pending.json?["error"], "iPhone 版还没做好这项功能（选股记录）", path)
+        }
         let models = try RawHTTP.request(port: running.port, "POST", "/api/ai/models", body: "{}",
                                          headers: ["X-Requested-With: stockagent"])
         XCTAssertEqual(models.status, 422)

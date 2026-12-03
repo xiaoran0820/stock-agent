@@ -10,7 +10,8 @@
 做同样的改动；tests/test_ios_fixtures.py 会跑 check，期望结果没跟上时报错。
 
 素材放在 ios/KanpanCore/Tests/KanpanCoreTests/Fixtures/：
-- recorded/*.json  数据源的原始返回（按请求地址和参数索引，去掉 req_trace 这类每次都变的参数）
+- recorded/*.json  数据源的原始返回（按请求地址和参数索引，去掉 req_trace 这类每次都变的参数）；
+                   recorded/screen.json 是合成的（选股要整池的排行榜，见「选股和策略信号」一节），expect 时生成
 - expected/*.json  Python 版算出的结果：接口的返回（冻结在录制时刻）、数值计算的基础函数、复权、指标、市场规则
 """
 
@@ -18,13 +19,16 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import itertools
 import json
 import math
+import random
 import sys
 import tempfile
+import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -111,16 +115,19 @@ class FrozenClock:
 
     @contextlib.contextmanager
     def active(self):
-        from stockagent import markets, tools
-        from stockagent.backtest import runner
+        from stockagent import markets, screen, tools
+        from stockagent.backtest import runner, signals
         from stockagent.data import service
         from stockagent.server import app as app_module
-        saved = (markets.datetime, service.datetime, app_module.datetime, runner.datetime, tools.datetime)
-        markets.datetime = service.datetime = app_module.datetime = runner.datetime = tools.datetime = self.cls
+        modules = (markets, service, app_module, runner, tools, screen, signals)
+        saved = [m.datetime for m in modules]
+        for m in modules:
+            m.datetime = self.cls
         try:
             yield
         finally:
-            markets.datetime, service.datetime, app_module.datetime, runner.datetime, tools.datetime = saved
+            for m, old in zip(modules, saved):
+                m.datetime = old
 
 
 @contextlib.contextmanager
@@ -918,8 +925,9 @@ def tool_cases() -> dict | None:
             "missing_requests": sorted(set(replay.missing))}
 
 
-def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
-    """在全新的服务上跑每个场景，返回 {场景: [{请求, 状态码, 返回}]}。"""
+def run_scenarios(scenarios: dict[str, list[tuple]], normalize=None) -> dict[str, list[dict]]:
+    """在全新的服务上跑每个场景，返回 {场景: [{请求, 状态码, 返回}]}。返回先经过 normalize（默认 normalize_ids）。"""
+    normalize = normalize or normalize_ids
     from fastapi.testclient import TestClient
 
     from stockagent.config import Settings
@@ -943,9 +951,638 @@ def run_scenarios(scenarios: dict[str, list[tuple]]) -> dict[str, list[dict]]:
                     if isinstance(data, dict) and isinstance(data.get("id"), str):
                         last_id = data["id"]
                     results.append({"method": method, "path": path, "body": body, "status": resp.status_code,
-                                    "response": normalize_ids(data)})
+                                    "response": normalize(data)})
                 out[name] = results
     return out
+
+
+# ------------------------------------------------------- 选股和策略信号 ----
+# 选股要整池的排行榜（A 股 5000 多只、港股 2400 多只）。真实的整池素材太大，也不该为了素材去翻一百多页，
+# 所以排行榜用合成的：tests/rank_samples.json 里的真实样本，加上按固定种子生成的股票，写法和真实接口一样
+# （数都是字符串，缺的数有 "-"、"--"、""、null 几种写法），还故意放了重复的、认不出代码的、不是对象的行。
+# 批量行情从阶段 1 录到的真实行情里拼；合成的股票照排行榜的价格造一行（52 周高低点按代码定）。
+# K 线只有阶段 1 录到的那几只，其余的走"没取到日 K"。合成的返回不联网生成，存在 recorded/screen.json
+# （expect 时重新生成，check 时核对）；每组（收盘后、盘中、开盘前、两组故障）记下自己用到的那些，再加上这一组的故障。
+
+SCREEN_SEED = 20261203
+RANK_URLS = {"CN": "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList",
+             "HK": "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hk/getList"}
+RANK_PAGE = {"CN": 200, "HK": 20}
+QUOTE_URL = "https://qt.gtimg.cn/q="
+JSON_TYPE = "application/json; charset=utf-8"
+GBK_TYPE = "text/html; charset=GBK"
+INDEX_SIZES = {"sh000300": 300, "sh000905": 500, "sh000852": 1000, "sh000016": 50, "sz399006": 100, "sh000688": 50}
+INDEX_QUOTES = {"sh000905": ("中证500", 7012.35), "sh000852": ("中证1000", 7480.12), "sh000016": ("上证50", 3001.88)}
+BENCH_CODES = {"sh000300", "hkHSI", "usINX"}          # 自选股的三个基准
+BASIC_FIELDS = ("code", "hsl", "name", "state", "stock_type", "volume", "zd", "zdf", "zsz", "zxj")   # 按指数取时只有这些
+
+
+def _blank(rng: random.Random) -> object:
+    return rng.choice(["-", "--", "", None])
+
+
+def _num(rng: random.Random, value: float, digits: int, missing: float = 0.015) -> object:
+    return _blank(rng) if rng.random() < missing else f"{value:.{digits}f}"
+
+
+def _quote_body(line: str) -> tuple[str, list[str]]:
+    var, body = line.split("=", 1)
+    return var, body.strip().rstrip(";").strip('"').split("~")
+
+
+def _quote_line(var: str, fields: list[str]) -> str:
+    return f'{var}="{"~".join(fields)}";'
+
+
+def quote_library(responses: list[dict]) -> dict[str, str]:
+    """阶段 1 录到的批量行情，按变量名（sh600519）取一行；同一只录了几次的取第一次。"""
+    out: dict[str, str] = {}
+    for item in responses:
+        if not item["key"].startswith(QUOTE_URL):
+            continue
+        text = base64.b64decode(item["base64"]).decode("gbk") if "base64" in item else item["text"]
+        for line in text.split("\n"):
+            if line.startswith("v_") and "=" in line:
+                out.setdefault(line.split("=", 1)[0][2:], line.strip())
+    return out
+
+
+def _cn_row(rng: random.Random, code: str, name: object, kind: str) -> dict:
+    limit = {"main": 10, "cyb": 20, "kcb": 20, "bj": 30}[kind]
+    price = round(math.exp(rng.gauss(2.7, 0.8)), 2) + 0.01
+    chg = max(-limit, min(limit, rng.gauss(0.2, 2.6)))
+    prev = price / (1 + chg / 100)
+    cap = math.exp(rng.gauss(4.3, 1.1))                       # 亿
+    float_cap = cap * rng.uniform(0.3, 1.0)
+    hsl = math.exp(rng.gauss(0.4, 0.9))
+    amount = float_cap * 1e4 * hsl / 100                      # 万元
+    volume = amount * 1e4 / price / 100                       # 手
+    r = rng.random()
+    pe = -rng.uniform(1, 300) if r < 0.15 else math.exp(rng.gauss(3.2, 0.7))
+    pb = -rng.uniform(0.1, 3) if rng.random() < 0.02 else math.exp(rng.gauss(0.7, 0.7))
+    d5 = rng.gauss(0.3, 5)
+    d10, d20 = d5 + rng.gauss(0, 4), d5 + rng.gauss(0, 8)
+    d60 = d20 + rng.gauss(0, 14)
+    ytd = d60 + rng.gauss(0, 15)
+    w52 = ytd + rng.gauss(0, 15)
+    main_in = amount * rng.uniform(0.15, 0.4)
+    net = amount * rng.gauss(0.01, 0.08)
+    in5 = main_in * rng.uniform(3, 6)
+    row = {"code": code, "hsl": _num(rng, hsl, 2), "lb": _num(rng, math.exp(rng.gauss(0, 0.45)), 2),
+           "ltsz": _num(rng, float_cap, 2), "name": name, "pe_ttm": _num(rng, pe, 2, 0.03), "pn": _num(rng, pb, 2),
+           "speed": _num(rng, rng.gauss(0, 0.3), 2), "state": "",
+           "stock_type": {"main": "GP-A", "cyb": "GP-A-CYB", "kcb": "GP-A-KCB", "bj": "GP"}[kind],
+           "turnover": _num(rng, amount, 0), "volume": _num(rng, volume, 2), "zd": _num(rng, price - prev, 2),
+           "zdf": _num(rng, chg, 2), "zdf_d10": _num(rng, d10, 2), "zdf_d20": _num(rng, d20, 2),
+           "zdf_d5": _num(rng, d5, 2), "zdf_d60": _num(rng, d60, 2), "zdf_w52": _num(rng, w52, 2, 0.04),
+           "zdf_y": _num(rng, ytd, 2), "zf": _num(rng, abs(rng.gauss(3, 1.5)), 2),
+           "zljlr": _num(rng, net, 2), "zllc": _num(rng, main_in - net, 2), "zllc_d5": _num(rng, in5 - net * 3, 2),
+           "zllr": _num(rng, main_in, 2), "zllr_d5": _num(rng, in5, 2), "zsz": _num(rng, cap, 2, 0.005),
+           "zxj": _num(rng, price, 2, 0.005)}
+    u = rng.random()
+    if u < 0.02:                                              # 停牌
+        row.update({"state": "S", "volume": "0.00", "turnover": "0", "zdf": "0.00", "zd": "0.00", "zf": "0.00",
+                    "hsl": "0.00", "zljlr": "0.00", "zllr": "0.00", "zllc": "0.00"})
+    elif u < 0.025:                                           # 没停牌，但今天一笔都没成交
+        row.update({"volume": "0.00", "turnover": "0"})
+    return row
+
+
+def _hk_row(rng: random.Random, code: str, name: object) -> dict:
+    price = round(math.exp(rng.gauss(1.2, 1.3)), 3) + 0.001
+    chg = rng.gauss(0, 3)
+    prev = price / (1 + chg / 100)
+    cap = math.exp(rng.gauss(3.0, 1.6))
+    hsl = math.exp(rng.gauss(-1.2, 1.1))
+    amount = cap * 1e8 * hsl / 100                            # 港元
+    pe = -rng.uniform(1, 200) if rng.random() < 0.25 else math.exp(rng.gauss(2.5, 0.8))
+    row = {"code": code, "hsl": _num(rng, hsl, 2), "lb": _num(rng, math.exp(rng.gauss(0, 0.5)), 2),
+           "ltsz": _num(rng, cap * rng.uniform(0.5, 1), 2), "name": name, "pe_ttm": _num(rng, pe, 2, 0.04),
+           "pn": _num(rng, math.exp(rng.gauss(0, 0.8)), 2), "state": "", "stock_type": "GP",
+           "turnover": _num(rng, amount, 0), "volume": _num(rng, amount / price, 2), "zd": _num(rng, price - prev, 3),
+           "zdf": _num(rng, chg, 2), "zf": _num(rng, abs(rng.gauss(3, 2)), 2), "zsz": _num(rng, cap, 2, 0.005),
+           "zxj": _num(rng, price, 3, 0.005)}
+    if rng.random() < 0.04:                                   # 港股小盘股常常一整天没成交
+        row.update({"volume": "0.00", "turnover": "0"})
+    return row
+
+
+def _name(rng: random.Random, base: str, cn: bool) -> object:
+    u = rng.random()
+    if u < 0.03:
+        return "ST" + base
+    if u < 0.04:
+        return "*ST" + base
+    if u < 0.045:
+        return base + "退"
+    if u < 0.055:
+        return "N" + base
+    if u < 0.065:
+        return "C" + base
+    if u < 0.068:
+        return f" {base} "                                   # 名字前后有空白（要去掉）
+    if u < 0.069:
+        return None
+    if not cn and u < 0.075:
+        return base + "Estate"                               # 英文名里带 st：也按 ST 剔除（和 Python 版一样）
+    return base
+
+
+def _codes(prefix: str, start: int, n: int, taken: set[str], width: int = 6) -> list[str]:
+    out, c = [], start
+    while len(out) < n:
+        code = f"{prefix}{c:0{width}d}"
+        if code not in taken:
+            out.append(code)
+        c += 1
+    return out
+
+
+def _sort_key(field: str):
+    def key(row):
+        try:
+            return (0, -float(row.get(field)))
+        except (TypeError, ValueError):
+            return (1, 0.0)
+    return key
+
+
+def synthetic_boards() -> tuple[list, list, dict[str, list]]:
+    """合成的排行榜：(全部 A 股按总市值从大到小, 港股主板按总市值从大到小, {指数代码: 成分股按价格从高到低})。"""
+    rng = random.Random(SCREEN_SEED)
+    samples = json.loads((ROOT / "tests" / "rank_samples.json").read_text(encoding="utf-8"))
+    real_cn = samples["cn"]["data"]["rank_list"]
+    real_hk = samples["hk"]["data"]["rank_list"]
+    taken = {r["code"] for r in real_cn + real_hk}
+    groups = [("sh", 600000, 1500, "main", "合成"), ("sz", 2, 800, "main", "深合"), ("sz", 2000, 500, "main", "中合"),
+              ("sz", 300001, 700, "cyb", "创合"), ("sh", 688001, 450, "kcb", "科合"), ("bj", 920001, 140, "bj", "北合")]
+    cn = list(real_cn)
+    n = 0
+    for prefix, start, count, kind, word in groups:
+        for code in _codes(prefix, start, count, taken):
+            n += 1
+            cn.append(_cn_row(rng, code, _name(rng, f"{word}{n:04d}", True), kind))
+    cn.sort(key=_sort_key("zsz"))
+    valid = [r for r in cn if r.get("stock_type") != "GP" and _sort_key("zsz")(r)[0] == 0]
+
+    def basic(r):
+        return {k: r.get(k) for k in BASIC_FIELDS}
+
+    by_cap = [r for r in valid if r["code"][:2] in ("sh", "sz")]
+    members = {"sh000300": by_cap[:298] + [{"code": "sh609999", "name": "成分外一", "zxj": "12.00"},
+                                           {"code": "sz003999", "name": "成分外二", "zxj": "8.80"}],
+               "sh000905": by_cap[300:800], "sh000852": by_cap[800:1800],
+               "sh000016": [r for r in by_cap if r["code"].startswith("sh60")][:50],
+               "sz399006": [r for r in by_cap if r["stock_type"] == "GP-A-CYB"][:100],
+               "sh000688": [r for r in by_cap if r["stock_type"] == "GP-A-KCB"][:50]}
+    indexes = {code: sorted((basic(r) for r in rows), key=_sort_key("zxj")) for code, rows in members.items()}
+    # 翻页期间排名变动：后面的页里又出现了前面的股票（数也变了），被挤掉的就没取到；再加几行坏数据
+    for at, src in ((1000, 150), (2500, 1800), (3900, 3000)):
+        dup = dict(cn[src])
+        dup["zxj"] = f"{float(dup['zxj'] or 0) * 1.01:.2f}" if dup.get("zxj") not in (None, "", "-", "--") else "1.00"
+        cn[at] = dup
+    cn[2000] = "坏行"                                          # 不是对象：不算
+    cn[3000] = {**cn[3001], "code": None}                     # 没有代码
+    cn[3500] = {**cn[3501], "code": "hk00999"}                # 港股代码混进来了：认不出
+
+    hk = list(real_hk)
+    for i, code in enumerate(_codes("hk", 2, 1518, taken, width=5)):
+        hk.append(_hk_row(rng, code, _name(rng, f"港合{i + 1:04d}", False)))
+    hk.sort(key=_sort_key("zsz"))
+    return cn, hk, indexes
+
+
+class ScreenWorld:
+    """合成的排行榜和批量行情（不联网，按固定种子生成，每次一样）。"""
+
+    def __init__(self, stage1_responses: list[dict]) -> None:
+        self.lines = quote_library(stage1_responses)
+        self.cn, self.hk, self.indexes = synthetic_boards()
+        self.rows = {}
+        for r in self.cn + self.hk:
+            if isinstance(r, dict) and isinstance(r.get("code"), str):
+                self.rows.setdefault(r["code"], r)
+
+    def rank(self, market: str, params: dict[str, str]) -> dict | None:
+        board, sort = params.get("board_code") or params.get("board_type"), params.get("sort_type")
+        if market == "CN" and board == "aStock" and sort == "marketValue":
+            rows = self.cn
+        elif market == "HK" and board == "main" and sort == "marketValue":
+            rows = self.hk
+        elif market == "CN" and board in self.indexes and sort == "price":
+            rows = self.indexes[board]
+        else:
+            return None
+        offset, count = int(params["offset"]), int(params["count"])
+        if count != RANK_PAGE[market]:
+            return None
+        data = {"offset": offset, "total": len(rows), "rank_list": rows[offset:offset + count]}
+        if market == "HK":
+            data["meta"] = {"lv1_limit": False}
+        return {"status": 200, "content_type": JSON_TYPE,
+                "text": json.dumps({"code": 0, "msg": "ok", "data": data}, ensure_ascii=False, separators=(",", ":"))}
+
+    def line(self, var: str) -> str | None:
+        """一只的行情：录到的真实行情；没录到的指数用沪深300 改；合成的股票照排行榜造（2% 查不到）。"""
+        if var in self.lines:
+            return self.lines[var]
+        if var in INDEX_QUOTES:
+            name, price = INDEX_QUOTES[var]
+            _, f = _quote_body(self.lines["sh000300"])
+            f[1], f[2], f[3], f[4] = name, var[2:], f"{price:.2f}", f"{price * 1.004:.2f}"
+            return _quote_line("v_" + var, f)
+        row = self.rows.get(var)
+        if row is None:
+            return None
+        rng = random.Random(f"{SCREEN_SEED}:{var}")
+        if rng.random() < 0.02:
+            return None
+        template = {"sh": "sh600519", "sz": "sz300750", "bj": "bj920819", "hk": "hk00700"}[var[:2]]
+        _, f = _quote_body(self.lines[template])
+        digits = 3 if var.startswith("hk") else 2
+        try:
+            price = float(row.get("zxj"))
+        except (TypeError, ValueError):
+            price = 0.0
+        name = row.get("name") if isinstance(row.get("name"), str) else ""
+        hi = price * (1.0 if rng.random() < 0.08 else rng.uniform(1.0, 1.8))
+        lo = price * (1.0 if rng.random() < 0.05 else rng.uniform(0.45, 1.0))
+        if rng.random() < 0.03:
+            hi = lo = 0.0                                     # 接口给 0：当没有
+        f[1], f[2], f[3], f[4] = name.strip() or "合成", var[2:], f"{price:.{digits}f}", f"{price / 1.01:.{digits}f}"
+        hi_at, lo_at = (48, 49) if var.startswith("hk") else (67, 68)
+        f[hi_at], f[lo_at] = f"{hi:.{digits}f}", f"{lo:.{digits}f}"
+        return _quote_line("v_" + var, f)
+
+    def quotes(self, codes: list[str], tweak=None) -> dict:
+        """批量行情：按请求的顺序一只一行，查不到的不出现（和真实接口一样）。
+        同时查几个基准时去掉港股、美股基准的时间：Python 版按集合的顺序取第一个有时间的基准当数据时间，
+        集合的顺序每次运行可能不同，去掉以后结果才是确定的。"""
+        out = []
+        bench = sum(c in BENCH_CODES for c in codes) > 1
+        for c in codes:
+            line = self.line(c)
+            if line is None:
+                continue
+            var, f = _quote_body(line)
+            if bench and c in ("hkHSI", "usINX"):
+                f[30] = ""
+            if tweak:
+                f = tweak(c, f)
+            out.append(_quote_line(var, f))
+        text = "".join(x + "\n" for x in out)
+        return {"status": 200, "content_type": GBK_TYPE, "base64": base64.b64encode(text.encode("gbk")).decode()}
+
+
+class SyntheticSource:
+    """选股、信号的数据源：先看这一组的故障，再看阶段 1 录到的返回，最后是合成的排行榜和批量行情。
+    记下合成的返回用到了哪些（Swift 测试回放同一份），没有的当作连不上。"""
+
+    def __init__(self, stage1: dict[str, dict], world: ScreenWorld, overrides: dict[str, dict], tweak=None) -> None:
+        self.stage1, self.world, self.overrides, self.tweak = stage1, world, overrides, tweak
+        self.served: dict[str, dict] = {}
+        self.missing: list[str] = []
+        self.boards: set[tuple[str, str, str]] = set()                 # 翻过页的股票池：(市场, 池, 排序)
+        self.lock = threading.Lock()
+
+    def lookup(self, key: str, url: str, params: dict | None) -> dict | None:
+        if key in self.overrides:
+            return self.overrides[key]
+        if key in self.stage1:
+            return self.stage1[key]
+        base = url.split("?")[0]
+        for market, rank_url in RANK_URLS.items():
+            if base == rank_url:
+                given = {k: str(v) for k, v in (params or {}).items()}
+                with self.lock:
+                    self.boards.add((market, given.get("board_code") or given.get("board_type") or "",
+                                     given.get("sort_type") or ""))
+                return self.world.rank(market, given)
+        if url.startswith(QUOTE_URL) and not params:
+            codes = url[len(QUOTE_URL):].split(",")
+            if len(codes) > 1 and set(codes) <= BENCH_CODES:
+                for other in itertools.permutations(codes):           # Swift 版按 A 股、港股、美股的顺序查
+                    other_key = request_key(QUOTE_URL + ",".join(other), None)
+                    with self.lock:
+                        self.served[other_key] = {"key": other_key, **self.world.quotes(list(other), self.tweak)}
+            return self.world.quotes(codes, self.tweak)
+        return None
+
+    def whole_boards(self) -> dict[str, dict]:
+        """翻过页的股票池的每一页（故障盖掉的除外）。
+
+        Python 版翻页时 4 页一起取（pool.map），某页出错后，排着队还没开始的页会被取消，已经开始的照样取完：
+        出错时取过哪几页要看线程的先后。只录取过的页，每次生成的素材都不一样，所以整池都录。"""
+        out: dict[str, dict] = {}
+        for market, board, sort in sorted(self.boards):
+            first = self.world.rank(market, _rank_params(market, board, sort, 0))
+            if first is None:
+                continue
+            total = json.loads(first["text"])["data"]["total"]
+            for offset in range(0, total, RANK_PAGE[market]):
+                key = _rank_key(market, board, sort, offset)
+                if key not in self.overrides:
+                    out[key] = {"key": key, **self.world.rank(market, _rank_params(market, board, sort, offset))}
+        return out
+
+    def __call__(self, url, params=None, headers=None, timeout=None, allow_redirects=True, **kwargs):
+        key = request_key(url, params)
+        item = self.lookup(key, url, params)
+        if item is None:
+            with self.lock:
+                self.missing.append(key)
+            raise requests.ConnectionError(f"没有录到：{key}")
+        if key not in self.stage1 or key in self.overrides:
+            with self.lock:
+                self.served[key] = {"key": key, **item}
+        resp = requests.Response()
+        resp.status_code = item["status"]
+        resp._content = item["text"].encode("utf-8") if "text" in item else base64.b64decode(item["base64"])
+        resp.headers = CaseInsensitiveDict({"Content-Type": item["content_type"]})
+        resp.url = url
+        resp.encoding = get_encoding_from_headers(resp.headers)
+        return resp
+
+
+def _screen(**body) -> tuple:
+    return ("POST", "/api/screen", body)
+
+
+def _signals(path: str, **query) -> tuple:
+    return ("GET", path + ("?" + urlencode(query) if query else ""))
+
+
+CUSTOM_SIGNAL = json.dumps({"buy_when": "close > ma(close, 20) and volume > 0.8 * ma(volume, 20)",
+                            "sell_when": "close < ma(close, 20)"})
+COND_PE = {"field": "pe_ttm", "op": ">", "value": 0}
+
+SCREEN_SCENARIOS: dict[str, dict[str, list[tuple]]] = {
+    "closed": {
+        "meta": [("GET", "/api/screen/meta")],
+        "index_pools": [_screen(universe="hs300", preset="value"),
+                        _screen(universe="hs300", preset="near_high"),
+                        _screen(universe="zz500", preset="oversold"),
+                        _screen(universe="sz50", conditions=[{"field": "pct_from_low_52w", "op": "<=", "value": 30}]),
+                        _screen(universe="cyb_index", preset="momentum", params={"d60_min": 5}),
+                        _screen(universe="kc50", preset="small_cap", params={"cap_max_yi": 500}, exclude=[]),
+                        _screen(universe="zz1000", preset="money_flow", limit=10)],
+        "all_a": [_screen(universe="a_all", preset="momentum"),
+                  _screen(universe="a_all", preset="money_flow", limit=10),
+                  _screen(universe="a_all", preset="reversal", params={"d20_max": -5}),
+                  _screen(universe="a_all", preset="value", limit=" 7 "),
+                  _screen(universe="a_all", preset="near_high", params={"within_pct": 2}, limit=100),
+                  _screen(universe="a_all", conditions=[{"field": "pe_ttm", "op": "between", "value": [0, 20]},
+                                                        {"field": "change_pct", "op": ">", "value": 1}],
+                          sort={"field": "turnover_pct", "direction": "asc"}, limit=5),
+                  _screen(universe="a_all", conditions=[{"field": "market_cap", "op": ">=", "value": 1.5e12}],
+                          tech="close > ma(close, 20)", exclude=["st", "bj"]),
+                  _screen(universe="a_all", conditions=[{"field": "main_net_inflow_5d", "op": ">", "value": 0},
+                                                        {"field": "pb", "op": "<", "value": 1}],
+                          sort={"field": "main_net_inflow_5d", "direction": "desc"},
+                          exclude=["st", "suspended", "new", "bj"], save=False),
+                  _screen(universe="a_all", conditions=[{"field": "amplitude_pct", "op": ">=", "value": 6}],
+                          sort={"field": "pct_from_high_52w", "direction": "asc"}, exclude=[], limit=20)],
+        "segments": [_screen(universe="chinext", preset="volume_surge"),
+                     _screen(universe="star", preset="small_cap", exclude=[]),
+                     _screen(universe="chinext", preset="value", params={"pe_max": 40, "pb_max": 5, "cap_min_yi": 0})],
+        "hk": [_screen(universe="hk_main", preset="value"),
+               _screen(universe="hk_main", preset="near_high", limit=5),
+               _screen(universe="hk_main", preset="small_cap", params={"cap_max_yi": 20}),
+               _screen(universe="hk_main", conditions=[{"field": "volume_ratio", "op": ">=", "value": 1.5},
+                                                       {"field": "pct_from_high_52w", "op": ">=", "value": -20}],
+                       sort={"field": "pct_from_low_52w", "direction": "desc"}, limit=8),
+               _screen(universe="hk_main", conditions=[{"field": "chg_5d_pct", "op": ">", "value": 0}]),
+               _screen(universe="hk_main", preset="momentum")],
+        "watchlist": [("POST", "/api/watchlist", {"symbol": "510300"}),
+                      _screen(universe="watchlist", preset="value"),
+                      _screen(universe="watchlist", conditions=[{"field": "price", "op": ">", "value": 0}],
+                              tech="close > ma(close, 20)"),
+                      _screen(universe="watchlist", preset="near_high", params={"within_pct": 50}),
+                      _screen(universe="watchlist", preset="momentum"),
+                      _screen(universe="watchlist", conditions=[{"field": "chg_5d_pct", "op": ">", "value": 0}])],
+        # 请求体不合格（422）：和 pydantic 的规矩一样；后面几个能读，接着按选股的规矩报 400
+        "body_errors": [_screen(), _screen(universe=123), _screen(universe="x" * 21), _screen(universe=None),
+                        _screen(universe="hs300", preset=5), _screen(universe="hs300", preset="value", params=[1]),
+                        _screen(universe="a_all", conditions={"a": 1}), _screen(universe="a_all", conditions=[1]),
+                        _screen(universe="a_all", conditions=[{"field": "pe_ttm"}, 2, "x"]),
+                        _screen(universe="a_all", conditions=[COND_PE] * 31),
+                        _screen(universe="a_all", preset="value", tech=5),
+                        _screen(universe="a_all", preset="value", tech="x" * 601),
+                        _screen(universe="a_all", preset="value", sort=[]),
+                        _screen(universe="a_all", preset="value", sort="pe"),
+                        _screen(universe="hs300", preset="value", limit="abc"),
+                        _screen(universe="hs300", preset="value", limit=1.5),
+                        _screen(universe="hs300", preset="value", limit=None),
+                        _screen(universe="hs300", preset="value", limit=1e20),
+                        _screen(universe="hs300", preset="value", limit="5."),
+                        _screen(universe="hs300", preset="value", limit="1__0"),
+                        _screen(universe="hs300", preset="value", exclude="st"),
+                        _screen(universe="hs300", preset="value", exclude=["st", 1]),
+                        _screen(universe="hs300", preset="value", exclude=["st"] * 11),
+                        _screen(universe="hs300", preset="value", save="maybe"),
+                        _screen(universe="hs300", preset="value", save=2),
+                        _screen(universe="hs300", preset="value", save=None),
+                        _screen(universe="hs300", preset="value", save=0.5),
+                        _screen(universe="hs300", preset="value", save=" true"),
+                        _screen(universe=1, limit="x", save="x"),
+                        _screen(universe="hs300", conditions=[1, "x"], exclude=[2]),
+                        _screen(universe="hs300", limit=True), _screen(universe="hs300", limit="+5"),
+                        _screen(universe="hs300", limit="5.0"), _screen(universe="hs300", limit="1_0"),
+                        _screen(universe="hs300", limit=" 7 "), _screen(universe="hs300", save="yes"),
+                        _screen(universe="hs300", save=1.0), _screen(universe="hs300", save="TRUE"),
+                        _screen(universe="hs300", save="t"), _screen(universe="hs300", save=0),
+                        _screen(universe="hs300", unknown=1)],
+        # 选股自己的检查（400），都在取数之前
+        "request_errors": [_screen(universe="zz", preset="value"),
+                           _screen(universe="hs300", preset="value", conditions=[]),
+                           _screen(universe="hs300", preset="nope"),
+                           _screen(universe="hk_main", preset="money_flow"),
+                           _screen(universe="watchlist", preset="money_flow"),
+                           _screen(universe="hs300", preset="value", params={"foo": 1, "bar": 2}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": 0}),
+                           _screen(universe="hs300", preset="value", params={"pb_max": 20.5}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": "abc"}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": None}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": [1]}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": True}),
+                           _screen(universe="hs300", preset="value", params={"pe_max": "12"}),
+                           _screen(universe="hs300", preset="value", limit=0),
+                           _screen(universe="chinext", preset="volume_surge",
+                                   params={"turnover_min": 20, "turnover_max": 10}),
+                           _screen(universe="hs300", preset="value", sort={"field": "pb"}),
+                           _screen(universe="hs300", conditions=[COND_PE], params={"x": 1}),
+                           _screen(universe="hs300", conditions=[]),
+                           _screen(universe="hs300", conditions=[COND_PE] * 11),
+                           _screen(universe="hs300", conditions=[{"field": "nope", "op": ">", "value": 1}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": "~", "value": 1}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": ">", "value": "abc"}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": ">"}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": "between", "value": [1]}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": "between", "value": [5, 1]}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": "between", "value": 5}]),
+                           _screen(universe="hs300", conditions=[{"field": "pe_ttm", "op": ">", "value": True}]),
+                           _screen(universe="hs300", conditions=[{"op": ">", "value": 1}]),
+                           _screen(universe="hs300", conditions=[COND_PE], sort={"field": "nope"}),
+                           _screen(universe="hs300", conditions=[COND_PE], sort={"field": "pe_ttm", "direction": "up"}),
+                           _screen(universe="hs300", conditions=[COND_PE], sort={"direction": "asc"}),
+                           _screen(universe="hs300", preset="value", limit=101),
+                           _screen(universe="hs300", preset="value", exclude=["xx"]),
+                           _screen(universe="hs300", preset="value", tech="close >"),
+                           _screen(universe="hs300", preset="value", tech="foo(close)"),
+                           _screen(universe="hk_main", conditions=[{"field": "main_net_inflow", "op": ">", "value": 0}])],
+        "signals": [_signals("/api/signals", symbol="600519"),
+                    _signals("/api/signals", symbol="00700.HK", strategy="macd"),
+                    _signals("/api/signals", symbol="600519", strategy="custom", params=CUSTOM_SIGNAL),
+                    _signals("/api/signals", symbol="AAPL", strategy="rsi", params='{"period": 6}'),
+                    _signals("/api/signals", symbol="000300.SH", strategy="ma_trend"),
+                    _signals("/api/signals", symbol="510300", strategy="bollinger", params='{"mode": "breakout"}')],
+        "signals_errors": [_signals("/api/signals", symbol="600519", strategy="grid"),
+                           _signals("/api/signals", symbol="600519", strategy="buy_hold"),
+                           _signals("/api/signals", symbol="600519", strategy="nope"),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params="[1]"),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params="not json"),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params='{"fast": 99}'),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params='{"fast": Infinity}'),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params='{"nope": 1}'),
+                           _signals("/api/signals", symbol="600519", params='{"fast": 5}'),
+                           _signals("/api/signals", symbol="600519", strategy="custom"),
+                           _signals("/api/signals"), _signals("/api/signals", symbol=""),
+                           _signals("/api/signals", symbol="600519", strategy="x" * 41),
+                           _signals("/api/signals", symbol="600519", strategy="ma_cross", params="{" + " " * 2000 + "}"),
+                           _signals("/api/signals", symbol="x" * 41)],
+        "signals_watchlist": [_signals("/api/signals/watchlist", strategy="ma_cross"),
+                              _signals("/api/signals/watchlist", strategy="macd", params='{"above_zero": true}'),
+                              _signals("/api/signals/watchlist", strategy="grid"),
+                              _signals("/api/signals/watchlist", strategy="custom"),
+                              _signals("/api/signals/watchlist"), _signals("/api/signals/watchlist", strategy="")],
+    },
+    # 盘中：股票池是盘中的数据、今天的日 K 还没走完。自选股单独一个场景：前面的场景缓存了单个基准的行情（带时间），
+    # 接着查自选股时几个基准都有时间，Python 版取哪个当数据时间要看集合的顺序（每次运行可能不同）
+    "open": {
+        "screen": [_screen(universe="a_all", preset="momentum"), _screen(universe="hk_main", preset="value")],
+        "watchlist": [_screen(universe="watchlist", conditions=[{"field": "price", "op": ">", "value": 0}],
+                              tech="close > ma(close, 20)")],
+        "signals": [_signals("/api/signals", symbol="600519", strategy="ma_cross"),
+                    _signals("/api/signals/watchlist", strategy="ma_cross")],
+    },
+    # 开盘前：自选股多数成交量还是 0
+    "preopen": {
+        "screen": [_screen(universe="watchlist", preset="value"),
+                   _screen(universe="watchlist", conditions=[{"field": "price", "op": ">", "value": 0}], exclude=["st"])],
+        "signals": [_signals("/api/signals", symbol="600519", strategy="macd")],
+    },
+    "faults_a": {"pools": [_screen(universe="hs300", preset="value"), _screen(universe="zz500", preset="value"),
+                           _screen(universe="zz1000", preset="value"), _screen(universe="sz50", preset="value"),
+                           _screen(universe="kc50", preset="small_cap"), _screen(universe="hk_main", preset="value"),
+                           _screen(universe="a_all", preset="value", limit=3)]},
+    "faults_b": {"pools": [_screen(universe="a_all", preset="value"), _screen(universe="hk_main", preset="value"),
+                           _screen(universe="watchlist", preset="value")],
+                 "signals": [_signals("/api/signals/watchlist", strategy="ma_cross")]},
+}
+
+SCREEN_NOW = {"open": "2026-12-01T10:30:00+08:00", "preopen": "2026-12-01T09:20:00+08:00"}
+WATCH_CODES = "sh600519,sz300750,hk00700,usAAPL,usNVDA"      # 自选股（默认的去掉指数）选股时查的行情
+
+
+def _rank_params(market: str, board: str, sort: str, offset: int) -> dict[str, str]:
+    """排行榜一页的请求参数（和 Python 版 data/tencent.py 发的一样）"""
+    params = ({"_appver": "11.17.0", "board_code": board} if market == "CN" else {"board_type": board})
+    params.update({"sort_type": sort, "direct": "down", "offset": str(offset), "count": str(RANK_PAGE[market])})
+    return params
+
+
+def _rank_key(market: str, board: str, sort: str, offset: int) -> str:
+    return request_key(RANK_URLS[market], _rank_params(market, board, sort, offset))
+
+
+def _text(key: str, payload, status: int = 200, content_type: str = JSON_TYPE) -> tuple[str, dict]:
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return key, {"status": status, "content_type": content_type, "text": text}
+
+
+def screen_faults(world: ScreenWorld, name: str) -> tuple[dict[str, dict], object]:
+    """每组的故障：{请求: 返回}，以及改批量行情的函数。"""
+    if name == "preopen":
+        def tweak(code, f):
+            if code in ("sh600519", "sz300750", "hk00700"):
+                f = list(f)
+                f[36] = "0"
+            return f
+        return {}, tweak
+    out: dict[str, dict] = {}
+    if name == "faults_a":
+        samples = json.loads((ROOT / "tests" / "rank_samples.json").read_text(encoding="utf-8"))
+        idx = world.indexes
+        out.update([
+            _text(_rank_key("CN", "sh000300", "price", 0), samples["count_too_large"]),
+            _text(_rank_key("CN", "sh000905", "price", 0), {"code": 0, "msg": "ok", "data": {"total": 500}}),
+            _text(_rank_key("CN", "sh000852", "price", 0),
+                  {"code": 0, "msg": "ok", "data": {"rank_list": idx["sh000852"][:200], "total": "abc"}}),
+            _text(_rank_key("CN", "sh000016", "price", 0),
+                  {"code": 0, "msg": "ok", "data": {"rank_list": idx["sh000016"][:30], "total": 30}}),
+            _text(_rank_key("CN", "sh000688", "price", 0), "Internal Server Error", 500, "text/plain"),
+            _text(_rank_key("HK", "main", "marketValue", 400),
+                  {"code": 0, "msg": "ok", "data": {"rank_list": world.hk[400:420], "total": len(world.hk) + 1}}),
+            _text(request_key(QUOTE_URL + "sh000300", None), "Service Unavailable", 503, "text/plain"),
+        ])
+    elif name == "faults_b":
+        out.update([
+            _text(_rank_key("CN", "aStock", "marketValue", 600), "<html>系统维护中</html>", 200, "text/html; charset=UTF-8"),
+            _text(request_key(QUOTE_URL + WATCH_CODES, None), "Internal Server Error", 500, "text/plain"),
+            _text(request_key(QUOTE_URL + "sh000300,sh600519,sz300750,hk00700,usAAPL,usNVDA", None),
+                  "Internal Server Error", 500, "text/plain"),
+        ])
+        for page in range(5, 10):                       # 港股第 6~10 页又是前 5 页的股票：漏掉 100 只
+            out.update([_text(_rank_key("HK", "main", "marketValue", page * 20),
+                              {"code": 0, "msg": "ok",
+                               "data": {"rank_list": world.hk[(page - 5) * 20:(page - 4) * 20], "total": len(world.hk)}})])
+    return {k: {"key": k, **v} for k, v in out.items()}, None
+
+
+def normalize_run(value):
+    """选股、信号结果里随真实时间变的：取数时间、耗时。Swift 测试做同样的替换。"""
+    if isinstance(value, dict):
+        return {k: ("<time>" if k == "fetched_at" and isinstance(v, str) else 0 if k == "elapsed_ms" else normalize_run(v))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [normalize_run(v) for v in value]
+    return value
+
+
+def screen_cases() -> tuple[dict, dict]:
+    """选股和策略信号：返回 (合成的数据源 recorded/screen.json, 期望结果 expected/screen.json)。"""
+    recording = json.loads(recorded_path("stage1").read_text(encoding="utf-8"))
+    stage1 = {r["key"]: r for r in recording["responses"]}
+    world = ScreenWorld(recording["responses"])
+    pool: dict[str, dict] = {}
+    sets_rec: dict[str, dict] = {}
+    sets_exp: dict[str, dict] = {}
+    for name, scenarios in SCREEN_SCENARIOS.items():
+        now = SCREEN_NOW.get(name, recording["now"])
+        overrides, tweak = screen_faults(world, name)
+        source = SyntheticSource(stage1, world, overrides, tweak)
+        results, missing = {}, {}
+        with network(source), no_waiting(), FrozenClock(datetime.fromisoformat(now)).active():
+            for scenario, steps in scenarios.items():
+                source.missing = []
+                results[scenario] = run_scenarios({scenario: steps}, normalize_run)[scenario]
+                missing[scenario] = sorted(set(source.missing))
+        # 这一组的故障全部录下（有的请求出错早的话 Python 版取不到，录不录不该看运气）；改过的批量行情也只属于这一组
+        own = [overrides[k] for k in sorted(overrides)]
+        keys = []
+        for key, item in sorted({**source.whole_boards(), **source.served}.items()):
+            if key in overrides:
+                continue
+            if tweak is not None and key.startswith(QUOTE_URL):
+                own.append(item)
+            else:
+                pool.setdefault(key, item)
+                keys.append(key)
+        sets_rec[name] = {"now": now, "keys": keys, "overrides": own}
+        sets_exp[name] = {"now": now, "scenarios": results, "missing_requests": missing}
+    synthetic = {"_comment": "合成的数据源返回（ios/fixtures.py 按固定种子生成，不联网），见那里「选股和策略信号」一节",
+                 "seed": SCREEN_SEED, "responses": [pool[k] for k in sorted(pool)], "sets": sets_rec}
+    return synthetic, {"sets": sets_exp}
 
 
 # ------------------------------------------------------- 不联网的计算素材 ----
@@ -1208,7 +1845,8 @@ def expected_path(name: str) -> Path:
     return FIXTURES / "expected" / f"{name}.json"
 
 
-COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2", "rl", "stage3", "tools"}      # 几乎全是数字，不缩进，省地方
+COMPACT = {"numerics", "adjust", "indicators", "resample", "backtest", "stage2", "rl", "stage3", "tools",
+           "screen"}                                   # 几乎全是数字（或者很大），不缩进，省地方
 
 
 def write_json(path: Path, data) -> None:
@@ -1219,8 +1857,8 @@ def write_json(path: Path, data) -> None:
     path.write_text(text + "\n", encoding="utf-8")
 
 
-def compute_all() -> dict[str, object]:
-    """不联网算出全部期望结果。"""
+def compute_all() -> tuple[dict[str, object], dict]:
+    """不联网算出全部期望结果，以及选股用的合成数据源（recorded/screen.json）。"""
     out: dict[str, object] = {
         "numerics": numerics_cases(), "markets": markets_cases(), "adjust": adjust_cases(),
         "indicators": indicator_cases(), "resample": resample_cases(), "news": news_cases(),
@@ -1243,7 +1881,8 @@ def compute_all() -> dict[str, object]:
     tools_expected = tool_cases()
     if tools_expected is not None:
         out["tools"] = tools_expected
-    return out
+    synthetic, out["screen"] = screen_cases()
+    return out, synthetic
 
 
 def record() -> None:
@@ -1257,7 +1896,9 @@ def record() -> None:
 
 
 def expect() -> None:
-    for name, data in compute_all().items():
+    expected, synthetic = compute_all()
+    write_json(recorded_path("screen"), synthetic)
+    for name, data in expected.items():
         write_json(expected_path(name), data)
     missing = json.loads(expected_path("stage1").read_text(encoding="utf-8"))["missing_requests"]
     if missing:
@@ -1293,7 +1934,13 @@ def diff(a, b, path="") -> list[str]:
 
 def check() -> list[str]:
     problems = []
-    for name, data in compute_all().items():
+    expected, synthetic = compute_all()
+    path = recorded_path("screen")
+    if not path.exists():
+        problems.append(f"{path.name}：还没有生成")
+    elif json.loads(path.read_text(encoding="utf-8")) != json.loads(json.dumps(synthetic, ensure_ascii=False)):
+        problems.append(f"recorded/{path.name}：合成的数据源和现在的生成代码对不上，跑 expect")
+    for name, data in expected.items():
         path = expected_path(name)
         if not path.exists():
             problems.append(f"{path.name}：还没有生成")

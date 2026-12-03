@@ -39,6 +39,8 @@ xcrun simctl install "iPhone 16" ios/build/Build/Products/Release-iphonesimulato
 .venv/bin/python ios/fixtures.py expect
 ```
 
+选股和策略信号的数据源（`recorded/screen.json`）不是录的，是 `expect` 合成的：K 线和个股行情用 `recorded/stage1.json`，排行榜整池和批量行情照 `tests/rank_samples.json` 里的真实样本按固定种子造（整池的真实返回太大）。`tests/test_ios_fixtures.py` 连它一起核对。
+
 和电脑版共用的数据表（策略说明和参数、强化学习方案等）由 Python 版导出成 `KanpanCore/Sources/KanpanCore/Resources/shared.json`，改了这些数据要重新导出：
 
 ```bash

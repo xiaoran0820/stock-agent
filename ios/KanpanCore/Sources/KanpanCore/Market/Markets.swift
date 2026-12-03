@@ -276,4 +276,17 @@ public enum MarketHours {
     public static func anyOpen(_ markets: [String] = Markets.all, now: Date) -> Bool {
         markets.contains { isOpen($0, now: now) }
     }
+
+    /// 休市时距离今天下一段交易开始还有多少秒；今天不再开盘（已收盘、周末）或正在交易时返回 nil。不识别节假日。
+    /// （Python 版 seconds_to_next_session；按当地的钟点算，和它对同一时区的两个时刻相减一样）
+    public static func secondsToNextSession(_ market: String, now: Date) -> Double? {
+        let local = LocalTime(now, Markets.timeZone(market))
+        if local.weekday >= 5 { return nil }
+        let t = local.secondsOfDay
+        for (start, end) in sessions[market] ?? [] {
+            if t < start { return start - t }
+            if t < end { return nil }
+        }
+        return nil
+    }
 }

@@ -1382,5 +1382,1689 @@
     }
    }
   }
- ]
+ ],
+ "screen": {
+  "meta": {
+   "universes": [
+    {
+     "id": "hs300",
+     "name": "沪深300",
+     "market": "CN",
+     "help": "沪深两市市值大、流动性好的 300 只股票。",
+     "approx_size": 300,
+     "benchmark": {
+      "symbol": "000300.SH",
+      "name": "沪深300"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "zz500",
+     "name": "中证500",
+     "market": "CN",
+     "help": "沪深300 之后的 500 只中盘股。",
+     "approx_size": 500,
+     "benchmark": {
+      "symbol": "000905.SH",
+      "name": "中证500"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "zz1000",
+     "name": "中证1000",
+     "market": "CN",
+     "help": "中证500 之后的 1000 只小盘股。",
+     "approx_size": 1000,
+     "benchmark": {
+      "symbol": "000852.SH",
+      "name": "中证1000"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "sz50",
+     "name": "上证50",
+     "market": "CN",
+     "help": "上海市场市值最大、流动性最好的 50 只。",
+     "approx_size": 50,
+     "benchmark": {
+      "symbol": "000016.SH",
+      "name": "上证50"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "cyb_index",
+     "name": "创业板指",
+     "market": "CN",
+     "help": "创业板里市值大、流动性好的 100 只。",
+     "approx_size": 100,
+     "benchmark": {
+      "symbol": "399006.SZ",
+      "name": "创业板指"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "kc50",
+     "name": "科创50",
+     "market": "CN",
+     "help": "科创板里市值大、流动性好的 50 只。",
+     "approx_size": 50,
+     "benchmark": {
+      "symbol": "000688.SH",
+      "name": "科创50"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "a_all",
+     "name": "全部 A 股",
+     "market": "CN",
+     "help": "沪深京三个交易所的全部 A 股（默认剔除北交所，见剔除项）。",
+     "approx_size": 5500,
+     "benchmark": {
+      "symbol": "000300.SH",
+      "name": "沪深300"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "star",
+     "name": "科创板",
+     "market": "CN",
+     "help": "上交所科创板的全部股票。",
+     "approx_size": 600,
+     "benchmark": {
+      "symbol": "000688.SH",
+      "name": "科创50"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "chinext",
+     "name": "创业板",
+     "market": "CN",
+     "help": "深交所创业板的全部股票。",
+     "approx_size": 1400,
+     "benchmark": {
+      "symbol": "399006.SZ",
+      "name": "创业板指"
+     },
+     "presets": [
+      "value",
+      "momentum",
+      "volume_surge",
+      "oversold",
+      "money_flow",
+      "small_cap",
+      "reversal",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "chg_5d_pct",
+      "chg_10d_pct",
+      "chg_20d_pct",
+      "chg_60d_pct",
+      "chg_ytd_pct",
+      "chg_52w_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "main_net_inflow",
+      "main_net_ratio_pct",
+      "main_net_inflow_5d",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "hk_main",
+     "name": "港股主板",
+     "market": "HK",
+     "help": "香港交易所主板的全部股票（约 2400 只；排行榜一页只给 20 只，第一次取要翻 120 多页，十来秒）。港股的排行榜没有近 N 日涨跌幅和资金流向。",
+     "approx_size": 2400,
+     "benchmark": {
+      "symbol": "HSI.HK",
+      "name": "恒生指数"
+     },
+     "presets": [
+      "value",
+      "volume_surge",
+      "small_cap",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    },
+    {
+     "id": "watchlist",
+     "name": "自选股",
+     "market": "MIXED",
+     "help": "你的自选股（任意市场，指数不参加）。数据来自逐只的行情，没有近 N 日涨跌幅和资金流向。",
+     "approx_size": null,
+     "benchmark": {
+      "CN": {
+       "symbol": "000300.SH",
+       "name": "沪深300"
+      },
+      "HK": {
+       "symbol": "HSI.HK",
+       "name": "恒生指数"
+      },
+      "US": {
+       "symbol": "INX.US",
+       "name": "标普500"
+      }
+     },
+     "presets": [
+      "value",
+      "volume_surge",
+      "small_cap",
+      "near_high"
+     ],
+     "fields": [
+      "price",
+      "change_pct",
+      "turnover_pct",
+      "volume_ratio",
+      "amplitude_pct",
+      "amount",
+      "market_cap",
+      "float_market_cap",
+      "pe_ttm",
+      "pb",
+      "pct_from_high_52w",
+      "pct_from_low_52w"
+     ]
+    }
+   ],
+   "fields": [
+    {
+     "key": "price",
+     "label": "最新价",
+     "unit": "元",
+     "kind": "price",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "最新成交价（港股是港元）；盘中是现价，休市时是最近一个交易日的收盘价。",
+     "digits": 3
+    },
+    {
+     "key": "change_pct",
+     "label": "涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "今天相对昨天收盘价的涨跌。",
+     "digits": 2
+    },
+    {
+     "key": "chg_5d_pct",
+     "label": "近5日涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 5 个交易日的涨跌（含今天）。按复权价算，分红除息不算下跌。",
+     "digits": 2
+    },
+    {
+     "key": "chg_10d_pct",
+     "label": "近10日涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 10 个交易日的涨跌（含今天，复权口径）。",
+     "digits": 2
+    },
+    {
+     "key": "chg_20d_pct",
+     "label": "近20日涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 20 个交易日（约一个月）的涨跌（含今天，复权口径）。",
+     "digits": 2
+    },
+    {
+     "key": "chg_60d_pct",
+     "label": "近60日涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 60 个交易日（约一个季度）的涨跌（含今天，复权口径）。",
+     "digits": 2
+    },
+    {
+     "key": "chg_ytd_pct",
+     "label": "年初至今涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "从今年第一个交易日之前的收盘价算起的涨跌（复权口径）。",
+     "digits": 2
+    },
+    {
+     "key": "chg_52w_pct",
+     "label": "近52周涨跌幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 52 周（约一年）的涨跌（复权口径）。",
+     "digits": 2
+    },
+    {
+     "key": "turnover_pct",
+     "label": "换手率",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "今天的成交股数占流通股的比例。越高说明交易越活跃；长期很低说明没什么人买卖。",
+     "digits": 2
+    },
+    {
+     "key": "volume_ratio",
+     "label": "量比",
+     "unit": "倍",
+     "kind": "ratio",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "今天开盘以来平均每分钟的成交量 ÷ 过去 5 个交易日平均每分钟的成交量。大于 1 是放量，小于 1 是缩量。美股、港股的单只行情里没有这个数。",
+     "digits": 2
+    },
+    {
+     "key": "amplitude_pct",
+     "label": "振幅",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "（今天最高价 − 最低价）÷ 昨天收盘价。",
+     "digits": 2
+    },
+    {
+     "key": "amount",
+     "label": "成交额",
+     "unit": "元",
+     "kind": "money",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "今天成交的金额（港股是港元）。",
+     "digits": 0
+    },
+    {
+     "key": "market_cap",
+     "label": "总市值",
+     "unit": "元",
+     "kind": "money",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "股价 × 总股本（港股是港元）。A 股只算 A 股和其他股份按同一价格折算，和各家软件可能略有差别。",
+     "digits": 0
+    },
+    {
+     "key": "float_market_cap",
+     "label": "流通市值",
+     "unit": "元",
+     "kind": "money",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "股价 × 可以在市场上买卖的股数。",
+     "digits": 0
+    },
+    {
+     "key": "pe_ttm",
+     "label": "市盈率(TTM)",
+     "unit": "倍",
+     "kind": "ratio",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "股价 ÷ 最近四个季度的每股收益。亏损的公司是负数，所以筛低市盈率要写成 0 < 市盈率 < 15，而不是 < 15。",
+     "digits": 2
+    },
+    {
+     "key": "pb",
+     "label": "市净率",
+     "unit": "倍",
+     "kind": "ratio",
+     "markets": [
+      "CN",
+      "HK",
+      "QUOTE"
+     ],
+     "help": "股价 ÷ 每股净资产。净资产为负时是负数。",
+     "digits": 2
+    },
+    {
+     "key": "main_net_inflow",
+     "label": "主力净流入",
+     "unit": "元",
+     "kind": "money",
+     "markets": [
+      "CN"
+     ],
+     "help": "大单买入减大单卖出的金额（腾讯的口径，按单笔成交金额划分）。大单不等于机构，各家软件的划分不同。",
+     "digits": 0
+    },
+    {
+     "key": "main_net_ratio_pct",
+     "label": "主力净流入占比",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "CN"
+     ],
+     "help": "主力净流入 ÷ 成交额。",
+     "digits": 2
+    },
+    {
+     "key": "main_net_inflow_5d",
+     "label": "5日主力净流入",
+     "unit": "元",
+     "kind": "money",
+     "markets": [
+      "CN"
+     ],
+     "help": "最近 5 个交易日的主力净流入合计（腾讯口径）。",
+     "digits": 0
+    },
+    {
+     "key": "pct_from_high_52w",
+     "label": "距52周最高",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "QUOTE"
+     ],
+     "help": "最新价比 52 周最高价低多少：0 就是在最高点，−10 是比最高价低 10%。用的是不复权的价格，一年内有过送转、拆股的股票不可比。",
+     "digits": 2
+    },
+    {
+     "key": "pct_from_low_52w",
+     "label": "距52周最低",
+     "unit": "%",
+     "kind": "pct",
+     "markets": [
+      "QUOTE"
+     ],
+     "help": "最新价比 52 周最低价高多少：0 就是在最低点，50 是比最低价高 50%（不复权价）。",
+     "digits": 2
+    }
+   ],
+   "ops": [
+    {
+     "op": ">",
+     "label": "大于"
+    },
+    {
+     "op": ">=",
+     "label": "不低于"
+    },
+    {
+     "op": "<",
+     "label": "小于"
+    },
+    {
+     "op": "<=",
+     "label": "不高于"
+    },
+    {
+     "op": "between",
+     "label": "在"
+    }
+   ],
+   "directions": [
+    {
+     "direction": "asc",
+     "label": "从低到高"
+    },
+    {
+     "direction": "desc",
+     "label": "从高到低"
+    }
+   ],
+   "exclusions": [
+    {
+     "id": "st",
+     "label": "ST / *ST 和退市整理",
+     "default": true,
+     "help": "名字里带 ST 或「退」的股票：有退市风险，涨跌幅限制也和其他股票不同。"
+    },
+    {
+     "id": "suspended",
+     "label": "停牌",
+     "default": true,
+     "help": "停牌或者今天一笔都没成交的股票：价格不会动，也买卖不了。"
+    },
+    {
+     "id": "new",
+     "label": "上市头几天的新股",
+     "default": true,
+     "help": "名字以 N 或 C 开头的 A 股（上市首日、注册制新股的头 5 天）：没有涨跌幅限制，价格和平时不可比。"
+    },
+    {
+     "id": "bj",
+     "label": "北交所",
+     "default": true,
+     "help": "北交所要单独开通权限（前 20 个交易日日均资产 50 万元以上、两年交易经验），涨跌幅限制是 ±30%，流动性也和沪深不同，默认不放在一起比。"
+    }
+   ],
+   "presets": [
+    {
+     "id": "value",
+     "title": "低估值",
+     "summary": "市盈率、市净率都低（而且是正数），市值不太小；按市盈率从低到高排。",
+     "logic": "价格相对盈利和净资产便宜的公司，如果盈利能维持，估值有回到平均水平的可能——这是价值投资最朴素的做法。",
+     "limitations": [
+      "便宜往往有原因：行业在萎缩、利润正处在周期高点（周期股利润最高的时候市盈率反而最低）、资产质量存疑。筛出来的常常扎堆在银行、地产、钢铁煤炭这几个行业。",
+      "市盈率用的是最近四个季度已经公布的利润，看不到之后利润的变化。",
+      "这个项目自己检验过（沪深300+中证500 现有的 800 只成分股，训练期 2006~2023 年、留出期 2023-12~2026-11）：账面市值比、盈利市值比高的股票，下个月只是略强（IC +0.020、+0.008，t 1.3、0.6），都不显著。也就是说在这段历史上，「便宜」本身没有带来稳定的超额收益。"
+     ],
+     "columns": [
+      "pe_ttm",
+      "pb",
+      "market_cap",
+      "chg_ytd_pct"
+     ],
+     "markets": [
+      "CN",
+      "HK",
+      "MIXED"
+     ],
+     "params": [
+      {
+       "name": "pe_max",
+       "label": "市盈率上限",
+       "type": "float",
+       "default": 15.0,
+       "min": 1,
+       "max": 100
+      },
+      {
+       "name": "pb_max",
+       "label": "市净率上限",
+       "type": "float",
+       "default": 1.5,
+       "min": 0.1,
+       "max": 20
+      },
+      {
+       "name": "cap_min_yi",
+       "label": "总市值下限(亿)",
+       "type": "float",
+       "default": 100.0,
+       "min": 0,
+       "max": 10000,
+       "help": "0 表示不限"
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pe_ttm",
+         "op": "<=",
+         "value": 15.0
+        },
+        {
+         "field": "pb",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pb",
+         "op": "<=",
+         "value": 1.5
+        },
+        {
+         "field": "market_cap",
+         "op": ">=",
+         "value": 10000000000.0
+        }
+       ],
+       "sort": {
+        "field": "pe_ttm",
+        "direction": "asc"
+       },
+       "rules": [
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "市盈率(TTM) 不高于 15 倍",
+        "市净率 大于 0 倍",
+        "市净率 不高于 1.5 倍",
+        "总市值 不低于 100 亿元",
+        "按「市盈率(TTM)」从低到高排"
+       ]
+      },
+      "HK": {
+       "conditions": [
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pe_ttm",
+         "op": "<=",
+         "value": 15.0
+        },
+        {
+         "field": "pb",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pb",
+         "op": "<=",
+         "value": 1.5
+        },
+        {
+         "field": "market_cap",
+         "op": ">=",
+         "value": 10000000000.0
+        }
+       ],
+       "sort": {
+        "field": "pe_ttm",
+        "direction": "asc"
+       },
+       "rules": [
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "市盈率(TTM) 不高于 15 倍",
+        "市净率 大于 0 倍",
+        "市净率 不高于 1.5 倍",
+        "总市值 不低于 100 亿港元",
+        "按「市盈率(TTM)」从低到高排"
+       ]
+      },
+      "MIXED": {
+       "conditions": [
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pe_ttm",
+         "op": "<=",
+         "value": 15.0
+        },
+        {
+         "field": "pb",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pb",
+         "op": "<=",
+         "value": 1.5
+        },
+        {
+         "field": "market_cap",
+         "op": ">=",
+         "value": 10000000000.0
+        }
+       ],
+       "sort": {
+        "field": "pe_ttm",
+        "direction": "asc"
+       },
+       "rules": [
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "市盈率(TTM) 不高于 15 倍",
+        "市净率 大于 0 倍",
+        "市净率 不高于 1.5 倍",
+        "总市值 不低于 100 亿（本币）",
+        "按「市盈率(TTM)」从低到高排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "momentum",
+     "title": "趋势动量",
+     "summary": "近 60 日涨得多、近 20 日也在涨，但最近 5 日没有暴涨；按近 60 日涨幅从高到低排。",
+     "logic": "一些研究认为涨势会延续一段时间（动量效应）：近一个季度走强、最近又没有过热的股票，可能还会延续。",
+     "limitations": [
+      "这个项目自己的检验没有支持这个思路（沪深300+中证500 现有的 800 只成分股，训练期 2006~2023 年、留出期 2023-12~2026-11）：12 个月动量和下个月收益的 IC 是 +0.008（t 0.6），等于没有；美股也是 0。反而「上个月涨得多的，下个月偏弱」（短期反转）在训练期显著（IC −0.038，t −3.2），留出期方向相同但不显著（t −0.6）。这个筛选要求近 20 日也在涨，正好落在短期反转不利的一边。",
+      "趋势掉头的时候，前面涨得最多的往往跌得也最快。"
+     ],
+     "columns": [
+      "chg_60d_pct",
+      "chg_20d_pct",
+      "chg_5d_pct",
+      "turnover_pct"
+     ],
+     "markets": [
+      "CN"
+     ],
+     "params": [
+      {
+       "name": "d60_min",
+       "label": "近60日涨幅下限(%)",
+       "type": "float",
+       "default": 15.0,
+       "min": -50,
+       "max": 500
+      },
+      {
+       "name": "d5_max",
+       "label": "近5日涨幅上限(%)",
+       "type": "float",
+       "default": 15.0,
+       "min": -20,
+       "max": 100,
+       "help": "去掉最近一周已经暴涨的"
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "chg_60d_pct",
+         "op": ">=",
+         "value": 15.0
+        },
+        {
+         "field": "chg_20d_pct",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "chg_5d_pct",
+         "op": "<=",
+         "value": 15.0
+        }
+       ],
+       "sort": {
+        "field": "chg_60d_pct",
+        "direction": "desc"
+       },
+       "rules": [
+        "近60日涨跌幅 不低于 15%",
+        "近20日涨跌幅 大于 0%",
+        "近5日涨跌幅 不高于 15%（最近一周没有过热）",
+        "按「近60日涨跌幅」从高到低排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "volume_surge",
+     "title": "放量上攻",
+     "summary": "今天上涨、量比高、换手率在合理范围；按量比从高到低排。",
+     "logic": "当天放量上涨说明有资金在积极买入，短线交易者常用它找「启动」的股票。",
+     "limitations": [
+      "这个项目自己的检验里（沪深300+中证500 现有的 800 只成分股，训练期 2006~2023 年、留出期 2023-12~2026-11），「成交量放大的股票，下个月偏弱」在训练期很显著（20 日均量 ÷ 120 日均量，IC −0.041，t −4.1），留出期方向相同但不显著（t −0.9）。量比是只看一天的放量，口径不完全一样，但方向上这个筛选正好选在了检验里偏弱的那一边。",
+      "量比、涨跌幅在盘中一直在变，收盘时可能已经不符合了；涨停的股票当天也买不进。"
+     ],
+     "columns": [
+      "change_pct",
+      "volume_ratio",
+      "turnover_pct",
+      "amount"
+     ],
+     "markets": [
+      "CN",
+      "HK",
+      "MIXED"
+     ],
+     "params": [
+      {
+       "name": "change_min",
+       "label": "涨幅下限(%)",
+       "type": "float",
+       "default": 2.0,
+       "min": -10,
+       "max": 30
+      },
+      {
+       "name": "vr_min",
+       "label": "量比下限",
+       "type": "float",
+       "default": 2.0,
+       "min": 0.5,
+       "max": 50
+      },
+      {
+       "name": "turnover_min",
+       "label": "换手率下限(%)",
+       "type": "float",
+       "default": 3.0,
+       "min": 0,
+       "max": 100
+      },
+      {
+       "name": "turnover_max",
+       "label": "换手率上限(%)",
+       "type": "float",
+       "default": 15.0,
+       "min": 0.1,
+       "max": 100,
+       "help": "换手太高往往是炒作，去掉"
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "change_pct",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "volume_ratio",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "turnover_pct",
+         "op": "between",
+         "value": [
+          3.0,
+          15.0
+         ]
+        }
+       ],
+       "sort": {
+        "field": "volume_ratio",
+        "direction": "desc"
+       },
+       "rules": [
+        "涨跌幅 不低于 2%",
+        "量比 不低于 2 倍",
+        "换手率 在 3% ~ 15% 之间",
+        "按「量比」从高到低排"
+       ]
+      },
+      "HK": {
+       "conditions": [
+        {
+         "field": "change_pct",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "volume_ratio",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "turnover_pct",
+         "op": "between",
+         "value": [
+          3.0,
+          15.0
+         ]
+        }
+       ],
+       "sort": {
+        "field": "volume_ratio",
+        "direction": "desc"
+       },
+       "rules": [
+        "涨跌幅 不低于 2%",
+        "量比 不低于 2 倍",
+        "换手率 在 3% ~ 15% 之间",
+        "按「量比」从高到低排"
+       ]
+      },
+      "MIXED": {
+       "conditions": [
+        {
+         "field": "change_pct",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "volume_ratio",
+         "op": ">=",
+         "value": 2.0
+        },
+        {
+         "field": "turnover_pct",
+         "op": "between",
+         "value": [
+          3.0,
+          15.0
+         ]
+        }
+       ],
+       "sort": {
+        "field": "volume_ratio",
+        "direction": "desc"
+       },
+       "rules": [
+        "涨跌幅 不低于 2%",
+        "量比 不低于 2 倍",
+        "换手率 在 3% ~ 15% 之间",
+        "按「量比」从高到低排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "oversold",
+     "title": "超跌回升",
+     "summary": "近 60 日跌得多、近 5 日开始回升，剔除亏损股；按近 60 日跌幅从大到小排。",
+     "logic": "跌得多的股票，一旦开始回升，可能会有一段修复性的反弹。",
+     "limitations": [
+      "下跌常常有基本面的原因（业绩变差、行业出事），跌得多不等于便宜；「开始回升」只看了近 5 日，很可能只是下跌途中的反弹。",
+      "这个项目自己的检验里（沪深300+中证500 现有的 800 只成分股，训练期 2006~2023 年、留出期 2023-12~2026-11），120 日涨跌和下个月收益在截面上没有显著关系（IC −0.014，t −1.1）；更短的「上个月跌得多的下个月偏强」训练期显著、留出期不显著（t −0.6）。"
+     ],
+     "columns": [
+      "chg_60d_pct",
+      "chg_5d_pct",
+      "pe_ttm",
+      "pb"
+     ],
+     "markets": [
+      "CN"
+     ],
+     "params": [
+      {
+       "name": "d60_max",
+       "label": "近60日涨跌幅上限(%)",
+       "type": "float",
+       "default": -25.0,
+       "min": -90,
+       "max": 0,
+       "help": "例如 -25 表示近 60 日至少跌了 25%"
+      },
+      {
+       "name": "d5_min",
+       "label": "近5日涨幅下限(%)",
+       "type": "float",
+       "default": 0.0,
+       "min": -20,
+       "max": 50
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "chg_60d_pct",
+         "op": "<=",
+         "value": -25.0
+        },
+        {
+         "field": "chg_5d_pct",
+         "op": ">",
+         "value": 0.0
+        },
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        }
+       ],
+       "sort": {
+        "field": "chg_60d_pct",
+        "direction": "asc"
+       },
+       "rules": [
+        "近60日涨跌幅 不高于 -25%",
+        "近5日涨跌幅 大于 0%（开始回升）",
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "按「近60日涨跌幅」从低到高排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "money_flow",
+     "title": "资金流入",
+     "summary": "主力净流入占成交额的比例高、今天上涨、成交额不太小；按主力净流入占比从高到低排。",
+     "logic": "大单净买入多，说明当天有大资金在买。",
+     "limitations": [
+      "「主力」是按单笔成交金额划出来的大单（腾讯的口径），不等于机构；大资金也可以拆成小单买卖。各家软件的划分不同，数字对不上是正常的。",
+      "这是今天（盘中就是到此刻）的数，盘中会变。这个项目没有检验过资金流向和之后涨跌的关系。"
+     ],
+     "columns": [
+      "main_net_ratio_pct",
+      "main_net_inflow",
+      "change_pct",
+      "amount"
+     ],
+     "markets": [
+      "CN"
+     ],
+     "params": [
+      {
+       "name": "ratio_min",
+       "label": "主力净流入占比下限(%)",
+       "type": "float",
+       "default": 10.0,
+       "min": 0,
+       "max": 100
+      },
+      {
+       "name": "amount_min_yi",
+       "label": "成交额下限(亿)",
+       "type": "float",
+       "default": 1.0,
+       "min": 0,
+       "max": 1000
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "main_net_ratio_pct",
+         "op": ">=",
+         "value": 10.0
+        },
+        {
+         "field": "change_pct",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "amount",
+         "op": ">=",
+         "value": 100000000.0
+        }
+       ],
+       "sort": {
+        "field": "main_net_ratio_pct",
+        "direction": "desc"
+       },
+       "rules": [
+        "主力净流入占比 不低于 10%",
+        "涨跌幅 大于 0%",
+        "成交额 不低于 1 亿元（成交太少的不算）",
+        "按「主力净流入占比」从高到低排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "small_cap",
+     "title": "小市值",
+     "summary": "流通市值最小的一批，剔除亏损股（ST 默认已剔除）；按流通市值从小到大排。",
+     "logic": "小公司成长空间大、关注的人少，一些市场的历史上有过「小市值溢价」。",
+     "limitations": [
+      "流动性差：成交额小、买卖价差大，资金稍多一点进出就会影响价格。",
+      "退市风险更高（市值、财务、面值退市），A 股注册制以后小市值公司越来越多。",
+      "这个项目没有检验过市值因子；做过检验的 800 只股票都是沪深300、中证500 的大中盘股，覆盖不到这里。"
+     ],
+     "columns": [
+      "float_market_cap",
+      "market_cap",
+      "pe_ttm",
+      "turnover_pct"
+     ],
+     "markets": [
+      "CN",
+      "HK",
+      "MIXED"
+     ],
+     "params": [
+      {
+       "name": "cap_max_yi",
+       "label": "流通市值上限(亿)",
+       "type": "float",
+       "default": 50.0,
+       "min": 1,
+       "max": 10000
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "float_market_cap",
+         "op": "<=",
+         "value": 5000000000.0
+        },
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        }
+       ],
+       "sort": {
+        "field": "float_market_cap",
+        "direction": "asc"
+       },
+       "rules": [
+        "流通市值 不高于 50 亿元",
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "按「流通市值」从低到高排"
+       ]
+      },
+      "HK": {
+       "conditions": [
+        {
+         "field": "float_market_cap",
+         "op": "<=",
+         "value": 5000000000.0
+        },
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        }
+       ],
+       "sort": {
+        "field": "float_market_cap",
+        "direction": "asc"
+       },
+       "rules": [
+        "流通市值 不高于 50 亿港元",
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "按「流通市值」从低到高排"
+       ]
+      },
+      "MIXED": {
+       "conditions": [
+        {
+         "field": "float_market_cap",
+         "op": "<=",
+         "value": 5000000000.0
+        },
+        {
+         "field": "pe_ttm",
+         "op": ">",
+         "value": 0
+        }
+       ],
+       "sort": {
+        "field": "float_market_cap",
+        "direction": "asc"
+       },
+       "rules": [
+        "流通市值 不高于 50 亿（本币）",
+        "市盈率(TTM) 大于 0 倍（排除亏损股）",
+        "按「流通市值」从低到高排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "reversal",
+     "title": "短期反转（缩量回调）",
+     "summary": "近 20 日（约一个月）跌得多、今天没有放量；按近 20 日跌幅从大到小排。",
+     "logic": "上个月跌得多、而且没有放量的股票，下跌更可能是情绪造成的，之后有回补的倾向（短期反转）。",
+     "limitations": [
+      "这是这几个选法里唯一和这个项目自己的检验方向一致的（沪深300+中证500 现有的 800 只成分股，训练期 2006~2023 年、留出期 2023-12~2026-11）：训练期里，上个月跌得多的下个月偏强（IC −0.038，t −3.2），成交量放大的下个月偏弱（IC −0.041，t −4.1）。但留出期两条都只剩一半左右的强度、不显著（t −0.6、−0.9）；训练期里按这两个特征分五组，最好和最差的两组每月只差 0.6%~0.8%，还没扣交易成本。",
+      "检验用的是上个月的涨跌和按月调整；拿来做更短的交易没有依据。检验用的是今天的成分股，有幸存者偏差。",
+      "量比只看今天一天，和检验里的「20 日均量 ÷ 120 日均量」口径不同。"
+     ],
+     "columns": [
+      "chg_20d_pct",
+      "volume_ratio",
+      "chg_60d_pct",
+      "pe_ttm"
+     ],
+     "markets": [
+      "CN"
+     ],
+     "params": [
+      {
+       "name": "d20_max",
+       "label": "近20日涨跌幅上限(%)",
+       "type": "float",
+       "default": -10.0,
+       "min": -80,
+       "max": 0,
+       "help": "例如 -10 表示近 20 日至少跌了 10%"
+      },
+      {
+       "name": "vr_max",
+       "label": "量比上限",
+       "type": "float",
+       "default": 1.0,
+       "min": 0.1,
+       "max": 5
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "chg_20d_pct",
+         "op": "<=",
+         "value": -10.0
+        },
+        {
+         "field": "volume_ratio",
+         "op": "<=",
+         "value": 1.0
+        }
+       ],
+       "sort": {
+        "field": "chg_20d_pct",
+        "direction": "asc"
+       },
+       "rules": [
+        "近20日涨跌幅 不高于 -10%",
+        "量比 不高于 1 倍（没有放量）",
+        "按「近20日涨跌幅」从低到高排"
+       ]
+      }
+     }
+    },
+    {
+     "id": "near_high",
+     "title": "接近一年高点",
+     "summary": "最新价离 52 周最高价不远；A 股另外要求近 60 日在涨。按离最高价的距离从近到远排。",
+     "logic": "股价接近过去一年的最高价，说明市场愿意在高位接手。有研究认为投资者对「接近新高」反应不足，这类股票之后偏强（52 周高点效应）。",
+     "limitations": [
+      "这个项目没有检验过 52 周高点效应。",
+      "52 周最高价是不复权的价格：一年内有过送转、拆股或大额分红的股票，最高价不可比，会被漏掉或排错。",
+      "52 周最高价要逐只查行情，所以只查第一段排在前面的 300 只（A 股按近 52 周涨幅、港股按总市值排），排在后面的没有查。"
+     ],
+     "columns": [
+      "pct_from_high_52w",
+      "chg_52w_pct",
+      "chg_60d_pct",
+      "market_cap"
+     ],
+     "markets": [
+      "CN",
+      "HK",
+      "MIXED"
+     ],
+     "params": [
+      {
+       "name": "within_pct",
+       "label": "距最高价(%)",
+       "type": "float",
+       "default": 5.0,
+       "min": 0,
+       "max": 50,
+       "help": "5 表示最新价不低于 52 周最高价的 95%"
+      }
+     ],
+     "plans": {
+      "CN": {
+       "conditions": [
+        {
+         "field": "chg_60d_pct",
+         "op": ">",
+         "value": 0
+        },
+        {
+         "field": "pct_from_high_52w",
+         "op": ">=",
+         "value": -5.0
+        }
+       ],
+       "sort": {
+        "field": "pct_from_high_52w",
+        "direction": "desc"
+       },
+       "rules": [
+        "近60日涨跌幅 大于 0%（近一个季度在涨）",
+        "距52周最高 不低于 -5%",
+        "按「距52周最高」从高到低排"
+       ]
+      },
+      "HK": {
+       "conditions": [
+        {
+         "field": "pct_from_high_52w",
+         "op": ">=",
+         "value": -5.0
+        }
+       ],
+       "sort": {
+        "field": "pct_from_high_52w",
+        "direction": "desc"
+       },
+       "rules": [
+        "距52周最高 不低于 -5%",
+        "按「距52周最高」从高到低排"
+       ]
+      },
+      "MIXED": {
+       "conditions": [
+        {
+         "field": "pct_from_high_52w",
+         "op": ">=",
+         "value": -5.0
+        }
+       ],
+       "sort": {
+        "field": "pct_from_high_52w",
+        "direction": "desc"
+       },
+       "rules": [
+        "距52周最高 不低于 -5%",
+        "按「距52周最高」从高到低排"
+       ]
+      }
+     }
+    }
+   ],
+   "limits": {
+    "max_conditions": 10,
+    "default_limit": 30,
+    "max_limit": 100,
+    "quote_limit": 300,
+    "tech_limit": 30,
+    "tech_max_len": 600
+   },
+   "expression_help": "可用序列：open high low close volume（可简写 O H L C V）\n可用函数（N 为正整数周期）：\n  ma(x,N) / sma(x,N) 简单均线    ema(x,N) 指数均线    std(x,N) 标准差\n  highest(x,N) / hhv(x,N) N 日最高    lowest(x,N) / llv(x,N) N 日最低\n  ref(x,N) N 日前的值    pct_change(x,N) N 日涨跌幅(小数)\n  rsi(N)    atr(N)\n  macd_dif(快,慢) macd_dea(快,慢,信号) macd_hist(快,慢,信号)，参数可省略(12,26,9)\n  kdj_k(N,M1,M2) kdj_d(...) kdj_j(...)，参数可省略(9,3,3)\n  boll_upper(N,K) boll_mid(N) boll_lower(N,K)，参数可省略(20,2)\n  cross_above(a,b) / cross(a,b) a 上穿 b    cross_below(a,b) a 下穿 b\n  abs(x) max(a,b) min(a,b)\n运算符：+ - * /  > >= < <= == !=  and or not（也可用 & |），可加括号",
+   "disclaimer": "这是按写明的规则机械地算出来的结果，不是投资建议，也不预测涨跌。这个项目自己做过的研究里（35 种强化学习练法、38 个找规律的检验），没有一种办法稳定地跑赢一直拿着（买入持有）：策略是纪律，不是预测。"
+  },
+  "universes": [
+   {
+    "id": "hs300",
+    "board": "aStock",
+    "index": "sh000300",
+    "segment": "",
+    "min_total": 280
+   },
+   {
+    "id": "zz500",
+    "board": "aStock",
+    "index": "sh000905",
+    "segment": "",
+    "min_total": 470
+   },
+   {
+    "id": "zz1000",
+    "board": "aStock",
+    "index": "sh000852",
+    "segment": "",
+    "min_total": 950
+   },
+   {
+    "id": "sz50",
+    "board": "aStock",
+    "index": "sh000016",
+    "segment": "",
+    "min_total": 45
+   },
+   {
+    "id": "cyb_index",
+    "board": "aStock",
+    "index": "sz399006",
+    "segment": "",
+    "min_total": 95
+   },
+   {
+    "id": "kc50",
+    "board": "aStock",
+    "index": "sh000688",
+    "segment": "",
+    "min_total": 45
+   },
+   {
+    "id": "a_all",
+    "board": "aStock",
+    "index": "",
+    "segment": "",
+    "min_total": 4000
+   },
+   {
+    "id": "star",
+    "board": "aStock",
+    "index": "",
+    "segment": "科创板",
+    "min_total": 1
+   },
+   {
+    "id": "chinext",
+    "board": "aStock",
+    "index": "",
+    "segment": "创业板",
+    "min_total": 1
+   },
+   {
+    "id": "hk_main",
+    "board": "main",
+    "index": "",
+    "segment": "",
+    "min_total": 1500
+   },
+   {
+    "id": "watchlist",
+    "board": "",
+    "index": "",
+    "segment": "",
+    "min_total": 1
+   }
+  ]
+ },
+ "signals": {
+  "years": 3,
+  "max_params_len": 2000,
+  "watchlist_max": 60,
+  "no_signal": {
+   "buy_hold": "买入持有一直是持有，不用看信号；每个策略的历史回测里都附了同一段行情的买入持有作对照。",
+   "grid": "网格交易的仓位取决于从哪天的价格算起（基准价），没有唯一的「现在的状态」，所以不出信号；要看它请用回测。"
+  },
+  "needs_params": {
+   "custom": "自定义条件要写明买入和卖出条件才能算；单独查这个策略时带上 params（buy_when、sell_when）。"
+  },
+  "disclaimer": "信号是按写明的规则、用已经收盘的日 K 机械地算出来的状态，不是投资建议，也不预测涨跌；「持有」「空仓」说的是这条规则在回测里应有的仓位，不是操作建议。策略是纪律，不是预测：这个项目自己做过的研究里（35 种强化学习练法、38 个找规律的检验），没有一种办法稳定地跑赢一直拿着（买入持有），所以每个策略都附上了同一段行情里买入持有的结果。",
+  "signal_day_note": "「转为持有」「转为空仓」的日期是收盘后按规则得出信号的那一天；回测里按下一个交易日的开盘价成交，所以它不是买卖的日子。",
+  "small_sample": "历史回测只是这一只股票、这一段行情（近 3 年）上的结果；交易次数少的时候，跑赢还是跑输都说明不了什么。"
+ }
 }
