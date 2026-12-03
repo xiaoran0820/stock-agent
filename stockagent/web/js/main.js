@@ -58,6 +58,26 @@ const app = {
     views.backtest.prefill(symbol, `${name} ${symbol}`, strategy);
     location.hash = "#/backtest";
   },
+  /** 去选股页，股票池和策略选好（"从这里开始"）。 */
+  screenWith(universe, preset) {
+    if (views.screen) views.screen.prefill(universe, preset);
+    location.hash = "#/screen";
+  },
+  /** 去选股页：custom 切到"自己搭条件"，runs 滚到选股记录（新功能页的"去试试"）。 */
+  openScreen({ custom = false, runs = false } = {}) {
+    if (views.screen) views.screen.prepare({ custom, runs });
+    location.hash = "#/screen";
+  },
+  /** 去行情页，自选列表切到「信号」。 */
+  openWatchSignals() {
+    views.market.showWatchSignals();
+    location.hash = "#/market";
+  },
+  /** 去看一只股票的策略信号：自选里的第一只股票（不算指数），自选里没有就用 fallback（"从这里开始"）。 */
+  openSignals(fallback) {
+    const first = views.market.watch.find((w) => w.kind !== "index");
+    location.hash = `#/market/${encodeURIComponent(first ? first.symbol : fallback)}/signals`;
+  },
 };
 let views = null;
 let shell = null;

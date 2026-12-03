@@ -32,6 +32,16 @@ export function fill(el, ...children) {
   return append(el, children);
 }
 
+/** 就地重画一块长内容（选股结果、回测结果）：换的那一下先按原来的高度撑住。WebKit（Safari、Mac 版和 iPhone 版的窗口）
+ *  在清空子节点的那一刻就按清空后的高度收拢外层滚动区的位置（里面有横向滚动、吸附单元格的表格时会这样），
+ *  重画完人被弹回上面去；Chromium 不会。2026-12-03 在离屏 WKWebView 里量到：不撑住时从 1500 跳到 419，撑住时不动。 */
+export function swap(el, ...children) {
+  el.style.minHeight = `${el.offsetHeight}px`;
+  fill(el, ...children);
+  el.style.minHeight = "";
+  return el;
+}
+
 export function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
   return el;

@@ -14,13 +14,13 @@ const STEPS = [
   { id: "watch", title: "加一只自选股", text: "搜一只你关心的股票，在它的详情里点「加自选」。以后打开行情页，它就在列表里。",
     action: "搜一只股票", run: (app) => app.findStock("宁德时代"),
     done: (app, s) => Boolean(s.done.watch) },
-  // 第二阶段接上：带到个股详情的「策略信号」一栏
-  { id: "signals", needs: "signals", title: "看它的策略信号", text: "打开一只自选股，看几种买卖规则现在各是什么状态、从哪天开始。",
-    action: "看信号", run: (app) => app.go("#/market"),
+  // 带到自选里第一只股票（没有就用例子）的「策略信号」一栏；那一栏算出来就算做过
+  { id: "signals", needs: "signals", title: "看它的策略信号", text: "几种买卖规则按已经收盘的日 K，现在各是什么状态、从哪天开始，旁边是各自的历史回测。",
+    action: "看信号", run: (app) => app.openSignals(EXAMPLE.symbol + ".SH"),
     done: (app, s) => Boolean(s.done.signals) },
-  // 第二阶段接上：带到选股页并选好一个策略
-  { id: "screen", needs: "screen", title: "跑一次选股", text: "按一条写清楚的规则，从沪深300 里挑出符合条件的股票，过几天回来看它们后来的涨跌。",
-    action: "去选股", run: (app) => app.go("#/screen"),
+  // 带到选股页，股票池和策略选好（沪深300、低估值）；选出结果就算做过，以前选过的也算
+  { id: "screen", needs: "screen", title: "跑一次选股", text: "按一条写清楚的规则（已经替你选好：沪深300 里的低估值股票），挑出符合条件的股票；过几天回来，看它们后来的涨跌。",
+    action: "去选股", run: (app) => app.screenWith("hs300", "value"),
     done: (app, s) => Boolean(s.done.screen) },
   { id: "backtest", title: "回测一个策略", text: `拿双均线在${EXAMPLE.name}近三年的行情上试一遍，看这条规则在过去会怎样。股票和策略都已经替你选好。`,
     action: "去回测", run: (app) => app.backtestSymbol(EXAMPLE.symbol, EXAMPLE.name, "ma_cross"),
@@ -89,15 +89,21 @@ export class Guide {
     this.render();
   }
 
-  /** 行情页把放引导的位置交给这里。第一次放的时候查一下有没有回测记录（以前回测过，那一步就算做过）。 */
+  /** 行情页把放引导的位置交给这里。第一次放的时候查一下有没有回测记录、选股记录（以前做过，那一步就算做过）。 */
   mount(box) {
     this.box = box;
     this.render();
-    if (!this.checkedHistory && this.visible() && !this.state.done.backtest) {
-      this.checkedHistory = true;
+    if (this.checkedHistory || !this.visible()) return;
+    this.checkedHistory = true;
+    if (!this.state.done.backtest) {
       api.artifacts().then(({ items }) => {
         if (items && items.length) this.done("backtest");
       }).catch(() => { /* 查不到就按没做过算 */ });
+    }
+    if (!this.state.done.screen && this.app.has("screen")) {
+      api.screenRuns(1).then(({ items }) => {
+        if (items && items.length) this.done("screen");
+      }).catch(() => {});
     }
   }
 

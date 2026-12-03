@@ -2,7 +2,7 @@
 
 import { api } from "../api.js";
 import { backtestView, compareView, optimizeView, rlView, sweepCharts, symbolSearch } from "../cards.js";
-import { emptyState, errorBox, fmtAgo, fill, h, haptic, loading, pageHead, segmented, toast } from "../ui.js";
+import { emptyState, errorBox, fmtAgo, fill, h, haptic, loading, pageHead, reducedMotion, segmented, swap, toast } from "../ui.js";
 
 const RANGES = [["1", "近 1 年"], ["3", "近 3 年"], ["5", "近 5 年"], ["10", "近 10 年"], ["custom", "自定义"]];
 const KIND_NAME = { backtest: "回测", compare: "对比", optimize: "寻优", rl: "强化学习" };
@@ -393,7 +393,7 @@ export class BacktestView {
     const view = kind === "compare" ? compareView(data) : kind === "optimize" ? optimizeView(data)
       : kind === "rl" ? rlView(data) : backtestView(data);
     if (reveal) view.querySelector(".metrics")?.classList.add("reveal");
-    fill(this.result, view);
+    swap(this.result, view);
     sweepCharts();
   }
 
@@ -428,7 +428,7 @@ export class BacktestView {
     const head = this.el.querySelector(".view-head");
     const top = this.result.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
       - (head ? head.offsetHeight : 0) - 8;
-    stage.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+    stage.scrollTo({ top: Math.max(0, top), behavior: smooth && !reducedMotion() ? "smooth" : "auto" });
   }
 
   async loadRecent() {

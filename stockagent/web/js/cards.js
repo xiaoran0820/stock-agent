@@ -3,6 +3,8 @@
 
 import { api } from "./api.js";
 import { MA_SPEC, ZOOM, compareChart, curveStyles, equityChart, klineChart, learningChart } from "./charts.js";
+import { screenResult } from "./screening.js";
+import { NOT_ADVICE, overviewAsOf, overviewList, signalsView } from "./signals.js";
 import { MARKET_NAME, currencyName, dirClass, errorBox, fadeIn, fmtBig, fmtNum, fmtPct, fmtPrice, fmtQuoteTime,
          fill, footnotes, h, icon, isNum, loading, segmented, skeleton, term } from "./ui.js";
 
@@ -501,6 +503,23 @@ export function renderCard(card) {
   }
   if (card.type === "optimize") {
     return cardShell(card.title, "", artifactBody(card.artifact_id, (r) => optimizeView(r, { compact: true })), openFull(card.artifact_id));
+  }
+  // 选股、策略信号（助手的 screen_stocks、get_strategy_signals，卡片就是对应接口的返回，见 docs/strategy-plan.md 7.1）
+  if (card.type === "screen") {
+    const body = h("div", { class: "card-body" }, screenResult(card, { compact: true, onPick: (s) => go(`#/market/${encodeURIComponent(s)}`) }));
+    const foot = card.id ? h("div", { class: "card-foot" }, h("button", { class: "btn btn-line btn-small", type: "button",
+      onClick: () => go(`#/screen/${encodeURIComponent(card.id)}`) }, "打开这次选股")) : null;
+    return cardShell(card.title, "", body, foot);
+  }
+  if (card.type === "signals") {
+    return cardShell(`${card.name}的策略信号`, card.symbol, h("div", { class: "card-body" }, signalsView(card, { compact: true })),
+      h("div", { class: "card-foot" }, h("button", { class: "btn btn-line btn-small", type: "button",
+        onClick: () => go(`#/market/${encodeURIComponent(card.symbol)}/signals`) }, "看历史回测")));
+  }
+  if (card.type === "signal_overview") {
+    return cardShell(`自选股 · ${card.strategy.title}`, overviewAsOf(card), h("div", { class: "card-body flush" },
+      overviewList(card, { onPick: (it) => go(`#/market/${encodeURIComponent(it.symbol)}/signals`) }),
+      h("p", { class: "hint ov-card-note" }, NOT_ADVICE)));
   }
   return null;
 }

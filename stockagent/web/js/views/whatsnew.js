@@ -37,7 +37,11 @@ export class WhatsNewView {
     fill(this.el,
       head.bar, head.intro,
       h("div", { class: "wn-open" },
-        h("p", { class: "lede" }, "策略是纪律，不是预测。这一期换了一套更清楚的版式，加了上手引导、名词解释和脚注；",
+        h("p", { class: "lede" }, "策略是纪律，不是预测。",
+          this.app.has("screen") || this.app.has("signals")
+            ? `这一期加了${[this.app.has("screen") ? "按规则选股" : null, this.app.has("signals") ? "个股和自选股的策略信号" : null].filter(Boolean).join("、")}，`
+              + "换了一套更清楚的版式，加了上手引导、名词解释和脚注；"
+            : "这一期换了一套更清楚的版式，加了上手引导、名词解释和脚注；",
           "每一条都能直接点过去试。")),
       top.length ? h("section", { class: "wn-top", "aria-labelledby": "wn-top" },
         h("h2", { id: "wn-top", class: "section-title" }, "先看这几条"),
@@ -56,6 +60,10 @@ export class WhatsNewView {
     if (!it.action || (!it.go && !it.run)) return null;
     const run = () => {
       if (it.run === "guide") { this.app.guide.reset(); this.app.go("#/market"); return; }
+      if (it.run === "signals") { this.app.openSignals("600519.SH"); return; }
+      if (it.run === "screen-custom") { this.app.openScreen({ custom: true }); return; }
+      if (it.run === "screen-runs") { this.app.openScreen({ runs: true }); return; }
+      if (it.run === "watch-signals") { this.app.openWatchSignals(); return; }
       this.app.go(it.go);
     };
     return h("button", { class: `btn btn-small ${kind}`, type: "button", onClick: run }, it.action, icon("forward"));

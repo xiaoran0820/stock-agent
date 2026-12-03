@@ -1000,7 +1000,7 @@ a.set-row.set-link { color: var(--ink); }
   border: 0; background: none; color: var(--accent); font-size: 13px; white-space: nowrap;
 }
 @media (hover: hover) { .text-btn:hover { text-decoration: underline; text-underline-offset: 3px; } }
-.text-btn[disabled] { color: var(--ink-3); text-decoration: none; cursor: default; }
+.text-btn[disabled], .text-btn[aria-disabled="true"] { color: var(--ink-3); text-decoration: none; cursor: default; }
 .text-btn .spinner { width: 12px; height: 12px; }
 /* 从服务商读到的模型列表 */
 .model-list { border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; }
@@ -1024,6 +1024,173 @@ a.set-row.set-link { color: var(--ink); }
 .form-msg { font-size: 13.5px; line-height: 1.6; }
 .form-msg:empty { display: none; }
 .form-msg.error { color: var(--red-text); }
+
+/* ---------------------------------------------------------------- 选股 ---- */
+/* 选股页（views/screen.js）：左边表单沿用回测的 .bt-cols / .bt-form（宽 340、吸顶）；右边是选中策略的「重点」或结果，
+   下面是选股记录。结果表、之后的涨跌由 screening.js 画，对话里的卡片也用 */
+.screen-form .seg { display: flex; }
+.screen-form .seg button { flex: 1 1 0; }
+.screen-form .chips { gap: 6px; }
+.conds .cond { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 4px; align-items: center; padding-top: 10px; border-top: 1px solid var(--line); }
+.conds .cond:first-of-type { padding-top: 0; border-top: 0; }
+.cond .icon-btn { margin-right: -6px; }
+.cond .icon-btn[disabled] { opacity: .35; cursor: default; }
+.cond-rest { grid-column: 1 / -1; display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.cond-rest[data-between="true"] { grid-template-columns: 72px minmax(0, 1fr) auto minmax(0, 1fr) auto; }
+.cond-unit, .cond-to { font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.cond-help { grid-column: 1 / -1; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
+.add-cond { justify-self: start; margin: 0; padding-left: 0; }
+.add-cond svg { width: 15px; height: 15px; }
+.expr-help { margin: 0; white-space: pre-wrap; font: 11.5px/1.6 var(--font-mono); color: var(--ink-2); }
+.ex-item .hint { margin: -2px 0 0 25px; font-size: 12px; line-height: 1.5; }
+
+.screen-main { transition: opacity var(--t-2) var(--ease-out); }
+/* 选中策略的「重点」：小字的池名和类别（等宽）、区块标题那一档的策略名、开场白那一档的一句话，然后是逐条的规则 */
+.eyebrow { font: var(--fs-mono)/var(--lh-mono) var(--font-mono); color: var(--ink-3); }
+.screen-featured h2 { margin-top: var(--sp-1); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 700; letter-spacing: .02em; }
+.screen-featured .lede { margin-top: var(--sp-2); }
+.sc-rules { display: grid; gap: var(--sp-1); counter-reset: rule; max-width: 46em; }
+.sc-rules li { counter-increment: rule; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: baseline; line-height: 1.6; }
+.sc-rules li::before { content: counter(rule, decimal-leading-zero); font: var(--fs-mono)/1 var(--font-mono); color: var(--ink-3); }
+.sc-logic { max-width: 46em; line-height: 1.7; color: var(--ink-2); text-wrap: pretty; }
+.fn-label { margin-left: 4px; font: var(--fs-mono)/1 var(--font-mono); color: var(--ink-3); }
+.field-list { display: grid; grid-template-columns: minmax(0, 9em) minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); max-width: 52em; }
+.field-list dt { font-size: var(--fs-small); line-height: 1.6; font-weight: 600; }
+.field-list dd { font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+@container stage (max-width: 599px) {
+  .field-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .field-list dd { margin-bottom: var(--sp-3); }
+}
+
+/* 结果：一句话的结论（区块标题那一档）、数据时间，表，规则，为什么有人这么选，脚注 */
+.sc-line { font-size: var(--fs-title); line-height: var(--lh-title); font-weight: 700; text-wrap: pretty; }
+.sc-sub { margin: var(--sp-1) 0 var(--sp-4); font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+.sc-sub b { font-weight: 600; color: var(--ink); }
+.record-bar { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; margin-bottom: var(--sp-3); font: var(--fs-mono)/var(--lh-mono) var(--font-mono); color: var(--ink-3); }
+.record-bar .grow { flex: 1; }
+.record-bar .btn { font-family: var(--font-ui); }
+.record-bar .btn[data-armed="true"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+/* 结果表：第一列（名称和代码）横着滚时钉在左边；名称太长时截断，鼠标停上去看全名 */
+.sc-table table.data th:first-child, .sc-table table.data td.sc-name {
+  position: sticky; left: 0; z-index: 1; background: var(--surface); box-shadow: 1px 0 0 var(--line);
+}
+.sc-table table.data th:first-child { z-index: 2; }
+.sc-table tbody tr { cursor: pointer; }
+.sc-table[data-fade~="r"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.sc-link { display: grid; padding: 0; border: 0; background: none; text-align: left; }
+.sc-link b { width: max-content; max-width: 8.5em; overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; }   /* 定宽：表格挤的时候先横着滚，不把名称压成省略号 */
+.sc-link .code { font: 12px var(--font-num); color: var(--ink-3); }
+@media (hover: hover) {
+  .sc-table tbody tr:hover td { background: var(--surface-2); }
+  .sc-link:hover b { text-decoration: underline; text-underline-offset: 3px; }
+}
+.sc-acts .text-btn { padding: 6px 0 6px 14px; }
+.sc-acts .text-btn[aria-pressed="true"] { color: var(--ink-2); }
+table.data td.sc-err { font-size: 12.5px; color: var(--ink-3); }
+.sc-compact .sc-line { font-size: 14.5px; line-height: 1.5; }
+.sc-compact .hint { margin-bottom: 6px; }
+.sc-compact .sc-note, .card .sig-note { margin: var(--sp-2) 0 0; }
+.ov-card-note { margin: 0; padding: var(--sp-2) 14px 12px; }      /* 和 .card-body 的左右边距一致 */
+
+/* 之后的涨跌（打开选股记录时）：和回测的指标一样平铺，每格顶上一条细线；说明逐条列出来，不收进脚注 */
+.track { margin-bottom: var(--sp-5); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line); }
+.track h3 { font-size: var(--fs-head); line-height: var(--lh-head); font-weight: 700; }
+.track h4 { margin-top: var(--sp-3); font-size: var(--fs-small); font-weight: 600; }
+.track .metrics { margin: var(--sp-2) 0 var(--sp-3); }
+.track-wait { margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+.track .readings { margin-bottom: var(--sp-3); }
+.track .readings li { font-size: var(--fs-small); line-height: 1.6; }
+
+/* 选股记录：标题和几时；下面一行符合几只，再下面一行之后的涨跌（最近几条才取） */
+.runs { padding: 2px 14px; }
+.runs li button {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; padding: 10px 2px;
+  border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left;
+  transition: background-color var(--t-1) var(--ease-out);
+}
+.runs li:last-child button { border-bottom: 0; }
+.runs button[aria-current="true"] { box-shadow: inset 2px 0 0 var(--ink); background: var(--surface-2); }
+@media (hover: hover) { .runs li button:hover { background: var(--surface-2); } }
+.run-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14.5px; font-weight: 600; }
+.runs .when { font: 12.5px var(--font-num); color: var(--ink-3); white-space: nowrap; }
+.run-meta, .run-track { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.run-track:empty { display: none; }
+.run-track b { font: 600 13px var(--font-num); }
+
+/* ------------------------------------------------------------ 策略信号 ---- */
+/* 状态只用中性色：实心圆 = 持有，空心圆 = 空仓，左半实心 = 部分持有。红绿只表示涨跌，强调色只给可点的地方 */
+.sig-state { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.sig-state i { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--ink); border-radius: 50%; background: var(--ink); }
+.sig-state[data-state="flat"] { font-weight: 500; color: var(--ink-2); }
+.sig-state[data-state="flat"] i { border-color: var(--ink-3); background: none; }
+.sig-state[data-state="partial"] i { background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
+/* 个股详情的「策略信号」一栏：每个策略一行，状态一列对齐，下面两行小字是从哪天开始和历史回测；整行点了去回测 */
+.sig-lede { max-width: 46em; font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+.sig-meta { margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-small); line-height: 1.6; color: var(--ink-2); }
+.sig-meta b { font-weight: 600; color: var(--ink); }
+.sig-list { border-top: 1px solid var(--line); }
+.sig-list > li { border-bottom: 1px solid var(--line); }
+.sig-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--sp-3); width: 100%; padding: var(--sp-3) 0; border: 0; background: none; text-align: left; }
+.sig-main { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
+.sig-main .sig-state { min-width: 7.5em; }
+.sig-title { min-width: 0; font-size: var(--fs-body); line-height: 22px; font-weight: 600; }
+.sig-since, .sig-bt { grid-column: 1; padding-left: calc(7.5em + var(--sp-3)); font-size: 12.5px; line-height: 1.6; color: var(--ink-3); }
+.sig-bt b { font-weight: 600; }
+.sig-go { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 2px; font-size: 13px; color: var(--accent); white-space: nowrap; }
+.sig-go svg { width: 14px; height: 14px; }
+@media (hover: hover) { button.sig-row:hover .sig-title { text-decoration: underline; text-underline-offset: 3px; } }
+@container stage (max-width: 599px) {
+  .sig-main { flex-wrap: wrap; row-gap: 2px; }
+  .sig-main .sig-state { min-width: 0; }
+  .sig-since, .sig-bt { padding-left: 0; }
+}
+.sig-errors { margin-top: var(--sp-3); }
+.sig-errors li, .sig-block > .hint { margin-top: var(--sp-2); font-size: var(--fs-small); color: var(--ink-2); }
+.card .sig-row { padding: var(--sp-2) 0; }
+.card .sig-since { padding-left: 0; }
+.card .sig-main .sig-state { min-width: 6.5em; }
+
+/* 自选股的信号视图：吸顶的「自选」标题右边是行情 / 信号切换；下面一行选策略、几只持有几只空仓 */
+.watch-head .seg { margin-right: 4px; }
+.watch-tools { display: grid; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.ov-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; width: 100%;
+  padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left;
+  transition: background-color var(--t-1) var(--ease-out);
+}
+.ov-list li:last-child .ov-row { border-bottom: 0; }
+.ov-row[aria-current="true"] { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--ink); }
+@media (hover: hover) { button.ov-row:hover { background: var(--surface-2); } }
+.ov-name { min-width: 0; }
+.ov-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
+.ov-name span { font: 12px var(--font-num); color: var(--ink-3); }
+.ov-since { grid-column: 1 / -1; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); }
+.ov-err .ov-since { color: var(--ink-2); }
+.ov-notes { padding: 10px 14px 14px; border-top: 1px solid var(--line); }
+.ov-notes > p { font-size: 12.5px; line-height: 1.6; color: var(--ink-2); }
+.ov-notes .footnotes { margin-top: var(--sp-3); }
+
+/* ------------------------------------------------------------ 今日要点 ---- */
+/* 行情页顶上最多 4 条（Editions 的 Top updates）：上边一条墨色线，每条一行——等宽的类别、一句话、箭头，整行能点。
+   宽的时候排两列；窄屏进了个股详情就藏起来（和引导一样） */
+.today { margin-bottom: var(--sp-5); border-top: 1px solid var(--ink); }
+.today h2 { padding: var(--sp-3) 0 var(--sp-1); font-size: var(--fs-head); line-height: var(--lh-head); font-weight: 700; }
+.today ol { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: var(--sp-5); }
+@container stage (min-width: 860px) { .today ol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.today li { border-bottom: 1px solid var(--line); }
+.today button {
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) 16px; align-items: baseline; gap: var(--sp-2);
+  width: 100%; min-height: 44px; padding: var(--sp-2) 0; border: 0; background: none; text-align: left;
+}
+.today-kind { font: var(--fs-mono)/var(--lh-mono) var(--font-mono); color: var(--ink-3); }
+.today-text { font-size: var(--fs-small); line-height: 1.6; text-wrap: pretty; }
+.today-text b { font-weight: 600; }
+.today button svg { align-self: center; width: 15px; height: 15px; color: var(--ink-3); }
+@media (hover: hover) { .today button:hover .today-text { text-decoration: underline; text-underline-offset: 3px; } }
+@container stage (max-width: 859px) { .view-market[data-detail="1"] .today-slot { display: none; } }
 
 /* ---------------------------------------------------------- 从这里开始 ---- */
 /* 行情页顶上的几步（guide.js）。"重点 + 紧凑"两档：还没做的第一步展开（说明 + 主按钮），其余一步一行；
@@ -1096,6 +1263,7 @@ a.set-row.set-link { color: var(--ink); }
   .feed-item .meta button { padding: 8px 6px; margin: -8px -6px; }
   .card .more { padding: 10px 0 4px; }
   .term { padding: 8px 0; margin: -8px 0; }
+  .sc-acts .text-btn { padding-block: 10px; margin-block: -10px; }
   .toc button { padding: 12px 0; }
   .fn-ref { padding: 10px 6px; margin: -10px -4px; }
   button.fn-no { padding: 8px 8px 8px 0; margin: -8px -8px -8px 0; }
@@ -1104,7 +1272,8 @@ a.set-row.set-link { color: var(--ink); }
 @media (hover: none) {
   .seg button:active, .text-btn:active, .card .more:active, .feed-item .meta button:active { opacity: .55; }
   .qt-row:active, .index-tile:active, .suggest button:active, .recent li button:active, .conv-list button.conv:active,
-  .model-opt:active, .search-results button:active { background: var(--press); }
+  .model-opt:active, .search-results button:active, .runs li button:active, button.ov-row:active, .today button:active { background: var(--press); }
+  button.sig-row:active { opacity: .6; }
 }
 /* "经典"滚动条（Windows，以及接了鼠标的 Mac）占地方、样子也粗：换成细的、颜色跟着主题。main.js 探测到才加这个类 */
 .classic-scrollbars * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }

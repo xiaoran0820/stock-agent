@@ -37,3 +37,9 @@ export const TERMS = {
   ATR14: "最近 14 天平均每天的真实波动幅度（含跳空），单位和股价相同。常用来设止损的距离。",
   量比: "最新一天的成交量 ÷ 它之前 5 个交易日的平均成交量。大于 1 说明比前几天放量。",
 };
+
+/** 运行中补进来的解释：选股字段的口径以后端 /api/screen/meta 给的为准（和上面行情字段的同名词口径不同，
+ *  比如选股的量比按每分钟算），所以用自己的键（"screen:字段名"），不覆盖上面的。 */
+export function defineTerms(map) {
+  for (const [key, text] of Object.entries(map)) if (text) TERMS[key] = text;
+}

@@ -73,6 +73,18 @@ export const api = {
   artifacts: (kind) => request("GET", "/api/artifacts?" + qs({ kind })),
   artifact: (id) => request("GET", "/api/artifacts/" + encodeURIComponent(id)),
 
+  // 选股和策略信号（docs/strategy-plan.md 第 6 节）。选股第一次取全部 A 股、港股主板要几秒到十几秒
+  screenMeta: () => request("GET", "/api/screen/meta"),
+  screen: (body) => request("POST", "/api/screen", body),
+  screenRuns: (limit = 50) => request("GET", "/api/screen/runs?" + qs({ limit })),
+  screenRun: (id) => request("GET", "/api/screen/runs/" + encodeURIComponent(id)),
+  screenTrack: (id) => request("GET", `/api/screen/runs/${encodeURIComponent(id)}/track`),
+  screenDelete: (id) => request("DELETE", "/api/screen/runs/" + encodeURIComponent(id)),
+  signals: (symbol, strategy, params) =>
+    request("GET", "/api/signals?" + qs({ symbol, strategy, params: params ? JSON.stringify(params) : undefined })),
+  signalsWatchlist: (strategy, params) =>
+    request("GET", "/api/signals/watchlist?" + qs({ strategy, params: params ? JSON.stringify(params) : undefined })),
+
   conversations: () => request("GET", "/api/conversations"),
   createConversation: () => request("POST", "/api/conversations"),
   conversation: (id) => request("GET", "/api/conversations/" + encodeURIComponent(id)),
