@@ -38,6 +38,7 @@ BUILTINS = ("buy_hold", "ma_cross", "ma_trend", "macd", "rsi", "kdj", "bollinger
 SAME_FAMILY = {"chandelier": "donchian", "vol_target": "momentum", "trend_vote": "momentum"}
 METRICS = ("total_return_pct", "annual_return_pct", "sharpe", "max_drawdown_pct", "exposure_pct", "trades")
 RETRY_WAIT = 60.0          # 复权没做成（多半是数据源临时故障）时，等这么久再试一次
+MAX_FAILS_IN_A_ROW = 3     # 连着这么多只都没取成（多半是复权接口把我们封了），后面的就不取了，免得一直撞
 
 
 def strategies() -> tuple[str, ...]:
@@ -69,9 +70,12 @@ def load(symbols, end: date = END, cache: str | None = None, pause: float = 3.0,
         if stored.get("end") == end.isoformat():
             data = dict(stored["data"])
     warm = _warmup()
-    fetched = 0
+    fetched = fails = 0
     for s in symbols:
         if s in data and not isinstance(data[s], str):
+            continue
+        if fails >= MAX_FAILS_IN_A_ROW:
+            data[s] = f"没取：前面连着 {fails} 只没取成，停下了（数据源可能在限流）"
             continue
         if fetched and pause:
             time.sleep(pause)
@@ -90,6 +94,7 @@ def load(symbols, end: date = END, cache: str | None = None, pause: float = 3.0,
             if attempt == 0:
                 log(f"{s} 复权没做成，等 {RETRY_WAIT:g} 秒再试一次")
                 time.sleep(RETRY_WAIT)
+        fails = fails + 1 if isinstance(data[s], str) else 0
         log(f"{s}：{data[s] if isinstance(data[s], str) else '取到了'}")
     if cache and fetched:
         with open(cache, "wb") as fh:

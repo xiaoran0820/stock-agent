@@ -80,6 +80,16 @@ def test_degraded_history_is_retried_then_listed_not_replaced(offline):
     assert all(v["stocks"] == 1 for v in result["summary"].values())
 
 
+def test_fetching_stops_after_several_failures_in_a_row(offline, monkeypatch):
+    monkeypatch.setattr(ev, "MAX_FAILS_IN_A_ROW", 2)
+    for code in ("600001.SH", "600002.SH", "600003.SH"):
+        offline["frames"][code] = offline["frames"]["600000.SH"]
+        offline["degraded"].add(code)
+    data = ev.load(["600001", "600002", "600003", "600000"], END, pause=0, log=_quiet)
+    assert "停下了" in data["600003"] and "停下了" in data["600000"]
+    assert "600003.SH" not in offline["calls"] and "600000.SH" not in offline["calls"]
+
+
 def test_cache_lets_the_report_be_rebuilt_without_fetching(offline, tmp_path):
     cache = str(tmp_path / "basket.pkl")
     first = ev.evaluate(ev.load(["600000"], END, cache=cache, pause=0, log=_quiet))
