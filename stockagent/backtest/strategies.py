@@ -328,6 +328,10 @@ def normalize_params(name: str, params: dict | None) -> dict:
                 v = str(v or "").strip()
                 if not v:
                     raise StrategyError(f"自定义策略必须提供 {p.name}（{p.label}）")
+                try:                            # 先解析一遍：语法错在这里报，不然要到算预热（warmup_bars）时才漏出来
+                    expr_mod.max_window(v)
+                except expr_mod.ExprError as exc:
+                    raise StrategyError(f"{p.label}：{exc}") from None
         except StrategyError:
             raise
         except (TypeError, ValueError, OverflowError):

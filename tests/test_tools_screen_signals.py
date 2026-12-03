@@ -193,6 +193,8 @@ def test_signal_tool_for_the_watchlist(ctx, market):
     ({"symbol": "600000", "strategy": "grid"}, "基准价"),
     ({"symbol": "600000", "strategy": "buy_hold"}, "买入持有"),
     ({"symbol": "600000", "strategy": "custom"}, "buy_when"),
+    ({"symbol": "600000", "strategy": "custom", "params": {"buy_when": "close >", "sell_when": "close < 1"}}, "语法错误"),
+    ({"watchlist": True, "strategy": "custom", "params": {"buy_when": "close >", "sell_when": "close < 1"}}, "语法错误"),
     ({"symbol": "600000", "strategy": "nope"}, "没有名为"),
     ({"symbol": "600000", "params": {"fast": 3}}, "要和 strategy 一起给"),
     ({"watchlist": True}, "要指定一个策略"),

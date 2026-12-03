@@ -418,6 +418,25 @@ def test_signals_report_readable_errors(env):
     assert get("/api/signals", symbol="600000", params="x" * 2001).status_code == 422
     assert env(client_host="192.168.1.23").get("/api/signals", params={"symbol": "600000"}).status_code == 403
 
+
+BROKEN_EXPR = '{"buy_when": "close >", "sell_when": "close < 1"}'
+
+
+def test_a_custom_expression_with_a_syntax_error_is_a_readable_400(env):
+    """R6：表达式语法错时 ExprError 从算预热（warmup_bars → expr.max_window）那里漏出来，回 500。
+    信号、自选股总览、回测、对比、寻优都是先规整参数再算预热，一起核对。"""
+    client = env()
+    broken = json.loads(BROKEN_EXPR)
+    post = lambda path, body: client.post(path, json=body, headers=CSRF)      # noqa: E731
+    for resp in (client.get("/api/signals", params={"symbol": "600000", "strategy": "custom", "params": BROKEN_EXPR}),
+                 client.get("/api/signals/watchlist", params={"strategy": "custom", "params": BROKEN_EXPR}),
+                 post("/api/backtest", {"symbol": "600000", "strategy": "custom", "params": broken}),
+                 post("/api/backtest/compare", {"symbols": ["600000"],
+                                                "variants": [{"strategy": "custom", "params": broken}]}),
+                 post("/api/backtest/optimize", {"symbol": "600000", "strategy": "custom",
+                                                 "grid": {"buy_when": ["close >"]}, "fixed_params": {"sell_when": "close < 1"}})):
+        assert resp.status_code == 400 and "语法错误" in resp.json()["error"], resp.text
+
 # ------------------------------------------------------------------ 对话 ----
 
 def test_chat_turn_is_persisted_and_replayable(env):
