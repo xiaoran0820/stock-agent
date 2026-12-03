@@ -1,6 +1,6 @@
 // Service Worker：只缓存应用外壳（页面、脚本、样式、图标），让"添加到主屏幕"后能秒开。
 // 行情、新闻、对话等接口一律走网络，从不缓存——过期的行情比没有行情更危险。
-const CACHE = "kanpan-shell-v2";
+const CACHE = "kanpan-shell-v3";
 const SHELL = ["/", "/css/app.css", "/js/main.js", "/manifest.webmanifest", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {

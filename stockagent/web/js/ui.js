@@ -1,5 +1,7 @@
-// 界面小工具：创建节点、格式化数字、图标、提示条、浮层。
+// 界面小工具：创建节点、格式化数字、图标、提示条、浮层，以及各页共用的标题区、脚注、名词解释、空状态、目录。
 // 所有来自接口的文字都用 textContent 写入（h() 的字符串子节点就是文本节点），不拼 HTML。
+
+import { TERMS } from "./glossary.js";
 
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -55,6 +57,8 @@ const ICONS = {
   trash: "M5 7h14M9.5 7V5h5v2M7 7l.8 12h8.4L17 7",
   star: "M12 4l2.4 5.2 5.6.7-4.1 3.9 1 5.6-4.9-2.8-4.9 2.8 1-5.6L4 9.9l5.6-.7z",
   external: "M10 5H5v14h14v-5M13 5h6v6M19 5l-8 8",
+  screen: "M4 5h16l-6 7.5V18l-4 2v-7.5z",          // 选股：漏斗
+  forward: "M9.5 5.5L16 12l-6.5 6.5",
 };
 
 export function icon(name, extra = {}) {
@@ -331,4 +335,220 @@ export function segmented(options, value, onChange, label) {
     place();
   }
   return { el, set };
+}
+
+// ---------------------------------------------------------------- 本机设置 ----
+/** 读本机的页面设置（localStorage）。隐私模式等读不了的时候返回 fallback，不报错。 */
+export function readPref(key, fallback = null) {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+/** 写本机的页面设置；value 为 null 时删掉。存不了的时候返回 false，不报错。 */
+export function writePref(key, value) {
+  try {
+    if (value === null || value === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(value));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------- 标题区 ----
+/** 页面的标题区（样式见 app.css「标题区」）：上面是吸顶条，下面是编号 + 大标题 + 一句话的状态 + 主操作。
+ *  tools：放进吸顶条、一直要用的控件（搜索框、模式切换）；actions：大标题右侧的主操作；
+ *  gear：窄屏上在吸顶条右端放设置入口（宽屏的设置在左侧导航里，样式表会藏起来）。
+ *  编号由 main.js 按导航里的顺序填进 .page-num。返回 { bar, intro, setStatus(...) }。 */
+export function pageHead({ title, tools = [], status = null, actions = [], gear = true }) {
+  const statusEl = h("p", { class: "page-status" });
+  const bar = h("header", { class: `view-head${tools.length ? " has-tools" : ""}` },
+    h("span", { class: "bar-title", "aria-hidden": "true" }, title),
+    h("span", { class: "grow" }),
+    ...tools,
+    gear ? h("a", { class: "icon-btn bar-gear", href: "#/settings", "aria-label": "设置" },
+      icon("settings"), h("i", { class: "dot", "aria-hidden": "true" })) : null);
+  const intro = h("div", { class: "page-intro" },
+    h("p", { class: "page-num", "aria-hidden": "true" }),
+    h("h1", { class: "page-title" }, title),
+    statusEl,
+    actions.length ? h("div", { class: "page-actions" }, ...actions) : null);
+  const setStatus = (...parts) => {
+    fill(statusEl, ...parts);
+    statusEl.hidden = !statusEl.textContent.trim();
+  };
+  setStatus(status);
+  return { bar, intro, setStatus };
+}
+
+// ------------------------------------------------------------------ 脚注 ----
+let footnoteSeq = 0;
+
+/** 脚注：局限、口径、数据来源排在区块末尾，正文里只标 [1]（样式见 app.css「脚注」）。
+ *  notes 是字符串或节点，空的跳过。返回 { list, ref(n), count }：list 是放在末尾的列表（没有注时是 null），
+ *  ref(n) 是正文里的 [n]，点了滚到那条注并闪一下。 */
+export function footnotes(notes) {
+  const items = notes.filter((n) => n !== null && n !== undefined && n !== false && n !== "");
+  const base = `fn${(footnoteSeq += 1)}`;
+  const list = items.length ? h("ol", { class: "footnotes", "aria-label": "注" },
+    ...items.map((n, i) => h("li", { id: `${base}-${i + 1}`, tabindex: "-1" }, h("span", { class: "fn-no" }, `[${i + 1}]`), h("div", {}, n)))) : null;
+  // 过去了还能回来：注前面的 [n] 点了回到正文里最近点过的那个 [n]（像维基百科注释前的 ^）。
+  // 正文里没有这个编号的（比如对话里的回测卡片只列注），[n] 就只是个编号，不做成点了没反应的按钮
+  const from = new Map();
+  const jump = (el) => { reveal(el); el.focus({ preventScroll: true }); };
+  const ref = (n) => {
+    if (!(n >= 1 && n <= items.length)) return null;
+    const btn = h("button", { class: "fn-ref", type: "button", "aria-label": `看注 ${n}`,
+      onClick: () => { from.set(n, btn); jump(list.children[n - 1]); } }, `[${n}]`);
+    if (!from.has(n)) {
+      from.set(n, btn);
+      list.children[n - 1].firstChild.replaceWith(h("button", { class: "fn-no", type: "button", "aria-label": `回到正文里的 [${n}]`,
+        onClick: () => { const b = from.get(n); if (b.isConnected) jump(b); } }, `[${n}]`));
+    }
+    return btn;
+  };
+  return { list, ref, count: items.length };
+}
+
+/** 把一个元素滚到看得见的地方，底色闪一下再退掉，让人知道是哪一条。 */
+export function reveal(el) {
+  if (!el) return;
+  if (reducedMotion()) {
+    // 减少动态效果时动画都关了：不滚动、不渐隐，底色直接垫上，过一会儿撤掉（变色不是运动）
+    el.scrollIntoView({ block: "center" });
+    el.classList.add("flash-still");
+    clearTimeout(el.flashTimer);
+    el.flashTimer = setTimeout(() => el.classList.remove("flash-still"), 1600);
+    return;
+  }
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.remove("flash");
+  void el.offsetWidth;                     // 连点两次也要重新闪
+  el.classList.add("flash");
+  el.addEventListener("animationend", () => el.classList.remove("flash"), { once: true });
+}
+
+// -------------------------------------------------------------- 名词解释 ----
+// 鼠标停 500 毫秒才出、离开 300 毫秒才收，中间来得及把鼠标挪进卡片里。这两个数取自维基百科页面预览的源码
+// （mediawiki-extensions-Popups 的 src/constants.js）。触屏和键盘：点一下开，再点一下、点别处或按 Esc 关。
+// 开着浮层（openSheet）时不出悬停预览。解释的文字在 glossary.js。
+const TERM_IN = 500;
+const TERM_OUT = 300;
+let termOpen = null;           // { btn, el }
+let termTimer = 0;
+
+function closeTerm(focusBack) {
+  clearTimeout(termTimer);
+  if (!termOpen) return;
+  const { btn, el } = termOpen;
+  termOpen = null;
+  btn.setAttribute("aria-expanded", "false");
+  btn.removeAttribute("aria-describedby");
+  leave(el, "leaving", 120);
+  if (focusBack) btn.focus();
+}
+
+/** 卡片开在词的旁边：下面放得下就放下面，否则放上面；左右不出屏幕。 */
+function placeTerm(btn, el) {
+  const r = btn.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  const left = Math.min(Math.max(8, r.left - 12), vw - el.offsetWidth - 8);
+  const below = r.bottom + 8 + el.offsetHeight <= vh - 8 || r.top - 8 - el.offsetHeight < 8;
+  el.style.left = `${Math.max(8, left)}px`;
+  el.style.top = `${below ? r.bottom + 8 : r.top - 8 - el.offsetHeight}px`;
+  el.dataset.side = below ? "below" : "above";
+}
+
+function openTerm(btn, key) {
+  clearTimeout(termTimer);
+  if (termOpen && termOpen.btn === btn) return;
+  closeTerm();
+  const el = h("div", { class: "term-pop", role: "tooltip", id: "term-pop" }, h("b", {}, btn.textContent), TERMS[key]);
+  el.addEventListener("pointerenter", () => clearTimeout(termTimer));
+  el.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") termTimer = setTimeout(closeTerm, TERM_OUT); });
+  document.body.append(el);
+  placeTerm(btn, el);
+  btn.setAttribute("aria-expanded", "true");
+  btn.setAttribute("aria-describedby", "term-pop");
+  termOpen = { btn, el };
+}
+
+/** 一个可以点开解释的词（虚线下划线）。glossary.js 里没有这个词时原样返回文字。key 不给就用 label。 */
+export function term(label, key = label) {
+  if (!TERMS[key]) return label;
+  const btn = h("button", { class: "term", type: "button", "aria-expanded": "false" }, label);
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (termOpen && termOpen.btn === btn) closeTerm();
+    else openTerm(btn, key);
+  });
+  btn.addEventListener("pointerenter", (e) => {
+    if (e.pointerType !== "mouse" || document.querySelector(".overlay")) return;
+    clearTimeout(termTimer);
+    if (!(termOpen && termOpen.btn === btn)) termTimer = setTimeout(() => openTerm(btn, key), TERM_IN);
+  });
+  btn.addEventListener("pointerleave", (e) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(termTimer);
+    if (termOpen) termTimer = setTimeout(closeTerm, TERM_OUT);
+  });
+  return btn;
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && termOpen) { e.stopPropagation(); closeTerm(true); }
+}, true);
+document.addEventListener("pointerdown", (e) => {
+  if (termOpen && !termOpen.el.contains(e.target) && !termOpen.btn.contains(e.target)) closeTerm();
+}, true);
+window.addEventListener("scroll", () => closeTerm(), true);       // 任何一处滚动都收起（卡片是按词的位置摆的）
+window.addEventListener("resize", () => closeTerm());
+
+// ---------------------------------------------------------------- 空状态 ----
+/** 空着的时候说清这里是干什么的，并给一个按钮（样式见 app.css「空状态」）。
+ *  action：{ label, onClick } 或 { label, href }；primary 为 false 时用线框胶囊。 */
+export function emptyState({ title, text, action, primary = true }) {
+  let button = null;
+  if (action) {
+    const cls = `btn btn-small ${primary ? "btn-primary" : "btn-line"}`;
+    button = action.href ? h("a", { class: cls, href: action.href }, action.label)
+      : h("button", { class: cls, type: "button", onClick: action.onClick }, action.label);
+  }
+  return h("div", { class: "empty-state" }, title ? h("h3", {}, title) : null, text ? h("p", {}, text) : null, button);
+}
+
+// ------------------------------------------------------------------ 目录 ----
+/** 把一节滚到吸顶条下面（内容区 .stage 是滚动的那个元素），焦点交给这一节，读屏和键盘从这里接着走。 */
+export function scrollToSection(el) {
+  const stage = el.closest(".stage");
+  if (!stage) return;
+  const bar = stage.querySelector(".view-head");
+  const top = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
+    - (bar && bar.offsetParent ? bar.offsetHeight : 0) - 12;
+  stage.scrollTo({ top: Math.max(0, top), behavior: reducedMotion() ? "auto" : "smooth" });
+  if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+  el.focus({ preventScroll: true });
+}
+
+/** 目录（样式见 app.css「目录」）：sections 是 [[这一节的元素, 名称]]。点一项平滑滚过去；
+ *  滚动时，刚滚到吸顶条下面的那一节高亮。 */
+export function toc(sections, label = "本页目录") {
+  const buttons = sections.map(([el, text]) => h("button", { type: "button", onClick: () => scrollToSection(el) }, text));
+  const nav = h("nav", { class: "toc", "aria-label": label }, ...buttons);
+  if ("IntersectionObserver" in window) {
+    const seen = new Map();
+    const io = new IntersectionObserver((entries) => {
+      for (const e of entries) seen.set(e.target, e.isIntersecting);
+      const k = sections.findIndex(([el]) => seen.get(el));
+      if (k < 0) return;
+      buttons.forEach((b, i) => { if (i === k) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
+    }, { rootMargin: "-72px 0px -55% 0px" });       // 吸顶条下面、屏幕上半截这一段里的节算"正在看"
+    for (const [el] of sections) io.observe(el);
+  }
+  return nav;
 }

@@ -1,22 +1,44 @@
 // 入口：登录检查、整体布局、页面切换。
-// 手机：底部标签栏，一屏一个页面；宽屏：左侧导航 + 内容区 + 右侧常驻的助手对话。
+// 手机：底部标签栏，一屏一个页面，设置在各页吸顶条的右端；宽屏：左侧带编号的导航 + 内容区 + 右侧常驻的助手对话。
 
 import { api } from "./api.js";
 import { sweepCharts } from "./cards.js";
-import { brandMark, enter, fill, h, icon, reducedMotion } from "./ui.js";
+import { Guide } from "./guide.js";
+import { brandMark, enter, fill, h, icon, readPref, reducedMotion, writePref } from "./ui.js";
+import { EDITION } from "./whatsnew.js";
 import { BacktestView } from "./views/backtest.js";
 import { ChatView } from "./views/chat.js";
 import { MarketView } from "./views/market.js";
 import { NewsView } from "./views/news.js";
+import { ScreenView } from "./views/screen.js";
 import { SettingsView } from "./views/settings.js";
+import { WhatsNewView } from "./views/whatsnew.js";
 
 const root = document.getElementById("app");
-const TABS = [["chat", "助手", "chat"], ["market", "行情", "market"], ["backtest", "回测", "backtest"], ["news", "快讯", "news"]];
+// 导航：[页面, 名称, 图标, 需要后端有的功能]。顺序就是编号（01 行情、02 选股……），没有的功能不显示，后面的往前补。
+// 窄屏的底部导航最多 5 项（指南「Tab bars」），设置挪到各页吸顶条的右端；宽屏时助手常驻右侧，不在导航里
+const TABS = [["market", "行情", "market"], ["screen", "选股", "screen", "screen"], ["backtest", "回测", "backtest"],
+              ["news", "快讯", "news"], ["chat", "助手", "chat"]];
 const wide = window.matchMedia("(min-width: 1360px)");     // 与样式表里常驻对话的断点一致
+const SEEN_KEY = "sa-whatsnew";                            // 看过的那一期新功能
 
 const app = {
   status: null,
+  features: new Set(),        // /api/status 的 features：后端已经有的功能（选股 screen、策略信号 signals），没有就当空
+  guide: null,
   go(hash) { location.hash = hash; },
+  has(feature) { return app.features.has(feature); },
+  /** 新功能页看过了：导航上的小点消失。存不了（隐私模式）时这次打开期间也不再显示。 */
+  seeWhatsNew() {
+    seenNow = true;
+    writePref(SEEN_KEY, EDITION.id);
+    markWhatsNew();
+  },
+  /** 去行情页，把例子填进搜索框并展开结果（"从这里开始"的第一步）。 */
+  findStock(text) {
+    location.hash = "#/market";
+    views.market.focusSearch(text);
+  },
   /** 内容区的宽度，和样式表里容器断点（@container stage）量的是同一个东西：不含左右内边距（刘海屏横屏时的安全区）。 */
   stageWidth() {
     if (!stage) return window.innerWidth;
@@ -32,8 +54,8 @@ const app = {
     views.chat.ask(text);
     if (!wide.matches) location.hash = "#/chat";
   },
-  backtestSymbol(symbol, name) {
-    views.backtest.prefill(symbol, `${name} ${symbol}`);
+  backtestSymbol(symbol, name, strategy) {
+    views.backtest.prefill(symbol, `${name} ${symbol}`, strategy);
     location.hash = "#/backtest";
   },
 };
@@ -43,6 +65,15 @@ let stage = null;
 let dock = null;
 let current = null;
 let currentName = "";
+let numbers = new Map();      // 页面 -> 导航里的编号 "01"
+let seenNow = false;
+let updateScrollState = () => {};
+
+/** 根元素上标出新功能看过没有，样式表据此在设置入口上显示小点。 */
+function markWhatsNew() {
+  const seen = seenNow || readPref(SEEN_KEY) === EDITION.id;
+  document.documentElement.dataset.whatsnew = seen ? "seen" : "unseen";
+}
 
 async function boot() {
   try {
@@ -81,18 +112,27 @@ function renderLogin() {
 }
 
 function renderShell() {
+  app.features = new Set((app.status && app.status.features) || []);
+  const tabs = TABS.filter(([, , , need]) => !need || app.has(need));
+  numbers = new Map(tabs.map(([name], i) => [name, String(i + 1).padStart(2, "0")]));
+  app.guide = new Guide(app);
   views = { chat: new ChatView(app), market: new MarketView(app), backtest: new BacktestView(app),
-            news: new NewsView(app), settings: new SettingsView(app) };
+            news: new NewsView(app), settings: new SettingsView(app), whatsnew: new WhatsNewView(app) };
+  if (app.has("screen")) views.screen = new ScreenView(app);
+  markWhatsNew();
   stage = h("main", { class: "stage", id: "stage" });
   dock = h("aside", { class: "dock", "aria-label": "助手" });
-  // 图标包在 .nav-ic 里：当前页的图标后面垫着圆角底（样式见 app.css）
-  const navItem = (name, label, ic) => h("a", { class: "nav-item", href: `#/${name}`, dataset: { tab: name } },
-    h("span", { class: "nav-ic" }, icon(ic)), h("span", {}, label));
+  // 窄屏：图标 + 名称，图标包在 .nav-ic 里，当前页的图标后面垫着圆角底；宽屏：等宽编号 + 名称（样式见 app.css）
+  const navItem = (name, label, ic, plain) => h("a", { class: `nav-item${plain ? " nav-plain" : ""}`, href: `#/${name}`, dataset: { tab: name } },
+    h("span", { class: "nav-ic" }, icon(ic)),
+    plain ? null : h("span", { class: "nav-num", "aria-hidden": "true" }, numbers.get(name)),
+    h("span", {}, label),
+    plain ? h("i", { class: "dot", "aria-hidden": "true" }) : null);
   const nav = h("nav", { class: "nav", "aria-label": "主导航" },
     h("a", { class: "nav-brand", href: "#/market", "aria-label": "看盘助手" }, brandMark("")),
-    ...TABS.map(([name, label, ic]) => navItem(name, label, ic)),
+    ...tabs.map(([name, label, ic]) => navItem(name, label, ic)),
     h("span", { class: "nav-spacer" }),
-    navItem("settings", "设置", "settings"));
+    navItem("settings", "设置", "settings", true));
   shell = h("div", { class: "shell" }, nav, stage, dock);
   fill(root, shell);
   window.addEventListener("hashchange", route);
@@ -135,6 +175,8 @@ function route() {
     views.chat.toBottom();
   } else {
     if (stage.firstChild !== view.el) fill(stage, view.el);
+    const num = view.el.querySelector(".page-num");
+    if (num) num.textContent = numbers.get(name) || "";
     view.show(arg, currentName !== name);      // 第二个参数：是不是刚从别的页面切过来（行情页据此决定要不要放列表⇄详情的过渡）
   }
   if (currentName !== name) {
@@ -143,6 +185,7 @@ function route() {
   }
   current = view;
   currentName = name;
+  updateScrollState();
   for (const a of shell.querySelectorAll(".nav-item")) {
     if (a.dataset.tab === name) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -162,16 +205,28 @@ function watchStageWidth() {
   }).observe(stage);
 }
 
-/** 内容滚到吸顶的标题栏下面时，给内容区加上 is-scrolled，标题栏底边出现一条细线（样式见 app.css 的 .view-head）。 */
+/** 内容区滚动时：滚离顶端就加 is-scrolled（窄屏个股详情的吸顶头部据此出现细线）；页面的大标题整个滚到吸顶条下面后
+ *  加 is-titled，吸顶条里淡入小标题、底边出现细线（样式见 app.css「标题区」）。只读位置、只在变了时改类名。 */
 function watchStageScroll() {
   let scrolled = false;
-  stage.addEventListener("scroll", () => {
+  let titled = false;
+  updateScrollState = () => {
     const now = stage.scrollTop > 2;
     if (now !== scrolled) {
       scrolled = now;
       stage.classList.toggle("is-scrolled", now);
     }
-  }, { passive: true });
+    const el = current && current.el;
+    const title = el && el.querySelector(".page-title");
+    const bar = el && el.querySelector(".view-head");
+    const under = Boolean(now && title && bar && title.offsetParent && bar.offsetParent
+      && title.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom);
+    if (under !== titled) {
+      titled = under;
+      stage.classList.toggle("is-titled", under);
+    }
+  };
+  stage.addEventListener("scroll", () => updateScrollState(), { passive: true });
 }
 
 // ---------------------------------------------------------------- 设备适配 ----
