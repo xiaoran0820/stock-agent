@@ -142,7 +142,9 @@ def _grid(df, p, i0):
     c = df["close"].to_numpy()
     base = float(c[max(i0 - 1, 0)])
     step, levels = p["step_pct"] / 100.0, p["levels"]
-    k = np.floor((c / base - 1.0) / step + 1e-9)
+    x = (c / base - 1.0) / step
+    # 离基准价走满了几整格，向上向下都往 0 的方向取整（1e-9 抵消浮点误差：正好 -5% 要算跌满 1 格）
+    k = np.where(x >= 0, np.floor(x + 1e-9), np.ceil(x - 1e-9))
     return np.clip(0.5 - k / (2.0 * levels), 0.0, 1.0)
 
 
@@ -256,7 +258,7 @@ STRATEGIES: dict[str, Strategy] = {s.name: s for s in [
         Param("lookback", "回看天数", "int", 60, 2, 500),
         Param("threshold_pct", "涨幅阈值(%)", "float", 0.0, -50, 200),
     ), _momentum),
-    Strategy("grid", "网格交易", "以区间起点价格为基准持半仓，每下跌一格加仓、每上涨一格减仓，适合震荡行情。", (
+    Strategy("grid", "网格交易", "以区间起点价格为基准持半仓，离基准价每跌满一格加一档仓位、每涨满一格减一档，适合震荡行情。", (
         Param("step_pct", "格距(%)", "float", 5.0, 0.5, 30),
         Param("levels", "单侧格数", "int", 4, 1, 20, help="基准价上下各多少格；跌满格数满仓，涨满格数清仓"),
     ), _grid),

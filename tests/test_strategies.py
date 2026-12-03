@@ -68,6 +68,16 @@ def test_normalize_params_validation():
         compute_target("ma_cross", normalize_params("ma_cross", {"fast": 30, "slow": 20}), make_frame([1] * 50), 0)
 
 
+def test_grid_counts_full_steps_both_ways():
+    """A4：离基准价走满几整格才加减一档，向上向下一样（以前向下只要低一点点就加一档，跌 15% 多就满仓）。"""
+    p = normalize_params("grid", {"step_pct": 5, "levels": 4})      # 每档 1/8 仓位，跌满 4 格（-20%）满仓
+    df = make_frame([100, 99.9, 95, 104.9, 105, 85.1, 84.9, 120, 90, 80, 75])
+    target = compute_target("grid", p, df, 1)                        # 基准 = 第 0 根收盘价 100
+    # 100 基准；99.9 还在基准格；95 跌满 1 格；104.9 没涨满 1 格；105 涨满 1 格；85.1 跌满 2 格（-14.9%）；
+    # 84.9 跌满 3 格；120 涨满 4 格清仓；90 跌满 2 格；80 跌满 4 格满仓；75 跌了 5 格，最多满仓
+    np.testing.assert_allclose(target, [0.5, 0.5, 0.625, 0.5, 0.375, 0.75, 0.875, 0.0, 0.75, 1.0, 1.0])
+
+
 def test_huge_or_infinite_numbers_are_rejected_politely(random_frame):
     """A6：整数参数给 inf、1e999、1e300、几百位的整数，表达式里写几百位的整数，都要变成看得懂的错误，不能抛 OverflowError。"""
     for bad, msg in (({"fast": "inf"}, "有效数字"), ({"fast": "1e999"}, "有效数字"), ({"fast": float("inf")}, "有效数字"),
