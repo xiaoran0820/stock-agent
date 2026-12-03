@@ -57,7 +57,7 @@ export function signalsView(r, { onBacktest, compact = false } = {}) {
   const refs = (from, n) => (n ? h("span", { class: "fn-refs" }, ...Array.from({ length: n }, (_, i) => fn.ref(from + i))) : null);
   const p = r.period || {};
   return h("div", { class: "sig-block" },
-    h("p", { class: "sig-lede" }, "每条规则按已经收盘的日 K 算出现在该是什么仓位，后面是它在这只股票上的历史回测。点一行，带着股票和策略去回测。",
+    h("p", { class: "sig-lede" }, "按已经收盘的日 K，照每条规则算出现在是什么仓位，后面是它在这只股票上的历史回测。点一行，带着股票和策略去回测。",
       "策略是纪律，不是预测。", refs(1, d)),
     h("p", { class: "sig-meta" }, h("b", {}, asOf), r.intraday ? "（今天的日 K 还没定下来，没算进去）" : "",
       p.start ? ` · 回测 ${p.start} ~ ${p.end}，${p.bars} 个交易日，默认参数和成本` : "", refs(d + 1, notes.length)),

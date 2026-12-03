@@ -4,7 +4,7 @@
 // 规则、逻辑、局限、说明都原样来自后端，这里不自己编；红绿只给涨跌（涨跌幅、近 N 日涨跌、之后的涨跌）。
 
 import { defineTerms } from "./glossary.js";
-import { dirClass, edgeFade, fmtBig, fmtPct, fmtPrice, fmtQuoteTime, footnotes, h, isNum, term } from "./ui.js";
+import { dirClass, edgeFade, fmtPct, fmtPrice, fmtQuoteTime, footnotes, h, isNum, term } from "./ui.js";
 
 const MONEY_UNIT = { CN: "元", HK: "港元", MIXED: "本币" };
 
@@ -20,7 +20,7 @@ export const isChange = (key) => key === "change_pct" || /^chg_/.test(key);
 export function fieldText(col, v) {
   if (!isNum(v)) return "--";
   const d = isNum(col.digits) ? col.digits : 2;
-  if (col.kind === "money") return fmtBig(v);
+  if (col.kind === "money") { const yi = v / 1e8; return (Math.abs(yi) < 0.005 ? 0 : yi).toFixed(2); }    // 按亿，单位写在表头
   if (col.kind === "price") return fmtPrice(v);
   if (col.kind === "pct") return isChange(col.key) ? fmtPct(v, d) : `${v.toFixed(d)}%`;
   return v.toFixed(d);
@@ -28,6 +28,9 @@ export function fieldText(col, v) {
 
 /** 金额、价格的币种（A 股是元，港股是港元，自选股里各是各的本币）。 */
 export const moneyUnit = (market) => MONEY_UNIT[market] || "本币";
+
+/** 结果表里金额列的单位：按亿算，和自己搭条件时填的一样（亿元、亿港元）。 */
+const yiUnit = (market) => (market === "MIXED" ? "亿，本币" : `亿${moneyUnit(market)}`);
 
 /** 数据时间：基准指数的行情时间，取不到就用取数的时间。 */
 export function dataTime(r) {
@@ -51,7 +54,7 @@ export function screenTable(r, { track = null, act = null, onPick, limit = 0, pa
   const market = r.universe.market;
   const cols = r.columns || [];
   const later = track ? new Map((track.items || []).map((t) => [t.symbol, t])) : null;
-  const money = (col) => (col.kind === "money" || col.kind === "price" ? `（${moneyUnit(market)}）` : "");
+  const money = (col) => (col.kind === "money" ? `（${yiUnit(market)}）` : col.kind === "price" ? `（${moneyUnit(market)}）` : "");
   const th = (...c) => h("th", { scope: "col" }, ...c);
   const head = h("tr", {},
     th("名称"), th(later ? "当时价" : "最新价", `（${moneyUnit(market)}）`), th(later ? "当日涨跌" : "涨跌幅"),

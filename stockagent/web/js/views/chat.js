@@ -46,7 +46,10 @@ export class ChatView {
     } }, this.inner);
     // 对话区变矮变高（手机上弹出、收起键盘，转屏，输入框变高）：原来停在最新一条的，还停在最新一条
     new ResizeObserver(() => { height = this.scroll.clientHeight; this.toBottom(); }).observe(this.scroll);
-    this.input = h("textarea", { rows: "1", placeholder: "问行情、新闻，或让它回测策略", "aria-label": "输入消息",
+    // 提示要在一行里放下：360 宽的安卓上输入框里大约 16 个字（16px）
+    const asks = [app.has("screen") ? "选股" : null, app.has("signals") ? "看信号" : null].filter(Boolean);
+    this.input = h("textarea", { rows: "1", "aria-label": "输入消息",
+      placeholder: asks.length ? `问行情新闻，或${asks.join("、")}、回测` : "问行情、新闻，或让它回测策略",
       enterkeyhint: "send", onInput: () => this.fitInput(), onKeydown: (e) => {
         // 输入法还在组字时按回车是确认输入，不是发送（Safari 这时 isComposing 是 false，要看 keyCode 229）
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); this.submit(); }

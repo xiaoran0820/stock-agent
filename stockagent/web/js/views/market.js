@@ -498,7 +498,7 @@ export class MarketView {
     fill(this.watchList,
       overviewList(d, { current: this.symbol, onPick: (it) => this.app.go(`#/market/${encodeURIComponent(it.symbol)}/signals`) }),
       h("div", { class: "ov-notes" },
-        h("p", {}, `${overviewAsOf(d)}，按「${d.strategy.description}」该有的仓位，不是买卖建议；策略是纪律，不是预测。`,
+        h("p", {}, `${overviewAsOf(d)}，按「${d.strategy.description}」算出的仓位，不是买卖建议；策略是纪律，不是预测。`,
           fn.count ? h("span", { class: "fn-refs" }, ...Array.from({ length: fn.count }, (_, i) => fn.ref(i + 1))) : null),
         fn.list));
   }
