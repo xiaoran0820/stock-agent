@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 import numpy as np
 import pandas as pd
 
-from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, market_status, parse_symbol,
-                       price_limit_pct)
+from ..markets import (CN_TZ, MARKET_TZ, Symbol, SymbolError, from_tencent, market_status, parse_symbol,
+                       price_limit_pct, seconds_to_next_session)
 from . import news as news_src
 from . import tencent
 from .adjust import derive_factors
@@ -19,7 +20,8 @@ from .http import DataError
 
 __all__ = ["DataError", "History", "resolve", "search", "get_quotes", "get_quote", "get_history",
            "get_stock_news", "get_market_news", "get_announcements", "read_article",
-           "get_overview", "get_minute", "resample", "warm_up"]
+           "get_overview", "get_minute", "resample", "complete_bars", "warm_up", "Board", "get_board",
+           "get_index_members"]
 
 OVERVIEW_INDEXES = {
     "CN": ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000688.SH", "899050.BJ"],
@@ -254,6 +256,19 @@ def get_history(symbol: str | Symbol, start: date | None = None, end: date | Non
     return History(sym, df, hist.quality, hist.note, events, hist.fetched_at, hist.exhausted, hist.degraded)
 
 
+def complete_bars(df: pd.DataFrame, market: str, now: datetime | None = None) -> tuple[pd.DataFrame, bool]:
+    """去掉今天还没走完的那根日 K，返回 (行情, 是否去掉了)。
+
+    腾讯的日线在交易时段（以及午间休市、开盘前的集合竞价）会带上当天这根，拿它算信号，盘中会来回跳；
+    只有收盘以后当天这根才算数。不识别节假日：节假日没有当天这根，自然也不会去掉什么。
+    """
+    tz = MARKET_TZ[market]
+    local = (now or datetime.now(tz)).astimezone(tz)
+    if len(df) and df["date"].iloc[-1].date() >= local.date() and market_status(market, local)["phase"] != "已收盘":
+        return df.iloc[:-1].reset_index(drop=True), True
+    return df, False
+
+
 def resample(df: pd.DataFrame, period: str) -> pd.DataFrame:
     """日线合成周线 / 月线（日期取该周期最后一个交易日）。"""
     if period in ("day", "daily", "d"):
@@ -377,3 +392,110 @@ def get_minute(symbol: str | Symbol) -> dict:
         hit["symbol"] = sym.canonical
         _cache.set(key, hit, 15 if market_status(sym.market)["is_open"] else 300)
     return hit
+
+
+# ---------------------------------------------------------------- 股票池 ----
+
+RANK_WORKERS = 4                 # 翻页的并发数（对数据源克制一点）
+MEMBERS_TTL = 12 * 3600          # 指数成分股一年只调两次，名单缓存半天
+RANK_TOLERANCE = 0.005           # 翻页期间排名变动漏掉的只数，超过总数的这个比例就算没取全
+
+
+@dataclass
+class Board:
+    """一个股票池的快照（排行榜整池取回来）。"""
+    market: str
+    board: str
+    rows: list[dict]             # tencent.parse_rank_row 的结果
+    total: int                   # 接口说的总只数
+    fetched_at: float            # 取数时的时间戳
+    intraday: bool               # 取数时是不是交易时段（盘中数据，收盘前还会变）
+    missing: int = 0             # 翻页期间排名变动漏掉的只数
+
+
+def _rank_ttl(market: str) -> float:
+    """交易时段大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；休市时缓存到下一段开盘，最多半小时。"""
+    if market_status(market)["is_open"]:
+        return 60.0 if market == "CN" else 180.0
+    wait = seconds_to_next_session(market)
+    return max(60.0, min(1800.0, wait)) if wait is not None else 1800.0
+
+
+def _rank_page(market: str, board: str, offset: int, count: int, sort: str) -> tuple[list[dict], int]:
+    """取一页，失败重试一次；仍然失败就报错，不拿残缺的池继续用。"""
+    try:
+        return tencent.rank_page(market, board, offset, count, sort)
+    except DataError:
+        time.sleep(0.5)
+    try:
+        return tencent.rank_page(market, board, offset, count, sort)
+    except DataError as exc:
+        raise DataError(f"取股票池时第 {offset // count + 1} 页失败（{exc}），没有用不完整的数据") from None
+
+
+def _rank_all(market: str, board: str, sort: str) -> tuple[dict[str, dict], int]:
+    """整池翻页取回，返回 ({腾讯代码: 原始行}, 总数)。第一页拿到总数后，其余各页小并发取。"""
+    size = tencent.RANK_PAGE[market]
+    first, total = _rank_page(market, board, 0, size, sort)
+    rows = {str(r.get("code")): r for r in first}
+    offsets = list(range(size, total, size))
+    if offsets:
+        with ThreadPoolExecutor(max_workers=RANK_WORKERS, thread_name_prefix="rank") as pool:
+            for page, page_total in pool.map(lambda off: _rank_page(market, board, off, size, sort), offsets):
+                if page_total != total:
+                    raise DataError("取股票池时总数前后对不上，数据源可能正在更新，请稍后再试")
+                rows.update({str(r.get("code")): r for r in page})
+    return rows, total
+
+
+def _load_board(market: str, board: str, sort: str, min_total: int) -> tuple[dict[str, dict], int, int]:
+    """取整池；只数少于总数（翻页期间排名变了）就再取一遍合起来。返回 (行, 总数, 漏掉的只数)。
+
+    min_total 是这个池起码该有的只数：接口改了分页规矩时（比如港股多要就只给 20 只、总数也变成 20），
+    宁可报错也不拿一小部分当整池。
+    """
+    rows, total = _rank_all(market, board, sort)
+    if total < min_total or not rows:
+        raise DataError(f"股票池只取到 {total} 只，少于应有的 {min_total} 只，数据源可能改版了")
+    if len(rows) < total:
+        again, total2 = _rank_all(market, board, sort)
+        rows = {**rows, **again}
+        total = max(total, total2)
+    missing = max(0, total - len(rows))
+    if missing > max(2, total * RANK_TOLERANCE):
+        raise DataError(f"股票池没有取全（{len(rows)}/{total} 只），请稍后再试")
+    return rows, total, missing
+
+
+def get_board(market: str, board: str, min_total: int = 1) -> Board:
+    """股票池快照：A 股 board 用 aStock（全部 A 股），港股用 main（主板）。同一个池并发只取一次。"""
+    sort = "marketValue"
+    key = ("board", market, board)
+    with _cache.lock(key):
+        hit = _cache.get(key)
+        if hit is not None:
+            return hit
+        intraday = market_status(market)["is_open"]
+        raw, total, missing = _load_board(market, board, sort, min_total)
+        rows = [r for r in (tencent.parse_rank_row(market, x) for x in raw.values()) if r]
+        snap = Board(market, board, rows, total, time.time(), intraday, missing)
+        _cache.set(key, snap, _rank_ttl(market))
+        return snap
+
+
+def get_index_members(board: str, min_total: int = 1) -> list[str]:
+    """A 股指数的成分股（统一代码）。排行榜按指数取只有基本字段，所以只拿名单，数据从全部 A 股的快照里对。"""
+    key = ("members", board)
+    with _cache.lock(key):
+        hit = _cache.get(key)
+        if hit is not None:
+            return hit
+        raw, total, missing = _load_board("CN", board, "price", min_total)
+        members = []
+        for code in raw:
+            try:
+                members.append(from_tencent(code).canonical)
+            except SymbolError:
+                continue
+        _cache.set(key, members, MEMBERS_TTL if not missing else 600)
+        return members

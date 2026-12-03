@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from stockagent.brain import direct
 from stockagent.brain.direct import NOT_CONNECTED
 from stockagent.config import Settings
+from stockagent.data.http import DataError
 from stockagent.data.service import History
 from stockagent.markets import parse_symbol
 from stockagent.server import app as app_module
@@ -280,6 +281,74 @@ def test_history_endpoint_shapes_bars_for_charts(env):
     assert len(weekly["bars"]) == 20
     assert client.get("/api/history", params={"symbol": "600000", "period": "hour"}).status_code == 400
 
+
+
+# ------------------------------------------------------------------ 选股 ----
+
+def _board_rows():
+    base = dict(market="CN", kind="stock", suspended=False, board="主板", price=10.0, change=0.1, change_pct=1.0,
+                turnover_pct=1.0, volume_ratio=1.0, float_market_cap=150e8, chg_5d_pct=0.0, chg_20d_pct=0.0,
+                chg_60d_pct=0.0, volume=1e7, amount=2e8, main_net_ratio_pct=0.0)
+    return [dict(base, symbol="600001.SH", name="便宜大盘", pe_ttm=8.0, pb=0.8, market_cap=3000e8),
+            dict(base, symbol="600002.SH", name="不便宜", pe_ttm=40.0, pb=4.0, market_cap=800e8),
+            dict(base, symbol="600003.SH", name="ST便宜", pe_ttm=5.0, pb=0.5, market_cap=200e8)]
+
+
+@pytest.fixture
+def board(monkeypatch):
+    from stockagent.data.service import Board
+    state = {"error": None}
+
+    def get_board(market, board_id, min_total=1):
+        if state["error"]:
+            raise state["error"]
+        rows = _board_rows() if market == "CN" else []
+        return Board(market, board_id, rows, len(rows), time.time(), False)
+    monkeypatch.setattr(app_module.screen_mod.ds, "get_board", get_board)
+    return state
+
+
+def test_screen_meta_and_the_features_flag(env):
+    client = env()
+    meta = client.get("/api/screen/meta").json()
+    assert {u["id"] for u in meta["universes"]} >= {"hs300", "a_all", "hk_main", "watchlist"}
+    assert len(meta["presets"]) == 8 and "不是投资建议" in meta["disclaimer"]
+    assert client.get("/api/status").json()["features"] == ["screen"]
+    outsider = env(client_host="192.168.1.23")                  # 没登录的看不到，也拿不到说明
+    assert "features" not in outsider.get("/api/status").json()
+    assert outsider.get("/api/screen/meta").status_code == 403
+
+
+def test_screen_runs_a_preset_on_the_board(env, board):
+    client = env()
+    resp = client.post("/api/screen", json={"universe": "a_all", "preset": "value"}, headers=CSRF)
+    assert resp.status_code == 200
+    out = resp.json()
+    assert [i["name"] for i in out["items"]] == ["便宜大盘"]                 # ST 默认剔除，不便宜的不符合
+    assert out["counts"]["excluded"] == {"st": 1} and out["counts"]["matched"] == 1
+    assert out["id"] is None and out["type"] == "screen" and out["disclaimer"].startswith("这是按写明的规则")
+    assert out["benchmarks"]["CN"]["symbol"] == "000300.SH"
+    custom = client.post("/api/screen", headers=CSRF, json={
+        "universe": "a_all", "conditions": [{"field": "pe_ttm", "op": "between", "value": [0, 50]}],
+        "sort": {"field": "pe_ttm", "direction": "desc"}, "exclude": [], "limit": 2}).json()
+    assert [i["name"] for i in custom["items"]] == ["不便宜", "便宜大盘"]
+
+
+def test_screen_reports_readable_errors(env, board):
+    client = env()
+    post = lambda body: client.post("/api/screen", json=body, headers=CSRF)      # noqa: E731
+    assert client.post("/api/screen", json={"universe": "a_all", "preset": "value"}).status_code == 403
+    unknown = post({"universe": "nope", "preset": "value"})
+    assert unknown.status_code == 400 and "没有名为" in unknown.json()["error"]
+    both = post({"universe": "a_all", "preset": "value", "conditions": []})
+    assert both.status_code == 400 and "只能给一个" in both.json()["error"]
+    assert post({"preset": "value"}).status_code == 422
+    too_many = [{"field": "pe_ttm", "op": ">", "value": 0}] * 31
+    assert post({"universe": "a_all", "conditions": too_many}).status_code == 422
+    assert post({"universe": "a_all", "preset": "value", "tech": "x" * 601}).status_code == 422
+    board["error"] = DataError("取股票池时第 3 页失败（超时），没有用不完整的数据")
+    failed = post({"universe": "a_all", "preset": "value"})
+    assert failed.status_code == 502 and "没有用不完整的数据" in failed.json()["error"]
 
 # ------------------------------------------------------------------ 对话 ----
 

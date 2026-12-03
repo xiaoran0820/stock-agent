@@ -144,28 +144,180 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 结果要写成用户看得懂的话：这几个策略相对买入持有，是赚得更多还是更少、回撤小了多少、空仓的时间占多少。大概率的结论是"收益不如一直拿着，但回撤小、有一部分时间不在场内"，那就照实写。
 
-## 6. 接口（建议稿）
+## 6. 接口
 
-下面是 leader 的建议，为的是让 ui 和 ios 会话有东西可依。你可以调整，但**定稿后把最终的请求和返回写回这一节**（字段、单位、错误时的返回），并在第一块能用的代码提交后尽早更新，ui 会话要照着它做页面。
+状态：`GET /api/status` 的 `features`、`GET /api/screen/meta`、`POST /api/screen` 已定稿（第 1 步）；选股记录、策略信号的几个接口还是 leader 的建议稿，做完一个改一个。
 
-| 接口 | 作用 |
-|---|---|
-| `GET /api/status` | 加一个 `features` 数组，比如 `["screen", "signals"]`。页面据此决定显不显示新功能（iPhone 版没搬完之前不会有） |
-| `GET /api/screen/meta` | 股票池、可筛字段（含单位和解释）、内置选股策略（说明、规则、逻辑、局限、参数、显示哪几列）、可用的比较符、剔除项 |
-| `POST /api/screen` | 跑一次选股。入参：`universe`、`preset` + `params` 或 `conditions`、可选的 `tech`（表达式）、`sort`、`limit`、`exclude`、`save`。返回：记录 id、数据时间和市场状态、池的只数、符合的只数、标题、规则（逐条的文字）、列定义、每只股票（代码、名称、价格、涨跌幅、各列的值）、`notes` |
-| `GET /api/screen/runs` | 选股记录列表 |
-| `GET /api/screen/runs/{id}` | 一条记录的内容 |
-| `GET /api/screen/runs/{id}/track` | 这条记录的事后跟踪 |
-| `DELETE /api/screen/runs/{id}` | 删一条记录 |
-| `GET /api/signals?symbol=…` | 一只股票上全部内置策略的信号和回测摘要；可选 `strategy` + `params` 只看一个 |
-| `GET /api/signals/watchlist?strategy=…` | 自选股在一个策略下的状态总览 |
+| 接口 | 作用 | 状态 |
+|---|---|---|
+| `GET /api/status` | 多一个 `features` 数组 | 定稿，见 6.1 |
+| `GET /api/screen/meta` | 股票池、可筛字段、比较符、剔除项、内置选股策略 | 定稿，见 6.2 |
+| `POST /api/screen` | 跑一次选股 | 定稿，见 6.3（`save` 第 3 步才生效） |
+| `GET /api/screen/runs` | 选股记录列表 | 建议稿 |
+| `GET /api/screen/runs/{id}` | 一条记录的内容 | 建议稿 |
+| `GET /api/screen/runs/{id}/track` | 这条记录的事后跟踪 | 建议稿 |
+| `DELETE /api/screen/runs/{id}` | 删一条记录 | 建议稿 |
+| `GET /api/signals?symbol=…` | 一只股票上全部内置策略的信号和回测摘要；可选 `strategy` + `params` 只看一个 | 建议稿 |
+| `GET /api/signals/watchlist?strategy=…` | 自选股在一个策略下的状态总览 | 建议稿 |
 
 约定：
 
-- 错误沿用现有的做法：`{"error": "中文说明"}`，数据源的问题 502，参数问题 400 / 422。
-- 数值给数字不给字符串；百分比的字段名以 `_pct` 结尾；金额用元（和现有行情字段一致），页面自己换算成亿。
-- 所有给人看的文字（策略说明、规则、局限、`notes`）由后端给出，页面不自己编，这样 Swift 版和助手用的是同一份。
+- 错误沿用现有的做法：`{"error": "中文说明"}`，数据源的问题 502，参数问题 400 / 422，没登录或缺 `X-Requested-With` 403。`error` 可以原样显示给用户。
+- 数值给数字不给字符串；百分比的字段名以 `_pct` 结尾，值是百分数（`5.2` 就是 5.2%）；金额用元（港股是港元），页面自己换算成亿；拿不到的值是 `null`。
+- 所有给人看的文字（策略说明、规则、局限、`notes`、免责说明）由后端给出，页面不自己编，这样 Swift 版和助手用的是同一份。
 - 请求体用 pydantic 模型校验，照 `server/app.py` 现有的写法；**不要用 pydantic 2 独有的接口**（用文件里的 `dump` / `field_names` / `list_field`，`CLAUDE.md` 里有说明）。
+
+### 6.1 `GET /api/status`
+
+本机访问或已登录时多一个 `features`：现在是 `["screen"]`（选股；第 3 步做完以后也代表选股记录可用），策略信号做完会加 `"signals"`。没登录时没有这个字段（和 `agent` 一样）。页面据此决定显不显示新功能；iPhone 版搬完之前它的 `/api/status` 里没有这个字段。
+
+### 6.2 `GET /api/screen/meta`
+
+页面要的全部说明，内容只随版本变，可以缓存到页面刷新。
+
+```jsonc
+{
+  "universes": [{
+    "id": "hs300", "name": "沪深300", "market": "CN",          // market：CN / HK / MIXED（自选股，各市场都有）
+    "help": "沪深两市市值大、流动性好的 300 只股票。",
+    "approx_size": 300,                                          // 大约多少只，取数之前显示用；自选股是 null
+    "benchmark": {"symbol": "000300.SH", "name": "沪深300"},     // 自选股按市场给：{"CN": {...}, "HK": {...}, "US": {...}}
+    "presets": ["value", "momentum", ...],                       // 这个池能用的内置选股策略
+    "fields": ["price", "change_pct", ...]                       // 这个池能筛、能排序的字段
+  }, ...],
+  "fields": [{"key": "pe_ttm", "label": "市盈率(TTM)", "unit": "倍", "kind": "ratio",
+              "markets": ["CN", "HK", "QUOTE"], "help": "名词解释，一两句", "digits": 2}, ...],
+  "ops": [{"op": ">", "label": "大于"}, {"op": ">=", "label": "不低于"}, {"op": "<", "label": "小于"},
+          {"op": "<=", "label": "不高于"}, {"op": "between", "label": "在"}],
+  "directions": [{"direction": "asc", "label": "从低到高"}, {"direction": "desc", "label": "从高到低"}],
+  "exclusions": [{"id": "st", "label": "ST / *ST 和退市整理", "default": true, "help": "..."}, ...],
+  "presets": [{
+    "id": "value", "title": "低估值", "summary": "一句话", "logic": "为什么有人这么选",
+    "limitations": ["...", "..."],                               // 逐条显示，不要折叠掉
+    "columns": ["pe_ttm", "pb", "market_cap", "chg_ytd_pct"],    // 结果里这个策略要显示的列
+    "markets": ["CN", "HK", "MIXED"],
+    "params": [{"name": "pe_max", "label": "市盈率上限", "type": "float", "default": 15.0, "min": 1, "max": 100,
+                "help": "可选"}, ...],
+    "plans": {                                                   // 默认参数下的条件，按池的 market 取
+      "CN": {"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}, ...],
+             "sort": {"field": "pe_ttm", "direction": "asc"},
+             "rules": ["市盈率(TTM) 大于 0（排除亏损股）", ..., "按「市盈率(TTM)」从低到高排"]},
+      "HK": {...}, "MIXED": {...}
+    }
+  }, ...],
+  "limits": {"max_conditions": 10, "default_limit": 30, "max_limit": 100,
+             "quote_limit": 300, "tech_limit": 30, "tech_max_len": 600},
+  "expression_help": "技术条件的语法说明（和回测页「自定义条件」同一份）",
+  "disclaimer": "这是按写明的规则机械地算出来的结果，不是投资建议……规则是纪律，不是预测。"
+}
+```
+
+股票池：`hs300` 沪深300、`zz500` 中证500、`zz1000` 中证1000、`sz50` 上证50、`cyb_index` 创业板指、`kc50` 科创50、`a_all` 全部 A 股、`star` 科创板、`chinext` 创业板、`hk_main` 港股主板、`watchlist` 自选股。没有美股的全市场池（见第 11 节）。
+
+字段（`kind`：`price` 价格、`pct` 百分数、`ratio` 倍数、`money` 金额；`markets` 里 `CN` 表示 A 股的池有、`HK` 港股主板有、`QUOTE` 逐只行情里有——自选股池只有带 `QUOTE` 的字段）：
+
+| key | 中文名 | 单位 | 哪些池有 |
+|---|---|---|---|
+| `price` | 最新价 | 元 | 全部 |
+| `change_pct` | 涨跌幅 | % | 全部 |
+| `chg_5d_pct` / `chg_10d_pct` / `chg_20d_pct` / `chg_60d_pct` | 近 5 / 10 / 20 / 60 日涨跌幅 | % | A 股的池 |
+| `chg_ytd_pct` / `chg_52w_pct` | 年初至今 / 近 52 周涨跌幅 | % | A 股的池 |
+| `turnover_pct` | 换手率 | % | 全部（港股、美股的逐只行情里没有） |
+| `volume_ratio` | 量比 | 倍 | 全部（港股、美股的逐只行情里没有） |
+| `amplitude_pct` | 振幅 | % | 全部 |
+| `amount` | 成交额 | 元 | 全部 |
+| `market_cap` / `float_market_cap` | 总市值 / 流通市值 | 元 | 全部 |
+| `pe_ttm` | 市盈率(TTM) | 倍 | 全部 |
+| `pb` | 市净率 | 倍 | 全部 |
+| `main_net_inflow` / `main_net_ratio_pct` / `main_net_inflow_5d` | 主力净流入 / 占成交额比例 / 5 日合计 | 元 / % / 元 | A 股的池 |
+| `pct_from_high_52w` / `pct_from_low_52w` | 距 52 周最高 / 最低 | % | 全部（A 股、港股的池要第二段逐只查，见 4.5） |
+
+内置选股策略（默认参数，条件逐条见 `plans`）：
+
+| id | 名称 | 能用的池 | 参数（默认） |
+|---|---|---|---|
+| `value` | 低估值 | A 股、港股、自选股 | `pe_max` 15、`pb_max` 1.5、`cap_min_yi` 100 |
+| `momentum` | 趋势动量 | A 股 | `d60_min` 15、`d5_max` 15 |
+| `volume_surge` | 放量上攻 | A 股、港股、自选股 | `change_min` 2、`vr_min` 2、`turnover_min` 3、`turnover_max` 15 |
+| `oversold` | 超跌回升 | A 股 | `d60_max` −25、`d5_min` 0 |
+| `money_flow` | 资金流入 | A 股 | `ratio_min` 10、`amount_min_yi` 1 |
+| `small_cap` | 小市值 | A 股、港股、自选股 | `cap_max_yi` 50 |
+| `reversal` | 短期反转（缩量回调） | A 股 | `d20_max` −10、`vr_max` 1 |
+| `near_high` | 接近一年高点 | A 股、港股、自选股 | `within_pct` 5 |
+
+### 6.3 `POST /api/screen`
+
+请求（要带 `X-Requested-With: stockagent`）：
+
+```jsonc
+{
+  "universe": "hs300",                 // 必填
+  "preset": "value",                   // 和 conditions 二选一
+  "params": {"pe_max": 12},            // 只配 preset；可省（用默认值）；没有的参数、超出范围 400
+  "conditions": [                      // 和 preset 二选一；1~10 个，用"并且"连起来
+    {"field": "pe_ttm", "op": "between", "value": [0, 15]},
+    {"field": "chg_60d_pct", "op": ">", "value": 0}
+  ],
+  "sort": {"field": "pe_ttm", "direction": "asc"},   // 只配 conditions；省略 = 按总市值从高到低。preset 的排序不能改
+  "tech": "close > ma(close, 60)",     // 可选，≤ 600 字；对前 30 只逐只取日 K，按最近一根完整的日 K 判断
+  "limit": 30,                         // 1~100，默认 30
+  "exclude": ["st", "suspended", "new", "bj"],      // 省略 = 默认全开；[] 表示什么都不剔除
+  "save": true                         // 存一条选股记录（第 3 步才生效；现在一律不存，id 为 null）
+}
+```
+
+返回（200）：
+
+```jsonc
+{
+  "type": "screen",
+  "id": null,                          // 第 3 步以后是选股记录的 id（save 为 false 时仍是 null）
+  "title": "沪深300 · 低估值",
+  "universe": {"id": "hs300", "name": "沪深300", "market": "CN", "size": 300},   // size：池里有几只（以接口返回为准）
+  "preset": {"id": "value", "title": "低估值", "params": {"pe_max": 15.0, ...}} ,  // 自己搭条件时是 null
+  "conditions": [{"field": "pe_ttm", "op": ">", "value": 0}, ...],              // 实际用的条件
+  "sort": {"field": "pe_ttm", "direction": "asc"},
+  "tech": null,
+  "exclude": ["bj", "new", "st", "suspended"],
+  "rules": ["股票池：沪深300（300 只）", "剔除：ST / *ST 和退市整理、停牌、上市头几天的新股、北交所",
+            "市盈率(TTM) 大于 0（排除亏损股）", ..., "按「市盈率(TTM)」从低到高排，取前 30 只"],   // 逐条显示
+  "columns": [/* 和 meta.fields 的元素一样，最多 6 列；不含最新价和涨跌幅（每行固定有） */],
+  "items": [{
+    "symbol": "601398.SH", "name": "工商银行", "market": "CN", "board": "主板",   // board：主板 / 创业板 / 科创板 / 北交所；自选股是市场名
+    "currency": "CNY", "price": 7.33, "change_pct": -0.41,
+    "values": {"pe_ttm": 7.12, "pb": 0.68, "market_cap": 2.61e12, "chg_ytd_pct": 12.3},   // 按 columns 的 key
+    "tech_as_of": "2026-12-02"         // 只有用了技术条件才有：按哪一天的日 K 判断的
+  }, ...],
+  "counts": {
+    "pool": 300,                       // 池里的只数
+    "scanned": 296,                    // 剔除以后参加筛选的
+    "excluded": {"st": 3, "suspended": 1},          // 各剔除项剔掉了几只
+    "matched_first_stage": 103,        // 第一段（快照字段）符合的
+    "checked_quotes": 103,             // 第二段逐只查了几只的 52 周高低点；没有第二段是 null
+    "checked_tech": {"checked": 30, "passed": 12, "failed": 0},   // 没有技术条件是 null
+    "matched": 72,                     // 最后符合的
+    "shown": 30                        // 列出来的（≤ limit）
+  },
+  "as_of": "2026-12-03T15:00:01+08:00",          // 数据时间：基准指数的行情时间；取不到是 null
+  "fetched_at": "2026-12-03T16:14:09+08:00",     // 快照取回来的时间（北京时间）
+  "intraday": false,                   // true = 交易时段的快照，收盘前还会变，页面要标出来
+  "market_status": [{"market": "CN", "name": "A股", "is_open": false, "phase": "已收盘", ...}],
+  "benchmarks": {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4059.93, "time": "..."}},
+  "logic": "为什么有人这么选",           // 自己搭条件时是 null
+  "limitations": ["..."],              // 自己搭条件时是一句"没有经过任何检验"的提醒
+  "notes": ["..."],                    // 盘中、数据缺失、只查了前 N 只、复权没取到等，原样逐条显示
+  "disclaimer": "这是按写明的规则机械地算出来的结果，不是投资建议……",
+  "elapsed_ms": 6470
+}
+```
+
+错误：
+
+- 400：没有这个池 / 策略；`preset` 和 `conditions` 都给了或都没给；策略用不了这个池（比如港股选「趋势动量」）；字段、比较符、数值不对；这个池没有某个字段；条件超过 10 个；给 `preset` 又给了 `sort`；`params` 配了 `conditions`；参数超出范围；`limit` 不在 1~100；`exclude` 有不认识的；技术条件语法错。
+- 422：请求体类型不对（缺 `universe`、`conditions` 超过 30 个、`tech` 超过 600 字之类）。
+- 502：股票池没取全（某一页重试一次还失败、翻页期间总数对不上、少于应有的只数），或者第二段、自选股要的批量行情取不到，`error` 里说明原因，不会拿残缺的池接着筛。
+
+快慢：全部 A 股的快照要翻 28 页（4 个并发），第一次 3 秒上下；港股主板要翻 123 页，更慢。快照有缓存：交易时段 A 股 1 分钟、港股 3 分钟；午休到下午开盘；收盘后 30 分钟。指数成分缓存 12 小时。第二段 52 周高低点最多查 300 只（5 次批量行情）；技术条件最多查 30 只、逐只取日 K，没缓存时要十几秒。页面要有加载状态。实测数字见第 11 节。
 
 ## 7. 助手
 
@@ -201,4 +353,45 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 ## 11. 完成情况
 
-（strategy 会话填。）
+### 第 1 步：选股
+
+做了什么：
+
+- `stockagent/data/tencent.py`：排行榜接口（`rank_page`、`parse_rank_row`），接口的规矩和单位写在那段注释里。
+- `stockagent/data/service.py`：取整个股票池 `get_board`（翻页、最多 4 个并发、某页重试一次、总数前后对不上就报错、翻页期间排名变动漏掉的再取一遍补齐）、指数成分 `get_index_members`，都有缓存；`complete_bars` 去掉盘中没走完的那根日 K（第 2 步的信号也用它）。
+- `stockagent/markets.py`：`seconds_to_next_session`，休市时缓存到下一段开盘用。
+- `stockagent/screen.py`：选股引擎、11 个股票池、21 个字段、4 个剔除项、8 个内置选股策略、`meta()`。
+- `stockagent/server/app.py`：`GET /api/screen/meta`、`POST /api/screen`、`/api/status` 的 `features`。
+- 测试：`tests/test_screen.py`（用 `tests/rank_samples.json` 里 2026-12-03 收盘后录的真实返回，裁过）；`tests/test_server.py` 加了 3 个接口用例。
+
+数据源核对（在第 3 节的基础上，2026-12-03）：
+
+1. **指数板块只给 10 个基本字段**：`sh000300` 这类板块只返回代码、名称、状态、类型、成交量、涨跌额、涨跌幅、换手率、总市值、最新价，没有市盈率、近 N 日涨跌幅、资金流向；`sort_type` 也只认 `priceRatio`、`exchange`、`price`。所以指数池是"从指数板块取成分股名单（缓存 12 小时），字段到全部 A 股的快照里取"。6 个指数的成分股（300 / 500 / 1000 / 50 / 100 / 50 只）在全部 A 股的快照里都找得到。
+2. **`cyb` / `kcb` 板块的 `count` 超过 50 就报 "count too large"**，和 `aStock` 的 200 不一样。创业板、科创板改为从全部 A 股的快照里按 `stock_type`（`GP-A-CYB` / `GP-A-KCB`）分出来，不另外取。`GP-A` 是主板；`GP` 而代码以 `bj` 开头的是北交所。
+3. **港股一页最多 20 只，而且 `count` 给大了不报错**：只返回 20 只，`total` 也跟着变成 20。所以港股固定每页 20 只（主板 2457 只，要翻 123 页），并检查总数不少于 1500。港股没有指数板块（`hk/getBoardRankList` 是 404），所以没有恒生指数成分股这个池。
+4. **美股**：试过的 `board_type` 都返回空，不做美股的全市场选股；自选股里的美股照样能筛（逐只行情）。
+5. **单位**（拿工商银行等对 `qt.gtimg.cn` 的行情核对）：A 股 `volume` 是手（科创板也是手，带小数），×100 成股；`turnover`、`zljlr`、`zllr`、`zllc` 是万元；`zsz`、`ltsz` 是亿元；港股 `volume` 是股、`turnover` 是港元；`pe_ttm`、`pn`、`hsl`、`lb`、`zf` 和逐只行情一致。主力净流入的单位核对得上，所以做了「资金流入」。
+6. **近 N 日涨跌幅都是含分红的复权口径**：拿 15 只高分红股票的不复权日线对，近期没有除息的完全对得上；美的集团近 5 日内除息，近 5 / 10 / 20 日三个数都比不复权的高约 0.5 个百分点；工商银行、中国神华等近 60 日内除息的，近 60 日也比不复权的高。
+7. `state` 为 `S` 是停牌（成交量 0）；名字以 N、C 开头的是新股。当天全部 A 股里名字带 ST 的 195 只，市盈率为负的 1728 只。
+8. 顺手发现（现有代码的问题，和选股无关）：单只行情、日 K、分时里科创板的成交量都放大了 100 倍，记在 `docs/bug-audit-2026-12-03.md` 末尾，没有改。
+
+定下来的事和理由：
+
+- **北交所默认剔除**（可以关）：要单独开权限（日均资产 50 万元、两年经验），涨跌幅 ±30%，流动性和沪深不同，和沪深放在一起排市盈率、涨幅会混进不可比的东西。
+- **翻页按总市值排**（`marketValue`），翻页期间排名最稳；指数板块不认它，用 `price`。漏掉的再取一遍补齐，还缺超过 0.5%（至少 3 只）就报错。
+- **缓存**：交易时段 A 股 60 秒、港股 180 秒（港股一次要翻 123 页）；午休缓存到下午开盘（夹在 1~30 分钟之间）；收盘后、周末 30 分钟。指数成分 12 小时（取到的不全时 10 分钟）。
+- **开盘前**多数股票成交量是 0，看起来像全部停牌：超过一半是 0 时不按停牌剔除，结果的 `notes` 里说明。
+- **两段式**：第二段（52 周高低点）最多 300 只、批量行情 5 次；技术条件最多 30 只、顺序取日 K、只用完整的日 K（盘中去掉当天那根，`notes` 里说明）。
+- **自己搭条件**时排序默认按总市值从高到低；内置策略的排序是规则的一部分，不能改。
+- **8 个内置策略的数值**都是常见划法里取的整数，没有在任何数据上挑过；每个策略的局限都写了这个项目自己的检验结果，或者写明"没有检验过"。当天在全部 A 股（剔除 ST、停牌、北交所后 5030 只）上，单个条件大约筛掉多少：
+  - 低估值：市盈率 0~15 是正市盈率股票里最低的 15%（540 / 3534），市净率 0~1.5 约占 27%；再加总市值 ≥ 100 亿（去掉流动性差的小票），三条合起来 210 只（4.2%）。
+  - 趋势动量：近 60 日涨 ≥ 15%（4.6%）、近 20 日也在涨、近 5 日不超过 15%（去掉最近一周暴涨的）。
+  - 放量上攻：涨 ≥ 2%、量比 ≥ 2（3.4%）、换手 3%~15%（太低没什么人买卖，太高多是炒作）。
+  - 超跌回升：近 60 日跌 ≥ 25%（当天 19%，最近一个季度跌的多）、近 5 日为正、剔除亏损。
+  - 资金流入：主力净流入占成交额 ≥ 10%（5.7%）、上涨、成交额 ≥ 1 亿（成交太少的占比没意义）。
+  - 小市值：流通市值 ≤ 50 亿（约一半的股票）、剔除亏损，按流通市值从小到大取前几十只，所以实际选出的是最小的那一批。
+  - 短期反转（缩量回调）：近 20 日跌 ≥ 10%、量比 ≤ 1。是唯一和项目自己的检验方向一致的，局限里写了留出期不显著、五组首尾每月只差 0.6%~0.8% 且没扣交易成本。
+  - 接近一年高点：距 52 周最高不超过 5%；A 股另外要求近 60 日在涨。52 周最高价要逐只查，第一段先按近 52 周涨幅（A 股）或总市值（港股）排，只查前 300 只。
+  - 没做"行业""北向资金""ROE"这类：排行榜里没有这些字段。
+
+先用真实数据跑了一遍（2026-12-03 收盘后，脚本直接调 `screen.run`，没有经过 8021 端口的服务；正式的手工验证在第 6 步）：沪深300 上 8 个策略分别选出 低估值 72、趋势动量 5、放量上攻 1、超跌回升 39、资金流入 7、小市值 0（沪深300 里没有流通市值 50 亿以下的）、短期反转 45、接近一年高点 30（第一段 103 只）只；第一次 6.5 秒（要取全部 A 股的快照和沪深300 成分），后面走缓存，8 个一共 6.9 秒；单独量全部 A 股 28 页是 2.9 秒（4 个并发），沪深300 成分 0.2 秒。

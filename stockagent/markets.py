@@ -275,3 +275,18 @@ def market_status(market: str, now: datetime | None = None) -> dict:
 
 def any_market_open(markets: set[str] | None = None, now: datetime | None = None) -> bool:
     return any(market_status(m, now)["is_open"] for m in (markets or set(MARKET_TZ)))
+
+
+def seconds_to_next_session(market: str, now: datetime | None = None) -> float | None:
+    """休市时距离今天下一段交易开始还有多少秒；今天不再开盘（已收盘、周末）或正在交易时返回 None。不识别节假日。"""
+    tz = MARKET_TZ[market]
+    local = (now or datetime.now(tz)).astimezone(tz)
+    if local.weekday() >= 5:
+        return None
+    for start, end in _SESSIONS[market]:
+        begin = local.replace(hour=start.hour, minute=start.minute, second=0, microsecond=0)
+        if local < begin:
+            return (begin - local).total_seconds()
+        if local.time() < end:
+            return None
+    return None

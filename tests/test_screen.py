@@ -1,0 +1,487 @@
+"""选股：排行榜的解析和单位、整池翻页和缓存、每个内置策略、剔除项、自己搭条件的校验、两段式。不联网。"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from stockagent import screen
+from stockagent.data import http, service, tencent
+from stockagent.data.http import DataError
+from stockagent.data.service import Board, History
+from stockagent.markets import parse_symbol
+
+from .conftest import make_frame
+
+SAMPLES = json.loads((Path(__file__).parent / "rank_samples.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    service._cache.clear()
+    yield
+    service._cache.clear()
+
+
+# ------------------------------------------------------------ 解析和单位 ----
+
+def _parsed(market: str, key: str) -> dict[str, dict]:
+    rows = [tencent.parse_rank_row(market, r) for r in SAMPLES[key]["data"]["rank_list"]]
+    return {r["symbol"]: r for r in rows if r}
+
+
+def test_cn_rank_rows_use_the_same_units_as_quotes():
+    rows = _parsed("CN", "cn")
+    icbc = rows["601398.SH"]
+    # 和同一时间 qt.gtimg.cn 的行情逐项对过（见样本文件的说明）
+    assert icbc["volume"] == pytest.approx(314920600)                 # 手 -> 股
+    assert icbc["amount"] == pytest.approx(2854820000)                # 万元 -> 元
+    assert icbc["market_cap"] == pytest.approx(3236169000000)         # 亿 -> 元
+    assert icbc["float_market_cap"] == pytest.approx(2448079000000)
+    assert (icbc["pe_ttm"], icbc["pb"], icbc["turnover_pct"], icbc["volume_ratio"]) == (8.42, 0.81, 0.12, 0.67)
+    assert (icbc["chg_5d_pct"], icbc["chg_20d_pct"], icbc["chg_60d_pct"]) == (-1.63, 8.74, 12.53)
+    assert icbc["main_net_inflow"] == pytest.approx(-245855300)        # 万元 -> 元
+    assert icbc["main_net_inflow"] == pytest.approx(icbc["main_inflow"] - icbc["main_outflow"])
+    assert icbc["main_net_ratio_pct"] == pytest.approx(-245855300 / 2854820000 * 100)
+    assert icbc["board"] == "主板" and icbc["suspended"] is False and icbc["kind"] == "stock"
+    assert rows["300750.SZ"]["board"] == "创业板" and rows["688845.SH"]["board"] == "科创板"
+    assert rows["920319.BJ"]["board"] == "北交所"
+    assert rows["002717.SZ"]["suspended"] is True and rows["000877.SZ"]["suspended"] is True   # state = S
+    assert len(rows) == len(SAMPLES["cn"]["data"]["rank_list"])
+
+
+def test_hk_rank_rows_have_fewer_fields():
+    rows = _parsed("HK", "hk")
+    tencent_hk = rows["00700.HK"]
+    assert tencent_hk["volume"] == pytest.approx(13525378)             # 港股本来就是股
+    assert tencent_hk["amount"] == pytest.approx(4625110465)           # 港元
+    assert tencent_hk["market_cap"] == pytest.approx(31078.66e8)
+    assert tencent_hk["chg_60d_pct"] is None and tencent_hk["main_net_inflow"] is None
+    assert all(r["market"] == "HK" and r["board"] == "主板" for r in rows.values())
+    assert tencent.parse_rank_row("CN", SAMPLES["hk"]["data"]["rank_list"][0]) is None   # 市场对不上就不要
+    assert tencent.parse_rank_row("CN", {"code": "xx123"}) is None
+
+
+# ------------------------------------------------------------ 整池翻页 ----
+
+def _fake_board(rows: list[dict], page_cap: int = 200, fail: dict | None = None, shuffle_once: bool = False):
+    """按 board_code 翻页的假接口。fail: {offset: 失败次数}；shuffle_once：第一遍里有一页的内容和前一页重复。"""
+    calls = []
+    fail = dict(fail or {})
+    state = {"pass": 0}
+
+    def get_json(url, params=None, **kw):
+        off, count = int(params["offset"]), int(params["count"])
+        calls.append((params.get("board_code") or params.get("board_type"), off, count))
+        if count > page_cap:
+            return SAMPLES["count_too_large"]
+        if fail.get(off):
+            fail[off] -= 1
+            raise DataError("数据源 proxy.finance.qq.com 返回 HTTP 502")
+        page = rows[off:off + count]
+        if shuffle_once and off == count and state["pass"] == 0:
+            page = rows[:count]                     # 排名变了：第二页又拿到了第一页的内容
+            state["pass"] = 1
+        return {"code": 0, "msg": "ok", "data": {"rank_list": page, "offset": off, "total": len(rows)}}
+
+    return get_json, calls
+
+
+def _cn_rows(n: int) -> list[dict]:
+    template = SAMPLES["cn"]["data"]["rank_list"][0]
+    return [{**template, "code": f"sh60{i:04d}", "name": f"股票{i}"} for i in range(n)]
+
+
+def test_board_is_fetched_page_by_page_and_cached(monkeypatch):
+    get_json, calls = _fake_board(_cn_rows(450))
+    monkeypatch.setattr(http, "get_json", get_json)
+    snap = service.get_board("CN", "aStock")
+    assert len(snap.rows) == 450 and snap.total == 450 and snap.missing == 0
+    assert sorted(off for _, off, _ in calls) == [0, 200, 400]
+    assert {c for _, _, c in calls} == {200}
+    assert service.get_board("CN", "aStock") is snap and len(calls) == 3          # 缓存：不再请求
+
+
+def test_a_failed_page_is_retried_once_then_reported(monkeypatch):
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    get_json, calls = _fake_board(_cn_rows(450), fail={200: 1})
+    monkeypatch.setattr(http, "get_json", get_json)
+    assert len(service.get_board("CN", "aStock").rows) == 450
+    assert [off for _, off, _ in calls].count(200) == 2
+
+    service._cache.clear()
+    get_json, _ = _fake_board(_cn_rows(450), fail={400: 2})
+    monkeypatch.setattr(http, "get_json", get_json)
+    with pytest.raises(DataError, match="第 3 页失败.*没有用不完整的数据"):
+        service.get_board("CN", "aStock")
+
+
+def test_reordering_between_pages_is_refetched(monkeypatch):
+    get_json, calls = _fake_board(_cn_rows(450), shuffle_once=True)
+    monkeypatch.setattr(http, "get_json", get_json)
+    snap = service.get_board("CN", "aStock")
+    assert len(snap.rows) == 450 and snap.missing == 0
+    assert len(calls) == 6                                      # 第一遍少了 200 只，又整池取了一遍
+
+
+def test_a_shrunken_pool_is_not_taken_as_the_whole(monkeypatch):
+    # 港股多要就只给 20 只、总数也说成 20：靠"起码该有的只数"识别出来
+    monkeypatch.setattr(http, "get_json", lambda url, params=None, **kw: SAMPLES["hk_overflow"])
+    with pytest.raises(DataError, match="少于应有的 1500 只"):
+        service.get_board("HK", "main", min_total=1500)
+    monkeypatch.setattr(http, "get_json", lambda url, params=None, **kw: SAMPLES["count_too_large"])
+    with pytest.raises(DataError, match="count too large"):
+        tencent.rank_page("CN", "cyb", 0, 200, "marketValue")
+    with pytest.raises(DataError):
+        tencent.rank_page("US", "all", 0, 20, "marketValue")
+
+
+def test_hk_pages_are_twenty_rows(monkeypatch):
+    hk = SAMPLES["hk"]["data"]["rank_list"]
+    rows = [{**hk[i % len(hk)], "code": f"hk{i:05d}"} for i in range(45)]
+    get_json, calls = _fake_board(rows, page_cap=20)
+    monkeypatch.setattr(http, "get_json", get_json)
+    snap = service.get_board("HK", "main")
+    assert len(snap.rows) == 45 and {c for _, _, c in calls} == {20} and len(calls) == 3
+
+
+def test_index_members_come_from_the_index_board(monkeypatch):
+    seen = []
+
+    def get_json(url, params=None, **kw):
+        seen.append(dict(params))
+        return SAMPLES["index"]
+    monkeypatch.setattr(http, "get_json", get_json)
+    with pytest.raises(DataError, match="没有取全"):                    # 样本裁成了 6 只，但总数说是 50
+        service.get_index_members("sh000016", min_total=45)
+    service._cache.clear()
+    sample = {**SAMPLES["index"], "data": {**SAMPLES["index"]["data"], "total": 6}}
+    monkeypatch.setattr(http, "get_json", lambda url, params=None, **kw: sample)
+    members = service.get_index_members("sh000016")
+    assert len(members) == 6 and all(re.fullmatch(r"\d{6}\.(SH|SZ)", m) for m in members)
+    assert seen[0]["board_code"] == "sh000016" and seen[0]["sort_type"] == "price"
+
+
+def test_ttl_follows_the_trading_session(monkeypatch):
+    monkeypatch.setattr(service, "market_status", lambda m: {"is_open": True})
+    assert service._rank_ttl("CN") == 60 and service._rank_ttl("HK") == 180
+    monkeypatch.setattr(service, "market_status", lambda m: {"is_open": False})
+    monkeypatch.setattr(service, "seconds_to_next_session", lambda m: 300.0)
+    assert service._rank_ttl("CN") == 300                     # 午休：缓存到下午开盘
+    monkeypatch.setattr(service, "seconds_to_next_session", lambda m: None)
+    assert service._rank_ttl("CN") == 1800                    # 已收盘：半小时
+
+
+# ------------------------------------------------------------ 内置策略 ----
+
+def row(code: str, name: str = "", **kw) -> dict:
+    sym = parse_symbol(code)
+    base = dict(symbol=sym.canonical, name=name or code, market=sym.market, kind=sym.kind, suspended=False,
+                board="北交所" if sym.exchange == "BJ" else "主板", price=10.0, change=0.1, change_pct=1.0,
+                amplitude_pct=2.0, turnover_pct=1.0, volume_ratio=1.0, pe_ttm=20.0, pb=2.0, market_cap=200e8,
+                float_market_cap=150e8, speed_pct=0.0, chg_5d_pct=0.0, chg_10d_pct=0.0, chg_20d_pct=0.0,
+                chg_60d_pct=0.0, chg_ytd_pct=0.0, chg_52w_pct=0.0, volume=1e7, amount=2e8, main_net_inflow=0.0,
+                main_inflow=0.0, main_outflow=0.0, main_net_inflow_5d=0.0, main_net_ratio_pct=0.0)
+    if sym.market == "HK":
+        for k in ("chg_5d_pct", "chg_10d_pct", "chg_20d_pct", "chg_60d_pct", "chg_ytd_pct", "chg_52w_pct",
+                  "main_net_inflow", "main_inflow", "main_outflow", "main_net_inflow_5d", "main_net_ratio_pct"):
+            base[k] = None
+    base.update(kw)
+    return base
+
+
+@pytest.fixture
+def pool(monkeypatch):
+    """把股票池、指数成分、批量行情换成手工构造的。返回 set(rows, members=None, quotes=None)。"""
+    state = {"rows": [], "members": None, "quotes": {}, "quote_calls": []}
+
+    def get_board(market, board, min_total=1):
+        rows = [r for r in state["rows"] if r["market"] == market]
+        return Board(market, board, rows, len(rows), time.time(), False)
+
+    def get_index_members(board, min_total=1):
+        return list(state["members"])
+
+    def get_quotes(symbols):
+        state["quote_calls"].append(list(symbols))
+        out = []
+        for s in symbols:
+            s = str(s)
+            if s in state["quotes"]:
+                out.append(dict(state["quotes"][s], symbol=s))
+            elif s in ("000300.SH", "HSI.HK", "INX.US", "000016.SH"):
+                out.append({"symbol": s, "name": "基准", "price": 4000.0, "time": "2026-12-03T15:00:01+08:00"})
+            else:
+                out.append({"symbol": s, "error": "没有查到该代码的行情"})
+        return out
+
+    monkeypatch.setattr(screen.ds, "get_board", get_board)
+    monkeypatch.setattr(screen.ds, "get_index_members", get_index_members)
+    monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)
+
+    def setup(rows, members=None, quotes=None):
+        state.update(rows=rows, members=members, quotes=quotes or {})
+        return state
+    return setup
+
+
+def picked(result) -> list[str]:
+    return [i["name"] for i in result["items"]]
+
+
+def run(universe="a_all", **kw):
+    return screen.run(screen.ScreenRequest(universe, **kw))
+
+
+def test_value_preset(pool):
+    pool([row("600001", "便宜大盘", pe_ttm=8, pb=0.8, market_cap=3000e8),
+          row("600002", "亏损", pe_ttm=-5, pb=0.5, market_cap=500e8),
+          row("600003", "太小", pe_ttm=12, pb=1.2, market_cap=50e8),
+          row("600004", "刚好", pe_ttm=15, pb=1.5, market_cap=100e8),
+          row("600005", "市盈率高", pe_ttm=15.01, pb=1.0, market_cap=500e8),
+          row("600006", "市净率高", pe_ttm=10, pb=2.0, market_cap=500e8),
+          row("600007", "缺市净率", pe_ttm=9, pb=None, market_cap=500e8)])
+    r = run(preset="value")
+    assert picked(r) == ["便宜大盘", "刚好"]                           # 按市盈率从低到高
+    assert r["counts"]["matched"] == 2 and r["counts"]["scanned"] == 7
+    assert "市盈率(TTM) 大于 0 倍（排除亏损股）" in r["rules"] and "总市值 不低于 100 亿元" in r["rules"]
+    assert any("1 只缺少「市净率」" in n for n in r["notes"])
+    assert [c["key"] for c in r["columns"]] == ["pe_ttm", "pb", "market_cap", "chg_ytd_pct"]
+    assert r["items"][0]["values"]["market_cap"] == 300000000000 and r["items"][0]["currency"] == "CNY"
+    assert picked(run(preset="value", params={"cap_min_yi": 0})) == ["便宜大盘", "太小", "刚好"]
+
+
+def test_momentum_preset(pool):
+    pool([row("600001", "强", chg_60d_pct=40, chg_20d_pct=10, chg_5d_pct=3),
+          row("600002", "近月回落", chg_60d_pct=30, chg_20d_pct=-2, chg_5d_pct=1),
+          row("600003", "过热", chg_60d_pct=20, chg_20d_pct=5, chg_5d_pct=20),
+          row("600004", "刚够", chg_60d_pct=15, chg_20d_pct=0.1, chg_5d_pct=15),
+          row("600005", "不够", chg_60d_pct=14.9, chg_20d_pct=5, chg_5d_pct=1)])
+    assert picked(run(preset="momentum")) == ["强", "刚够"]
+
+
+def test_volume_surge_preset(pool):
+    pool([row("600001", "放量涨", change_pct=5, volume_ratio=3, turnover_pct=8),
+          row("600002", "放量更大", change_pct=2, volume_ratio=4, turnover_pct=3),
+          row("600003", "跌", change_pct=-1, volume_ratio=5, turnover_pct=8),
+          row("600004", "换手太高", change_pct=5, volume_ratio=5, turnover_pct=20),
+          row("600005", "没放量", change_pct=5, volume_ratio=1.5, turnover_pct=8)])
+    assert picked(run(preset="volume_surge")) == ["放量更大", "放量涨"]
+    with pytest.raises(screen.ScreenError, match="下限不能大于上限"):
+        run(preset="volume_surge", params={"turnover_min": 20, "turnover_max": 10})
+
+
+def test_oversold_and_reversal_presets(pool):
+    pool([row("600001", "超跌回升", chg_60d_pct=-40, chg_5d_pct=3, chg_20d_pct=-5, pe_ttm=10, volume_ratio=1.5),
+          row("600002", "还在跌", chg_60d_pct=-50, chg_5d_pct=-1, chg_20d_pct=-20, pe_ttm=10, volume_ratio=0.8),
+          row("600003", "亏损", chg_60d_pct=-45, chg_5d_pct=5, chg_20d_pct=-15, pe_ttm=-3, volume_ratio=0.6),
+          row("600004", "跌得少", chg_60d_pct=-20, chg_5d_pct=5, chg_20d_pct=-12, pe_ttm=10, volume_ratio=1.2)])
+    assert picked(run(preset="oversold")) == ["超跌回升"]
+    assert picked(run(preset="reversal")) == ["还在跌", "亏损"]            # 缩量、近 20 日跌得多，按跌幅从大到小
+
+
+def test_money_flow_and_small_cap_presets(pool):
+    pool([row("600001", "大单买", main_net_ratio_pct=15, change_pct=2, amount=3e8, float_market_cap=30e8, pe_ttm=30),
+          row("600002", "成交太少", main_net_ratio_pct=30, change_pct=2, amount=0.5e8, float_market_cap=10e8, pe_ttm=8),
+          row("600003", "下跌", main_net_ratio_pct=20, change_pct=-1, amount=3e8, float_market_cap=20e8, pe_ttm=-2),
+          row("600004", "大盘", main_net_ratio_pct=5, change_pct=1, amount=9e8, float_market_cap=900e8, pe_ttm=10)])
+    assert picked(run(preset="money_flow")) == ["大单买"]
+    assert picked(run(preset="small_cap")) == ["成交太少", "大单买"]          # 亏损的剔除，按流通市值从小到大
+
+
+def test_near_high_checks_52w_high_for_the_head_of_the_first_stage(pool, monkeypatch):
+    monkeypatch.setattr(screen, "QUOTE_LIMIT", 2)
+    state = pool([row("600001", "一年涨最多", chg_52w_pct=80, chg_60d_pct=10, price=19.5),
+                  row("600002", "第二", chg_52w_pct=60, chg_60d_pct=10, price=15.0),
+                  row("600003", "第三", chg_52w_pct=50, chg_60d_pct=10, price=10.0),
+                  row("600004", "近季度跌", chg_52w_pct=90, chg_60d_pct=-1, price=10.0)],
+                 quotes={"600001.SH": {"high_52w": 20.0, "low_52w": 10.0},
+                         "600002.SH": {"high_52w": 20.0, "low_52w": 10.0},
+                         "600003.SH": {"high_52w": 10.0, "low_52w": 5.0}})
+    r = run(preset="near_high")
+    assert picked(r) == ["一年涨最多"]                       # 离最高价 2.5%；"第二"离 25%；"第三"排在第三，没有查
+    assert state["quote_calls"][0] == ["600001.SH", "600002.SH"]
+    assert r["items"][0]["values"]["pct_from_high_52w"] == -2.5
+    assert r["counts"]["checked_quotes"] == 2 and r["counts"]["matched_first_stage"] == 3
+    assert any("只查了按「近52周涨跌幅」从高到低排的前 2 只" in n for n in r["notes"])
+
+
+# ------------------------------------------------------------ 剔除项和池 ----
+
+def test_default_exclusions_and_turning_them_off(pool):
+    pool([row("600001", "正常"), row("600002", "*ST某某"), row("600003", "某某退"), row("600004", "停牌", suspended=True),
+          row("688001", "C新股"), row("920001", "北交所股"), row("300001", "N新股")])
+    r = run(conditions=[{"field": "price", "op": ">", "value": 0}])
+    assert picked(r) == ["正常"]
+    assert r["counts"]["excluded"] == {"st": 2, "suspended": 1, "new": 2, "bj": 1}
+    assert "剔除：ST / *ST 和退市整理、停牌、上市头几天的新股、北交所" in r["rules"]
+    everything = run(conditions=[{"field": "price", "op": ">", "value": 0}], exclude=[])
+    assert len(everything["items"]) == 7 and not any(x.startswith("剔除") for x in everything["rules"])
+    assert len(run(conditions=[{"field": "price", "op": ">", "value": 0}], exclude=["st"])["items"]) == 5
+
+
+def test_before_the_open_zero_volume_is_not_taken_as_suspended(pool):
+    pool([row(f"60000{i}", f"股{i}", suspended=True) for i in range(1, 5)] + [row("600009", "股9")])
+    r = run(conditions=[{"field": "price", "op": ">", "value": 0}])
+    assert len(r["items"]) == 5 and any("没有按停牌剔除" in n for n in r["notes"])
+
+
+def test_index_and_segment_pools(pool):
+    rows = [row("600001", "成分A"), row("600002", "成分B"), row("600003", "非成分"),
+            row("688001", "科创", board="科创板"), row("300001", "创业", board="创业板")]
+    pool(rows, members=["600001.SH", "600002.SH", "600099.SH"])
+    r = run("hs300", conditions=[{"field": "price", "op": ">", "value": 0}])
+    assert sorted(picked(r)) == ["成分A", "成分B"] and r["universe"]["size"] == 3
+    assert any("1 只在全部 A 股的快照里没有找到" in n for n in r["notes"])
+    assert r["benchmarks"]["CN"]["symbol"] == "000300.SH" and r["as_of"] == "2026-12-03T15:00:01+08:00"
+    assert picked(run("star", conditions=[{"field": "price", "op": ">", "value": 0}])) == ["科创"]
+    assert picked(run("chinext", conditions=[{"field": "price", "op": ">", "value": 0}])) == ["创业"]
+
+
+def test_hk_pool_has_no_n_day_changes(pool):
+    pool([row("00700", "腾讯控股", pe_ttm=11, pb=2.2, market_cap=31000e8), row("00005", "汇丰", pe_ttm=9, pb=1.0, market_cap=20000e8)])
+    r = run("hk_main", preset="value", params={"pb_max": 1.5})
+    assert picked(r) == ["汇丰"] and "总市值 不低于 100 亿港元" in r["rules"] and r["items"][0]["currency"] == "HKD"
+    with pytest.raises(screen.ScreenError, match="趋势动量.*可以用在"):
+        run("hk_main", preset="momentum")
+    with pytest.raises(screen.ScreenError, match="港股主板没有「近60日涨跌幅」"):
+        run("hk_main", conditions=[{"field": "chg_60d_pct", "op": ">", "value": 0}])
+
+
+def test_watchlist_pool_uses_quotes(pool):
+    state = pool([], quotes={"600519.SH": {"name": "贵州茅台", "market": "CN", "kind": "stock", "price": 1485.0,
+                                           "pe_ttm": 20.0, "pb": 7.0, "market_cap": 18000e8, "volume": 1e6,
+                                           "volume_ratio": 1.2, "high_52w": 1600.0, "low_52w": 1300.0},
+                             "00700.HK": {"name": "腾讯控股", "market": "HK", "kind": "stock", "price": 341.8,
+                                          "pe_ttm": 11.3, "pb": 2.2, "market_cap": 31000e8, "volume": 1e7,
+                                          "high_52w": 350.0, "low_52w": 250.0}})
+    watch = [{"symbol": "000300.SH", "kind": "index"}, {"symbol": "600519.SH", "kind": "stock"},
+             {"symbol": "00700.HK", "kind": "stock"}, {"symbol": "AAPL.US", "kind": "stock"}]
+    r = screen.run(screen.ScreenRequest("watchlist", conditions=[{"field": "pct_from_high_52w", "op": ">=", "value": -5}]),
+                   watch)
+    assert picked(r) == ["腾讯控股"] and r["universe"]["size"] == 3
+    assert any("1 个指数" in n for n in r["notes"]) and any("1 只没有取到行情：AAPL.US" in n for n in r["notes"])
+    assert set(r["benchmarks"]) == {"CN", "HK"}
+    vr = screen.run(screen.ScreenRequest("watchlist", conditions=[{"field": "volume_ratio", "op": ">", "value": 1}]), watch)
+    assert picked(vr) == ["贵州茅台"] and any("1 只缺少「量比」" in n for n in vr["notes"])   # 港股行情里没有量比
+    assert state["quote_calls"][0] == ["600519.SH", "00700.HK", "AAPL.US"]
+    with pytest.raises(screen.ScreenError, match="没有可以参加选股的股票"):
+        screen.run(screen.ScreenRequest("watchlist", preset="value"), [{"symbol": "000300.SH", "kind": "index"}])
+
+
+# ------------------------------------------------------------ 自己搭条件 ----
+
+@pytest.mark.parametrize("kw,msg", [
+    ({"conditions": [{"field": "nope", "op": ">", "value": 1}]}, "字段 'nope' 不认识"),
+    ({"conditions": [{"field": "pe_ttm", "op": "=>", "value": 1}]}, "比较符"),
+    ({"conditions": [{"field": "pe_ttm", "op": "<", "value": "abc"}]}, "应为数字"),
+    ({"conditions": [{"field": "pe_ttm", "op": "<", "value": float("nan")}]}, "不是有效数字"),
+    ({"conditions": [{"field": "pe_ttm", "op": "<", "value": True}]}, "应为数字"),
+    ({"conditions": [{"field": "pe_ttm", "op": "between", "value": [15, 0]}]}, "下限大于上限"),
+    ({"conditions": [{"field": "pe_ttm", "op": "between", "value": 3}]}, r"\[下限, 上限\]"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}] * 11}, "最多 10 个"),
+    ({"conditions": []}, "至少要有一个条件"),
+    ({"conditions": "pe<10"}, "条件列表"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "sort": {"field": "x"}}, "排序字段"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "sort": {"field": "pb", "direction": "up"}}, "排序方向"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "params": {"pe_max": 3}}, "params 只用于"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "limit": 0}, "limit"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "limit": 1000}, "limit"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "exclude": ["vip"]}, "exclude"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "tech": "close + 1"}, "技术条件有误"),
+    ({"conditions": [{"field": "pe_ttm", "op": ">", "value": 0}], "tech": "__import__('os')"}, "技术条件有误"),
+    ({"preset": "value", "conditions": [{"field": "pe_ttm", "op": ">", "value": 0}]}, "只能给一个"),
+    ({}, "只能给一个"),
+    ({"preset": "nope"}, "没有名为 'nope' 的选股策略"),
+    ({"preset": "value", "params": {"pe_max": 1000}}, "应在 1 ~ 100 之间"),
+    ({"preset": "value", "params": {"zz": 1}}, "没有参数"),
+    ({"preset": "value", "sort": {"field": "pb"}}, "排序是规则的一部分"),
+])
+def test_bad_requests_are_rejected_with_clear_messages(pool, kw, msg):
+    pool([row("600001")])
+    with pytest.raises(screen.ScreenError, match=msg):
+        run(**kw)
+
+
+def test_unknown_universe(pool):
+    with pytest.raises(screen.ScreenError, match="没有名为 'mars' 的股票池"):
+        run("mars", preset="value")
+
+
+def test_custom_conditions_between_is_inclusive_and_sort_puts_missing_last(pool):
+    pool([row("600001", "下限", pe_ttm=10, pb=1.0), row("600002", "上限", pe_ttm=20, pb=3.0),
+          row("600003", "外面", pe_ttm=20.01, pb=2.0), row("600004", "缺排序值", pe_ttm=15, pb=None)])
+    r = run(conditions=[{"field": "pe_ttm", "op": "between", "value": [10, 20]}], sort={"field": "pb", "direction": "asc"},
+            limit=2)
+    assert picked(r) == ["下限", "上限"] and r["counts"]["matched"] == 3 and r["counts"]["shown"] == 2
+    assert r["rules"][-2:] == ["市盈率(TTM) 在 10 倍 ~ 20 倍 之间", "按「市净率」从低到高排，取前 2 只"]
+    assert r["preset"] is None and r["title"] == "全部 A 股 · 自定义条件" and r["limitations"]
+
+
+def test_tech_condition_checks_only_the_head_on_complete_bars(pool, monkeypatch):
+    monkeypatch.setattr(screen, "TECH_LIMIT", 2)
+    pool([row("600001", "甲", market_cap=300e8), row("600002", "乙", market_cap=200e8), row("600003", "丙", market_cap=100e8)])
+    rising = make_frame(np.linspace(10, 20, 80))
+    falling = make_frame(np.linspace(20, 10, 80))
+    frames = {"600001.SH": rising, "600002.SH": falling, "600003.SH": rising}
+    asked = []
+
+    def get_history(sym, start=None, end=None, warmup_days=0):
+        asked.append((sym.canonical, warmup_days))
+        return History(sym, frames[sym.canonical], "total_return", "", [])
+    monkeypatch.setattr(screen.ds, "get_history", get_history)
+    monkeypatch.setattr(screen.ds, "complete_bars", lambda df, market, now=None: (df.iloc[:-1], True))
+    r = run(conditions=[{"field": "price", "op": ">", "value": 0}], tech="close > ma(close, 20)")
+    assert picked(r) == ["甲"] and [a for a, _ in asked] == ["600001.SH", "600002.SH"]
+    assert asked[0][1] == 65                                    # 预热：最大周期 20 × 3 + 5
+    assert r["counts"]["checked_tech"] == {"checked": 2, "passed": 1, "failed": 0}
+    assert r["items"][0]["tech_as_of"] == rising["date"].iloc[-2].strftime("%Y-%m-%d")      # 盘中：用上一根
+    assert any("只检查了排在前面的 2 只" in n for n in r["notes"]) and any("上一个交易日收盘" in n for n in r["notes"])
+    assert "技术条件（按最近一根完整的日 K）：close > ma(close, 20)" in r["rules"]
+
+
+def test_complete_bars_drops_only_an_unfinished_today():
+    from datetime import datetime
+    from stockagent.markets import CN_TZ
+    df = make_frame([1, 2, 3], start="2026-12-01")              # 12-01、12-02、12-03
+    during = datetime(2026, 12, 3, 10, 0, tzinfo=CN_TZ)
+    lunch = datetime(2026, 12, 3, 12, 0, tzinfo=CN_TZ)
+    after = datetime(2026, 12, 3, 15, 30, tzinfo=CN_TZ)
+    next_morning = datetime(2026, 12, 4, 9, 0, tzinfo=CN_TZ)
+    assert len(service.complete_bars(df, "CN", during)[0]) == 2 and service.complete_bars(df, "CN", during)[1]
+    assert len(service.complete_bars(df, "CN", lunch)[0]) == 2
+    kept, dropped = service.complete_bars(df, "CN", after)
+    assert len(kept) == 3 and dropped is False
+    assert len(service.complete_bars(df, "CN", next_morning)[0]) == 3
+
+
+# ------------------------------------------------------------ 说明文字 ----
+
+def test_meta_describes_everything_without_advice_words():
+    m = screen.meta()
+    assert [u["id"] for u in m["universes"]] == ["hs300", "zz500", "zz1000", "sz50", "cyb_index", "kc50", "a_all",
+                                                  "star", "chinext", "hk_main", "watchlist"]
+    assert len(m["presets"]) == 8 and all(p["limitations"] and p["logic"] and p["params"] for p in m["presets"])
+    assert {f["key"] for f in m["fields"]} >= {"pe_ttm", "pb", "chg_60d_pct", "main_net_ratio_pct", "pct_from_high_52w"}
+    hk = next(u for u in m["universes"] if u["id"] == "hk_main")
+    assert "momentum" not in hk["presets"] and "chg_60d_pct" not in hk["fields"] and "value" in hk["presets"]
+    assert m["disclaimer"] and "纪律" in m["disclaimer"]
+    text = json.dumps(m, ensure_ascii=False)
+    for word in ("推荐", "建议买入", "目标价", "必涨", "稳赚"):
+        assert word not in text
+    reversal = next(p for p in m["presets"] if p["id"] == "reversal")
+    assert "留出期" in "".join(reversal["limitations"]) and "不显著" in "".join(reversal["limitations"])
+    for pid in ("momentum", "volume_surge"):
+        lim = "".join(next(p for p in m["presets"] if p["id"] == pid)["limitations"])
+        assert "这个项目自己的检验" in lim and "t −" in lim
+    value = next(p for p in m["presets"] if p["id"] == "value")
+    assert value["plans"]["CN"]["conditions"][0] == {"field": "pe_ttm", "op": ">", "value": 0}
+    assert value["plans"]["HK"]["rules"][-1] == "按「市盈率(TTM)」从低到高排" and set(value["plans"]) == {"CN", "HK", "MIXED"}
+    near = next(p for p in m["presets"] if p["id"] == "near_high")["plans"]
+    assert any("近60日" in r for r in near["CN"]["rules"]) and not any("近60日" in r for r in near["HK"]["rules"])

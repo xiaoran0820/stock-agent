@@ -19,6 +19,8 @@ SEARCH_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/smartbox/search"
 SEARCH_URL_LEGACY = "https://smartbox.gtimg.cn/s3/"
 NEWS_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/news/info/search"
 MINUTE_URL = "https://web.ifzq.gtimg.cn/appstock/app/minute/query"
+RANK_URL = {"CN": "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList",
+            "HK": "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hk/getList"}
 
 RAW_PAGE = 2000      # 未复权接口单页上限
 QFQ_PAGE = {"CN": 800, "HK": 640, "US": 800}
@@ -403,3 +405,96 @@ def minute_series(sym: Symbol) -> dict:
         except ValueError:
             continue
     return {"date": day, "points": points}
+
+
+# ---------------------------------------------------------------- 排行榜 ----
+# 腾讯网页版行情中心用的排行榜接口，没有公开文档，下面是 2026-12-03 实测出来的规矩：
+# - A 股：getBoardRankList?board_code=aStock（全部 A 股）/ kcb / cyb / 指数代码（sh000300 等，返回成分股）。
+#   aStock 一页最多 200 只；cyb 一页超过 50 就报 "count too large"（所以创业板、科创板从 aStock 里按类型挑）。
+#   指数代码只返回 10 个基本字段（没有估值、近 N 日涨跌、资金流向），只能用来取成分股名单。
+#   sort_type 用 marketValue（全部 A 股）或 price（指数）：翻页期间排名变动小，不容易漏或重。
+# - 港股：getList?board_type=main，一页最多 20 只；要得更多时只给 20 只、total 也变成 20（不报错）。
+# - 美股：getList 的路径存在，试过的 board_type 都返回空，不支持。
+# 单位（拿同一只股票的 qt.gtimg.cn 行情逐项核对过）：A 股成交量是手、成交额和主力资金是万元；
+# 港股成交量是股、成交额是港元；市值都是亿。近 N 日、年初至今、52 周涨跌幅是含分红的复权口径，
+# 结束于最新价（盘中就是现价）。
+RANK_PAGE = {"CN": 200, "HK": 20}
+RANK_FIELDS = {
+    # 接口字段: (内部名, 乘数)
+    "zxj": ("price", 1.0), "zd": ("change", 1.0), "zdf": ("change_pct", 1.0), "zf": ("amplitude_pct", 1.0),
+    "hsl": ("turnover_pct", 1.0), "lb": ("volume_ratio", 1.0), "pe_ttm": ("pe_ttm", 1.0), "pn": ("pb", 1.0),
+    "zsz": ("market_cap", 1e8), "ltsz": ("float_market_cap", 1e8), "speed": ("speed_pct", 1.0),
+    "zdf_d5": ("chg_5d_pct", 1.0), "zdf_d10": ("chg_10d_pct", 1.0), "zdf_d20": ("chg_20d_pct", 1.0),
+    "zdf_d60": ("chg_60d_pct", 1.0), "zdf_y": ("chg_ytd_pct", 1.0), "zdf_w52": ("chg_52w_pct", 1.0),
+}
+_CN_MONEY = {"turnover": "amount", "zljlr": "main_net_inflow", "zllr": "main_inflow", "zllc": "main_outflow"}
+_CN_BOARD = {"GP-A": "主板", "GP-A-CYB": "创业板", "GP-A-KCB": "科创板"}
+
+
+def rank_page(market: str, board: str, offset: int, count: int, sort: str) -> tuple[list[dict], int]:
+    """排行榜的一页，返回 (原始行, 接口说的总数)。接口报错或格式不对时抛 DataError，不自动重试。"""
+    if market == "CN":
+        params = {"_appver": "11.17.0", "board_code": board}
+    elif market == "HK":
+        params = {"board_type": board}
+    else:
+        raise DataError(f"{market} 没有排行榜接口")
+    params.update({"sort_type": sort, "direct": "down", "offset": offset, "count": count})
+    data = http.get_json(RANK_URL[market], params=params, timeout=8, retries=0)
+    if not isinstance(data, dict) or data.get("code") not in (0, "0"):
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise DataError(f"腾讯排行榜接口返回错误：{str(msg)[:80] or '格式不对'}")
+    payload = data.get("data")
+    if not isinstance(payload, dict) or not isinstance(payload.get("rank_list"), list):
+        raise DataError("腾讯排行榜接口返回的格式不对")
+    try:
+        total = int(payload.get("total") or 0)
+    except (TypeError, ValueError):
+        raise DataError("腾讯排行榜接口返回的总数不对") from None
+    return [r for r in payload["rank_list"] if isinstance(r, dict)], total
+
+
+def _rank_num(row: dict, key: str) -> float | None:
+    v = row.get(key)
+    if v in (None, "", "-", "--"):
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if x == x and abs(x) != float("inf") else None
+
+
+def parse_rank_row(market: str, row: dict) -> dict | None:
+    """排行榜的一行 -> 统一字段（金额：元，成交量：股，百分比：百分数）。认不出代码的返回 None。"""
+    try:
+        sym = from_tencent(str(row.get("code") or ""))
+    except SymbolError:
+        return None
+    if sym.market != market:
+        return None
+    out: dict = {"symbol": sym.canonical, "name": str(row.get("name") or "").strip(), "market": market,
+                 "kind": sym.kind, "suspended": str(row.get("state") or "").upper() == "S"}
+    for src, (key, mult) in RANK_FIELDS.items():
+        v = _rank_num(row, src)
+        out[key] = v * mult if v is not None else None
+    vol = _rank_num(row, "volume")
+    if market == "CN":
+        out["volume"] = vol * 100 if vol is not None else None              # 手 -> 股
+        for src, key in _CN_MONEY.items():
+            v = _rank_num(row, src)
+            out[key] = v * 1e4 if v is not None else None                    # 万元 -> 元
+        in5, out5 = _rank_num(row, "zllr_d5"), _rank_num(row, "zllc_d5")
+        out["main_net_inflow_5d"] = (in5 - out5) * 1e4 if in5 is not None and out5 is not None else None
+        amount, net = out.get("amount"), out.get("main_net_inflow")
+        out["main_net_ratio_pct"] = net / amount * 100 if amount and net is not None else None
+        out["board"] = "北交所" if sym.exchange == "BJ" else _CN_BOARD.get(str(row.get("stock_type") or ""), "主板")
+    else:
+        out["volume"] = vol
+        out["amount"] = _rank_num(row, "turnover")
+        out.update(dict.fromkeys(("main_net_inflow", "main_inflow", "main_outflow", "main_net_inflow_5d",
+                                  "main_net_ratio_pct")))      # 港股的排行榜没有资金流向
+        out["board"] = "主板"
+    if out.get("volume") == 0:
+        out["suspended"] = True                       # 没有成交量：停牌，或者当天一笔都没成交
+    return out

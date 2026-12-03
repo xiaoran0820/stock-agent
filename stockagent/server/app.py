@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from .. import indicators as ind
+from .. import screen as screen_mod
 from ..aiprofile import MAX_KEY, MAX_MODEL, MAX_URL, ProfileError, ProfileStore, build_profile, presets_public
 from ..backtest import rl, runner
 from ..backtest.expr import DOC as EXPR_DOC
@@ -41,6 +42,11 @@ PYDANTIC_V1 = PYDANTIC_VERSION.startswith("1.")
 def list_field(limit: int):
     """列表的长度上限：pydantic 2 叫 max_length，pydantic 1 叫 max_items。"""
     return Field(max_items=limit) if PYDANTIC_V1 else Field(max_length=limit)
+
+
+def opt_list_field(limit: int):
+    """可以不填的列表，带长度上限（只防过大的请求；具体的条数限制和提示在各自的模块里）。"""
+    return Field(default=None, max_items=limit) if PYDANTIC_V1 else Field(default=None, max_length=limit)
 
 
 def dump(model: BaseModel, **options) -> dict:
@@ -127,6 +133,18 @@ class RLBody(BaseModel):
     commission_rate_pct: float | None = None
 
 
+class ScreenBody(BaseModel):
+    universe: str = Field(max_length=20)
+    preset: str | None = Field(default=None, max_length=30)
+    params: dict | None = None
+    conditions: list[dict] | None = opt_list_field(30)
+    tech: str | None = Field(default=None, max_length=600)
+    sort: dict | None = None
+    limit: int = screen_mod.DEFAULT_LIMIT
+    exclude: list[str] | None = opt_list_field(10)
+    save: bool = True
+
+
 class OptimizeBody(CommonBody):
     symbol: str = Field(max_length=40)
     strategy: str = Field(max_length=40)
@@ -135,6 +153,9 @@ class OptimizeBody(CommonBody):
     objective: str = "sharpe"
     train_ratio: float = 0.7
     top_n: int = 5
+
+
+FEATURES = ["screen"]
 
 
 def create_app(settings: Settings | None = None, brain: Brain | None = None, warm: bool = False) -> FastAPI:
@@ -181,6 +202,10 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
     async def _backtest_error(request: Request, exc: runner.BacktestError):
         return JSONResponse({"error": str(exc)}, status_code=400)
 
+    @app.exception_handler(screen_mod.ScreenError)
+    async def _screen_error(request: Request, exc: screen_mod.ScreenError):
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
     @app.exception_handler(ChatError)
     async def _chat_error(request: Request, exc: ChatError):
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
@@ -202,6 +227,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         if authed:
             out["agent"] = agent_status(settings, profiles)
             out["session_budget_usd"] = settings.session_budget_usd
+            out["features"] = FEATURES          # 页面据此决定显示哪些新功能（iPhone 版搬完之前没有）
         return out
 
     @app.post("/api/login")
@@ -382,6 +408,16 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         result = rl.run(rl.RLSpec(**dump(body, exclude_none=True)))
         aid = store.save_artifact("rl", f"{result['name']} {result['label']}", result)
         return {"id": aid, **result}
+
+    # -------------------------------------------------------------- 选股 ----
+    @app.get("/api/screen/meta")
+    def screen_meta():
+        return screen_mod.meta()
+
+    @app.post("/api/screen")
+    def screen_run(body: ScreenBody):
+        req = screen_mod.ScreenRequest(**{k: v for k, v in dump(body).items() if k != "save"})
+        return screen_mod.run(req, store.watchlist())
 
     @app.get("/api/artifacts")
     def artifacts(kind: str | None = Query(None, max_length=20), limit: int = Query(30, ge=1, le=100)):
