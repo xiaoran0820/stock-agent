@@ -74,9 +74,23 @@ Python 那边还在改（strategy 会话在做第 3~6 步和修 bug），所以�
 - **翻过页的股票池整池都录**（`SyntheticSource.whole_boards`）：Python 版翻页时 `pool.map` 4 页一起取，某页出错后排队的页被取消、已经开始的照样取完，取过哪几页看线程先后，只录取过的页每次生成的素材都不一样。代价是 Swift 在同一个池里多取了 Python 没取的页时，"没录到的请求"那项比较看不出来。Swift 的 `DataService.rankAll` 行为和 Python 一样（R4 说的"全部取完"复查时没复现）。
 - **自选股几个市场都有时的 `as_of`**：Python 版 `_benchmarks` 遍历 set，取哪个基准的时间看 `PYTHONHASHSEED`；Swift 版按 A 股、港股、美股的顺序。素材里同时查几个基准的批量行情把港股、美股基准的时间留空，并按各种顺序都录一份；盘中的场景里前面的步骤不能先把单个基准的行情缓存下来（所以 `open/watchlist` 单独一个场景）。
 - **请求参数照 pydantic 2 校验**（`API/Params.swift`）：整数字符串（前后空白含 Unicode 空白、正负号、数字之间单个下划线、`.0` 结尾）、布尔值（不分大小写的 true/false/yes/no/on/off/t/f/y/n/1/0，数字 0 和 1）、列表超长只报字段名、元素不对报下标，和 FastAPI 的 422 一样。只在离谱的输入上不同：超过 Int64 的整数 Swift 回 422，Python 能读，再按范围回 400。
-- **选股记录还没搬**：`POST /api/screen` 的 `save` 只校验不存；`/api/screen/runs` 四个接口在 `KanpanAPI.pending` 里，回 501「iPhone 版还没做好这项功能（选股记录）」。`features` 是 `["screen", "signals"]`（和 Python 的 `FEATURES` 一样），网页按它显示选股和信号。工作区里改到一半的网页（`stockagent/web/js/api.js`、`screening.js`）会调 `/api/screen/runs`：第二阶段搬完之前重新编译 App，选股记录那部分会收到 501。
-- **第二阶段重新生成素材时**：Python 的选股结果后来加了随机的 `id`（选股记录，`6b07a13`）和 `limit`（R5），`normalize_run` 要把 `id` 换成占位，不然每次都对不上。
-- **自定义条件的表达式写错**：d58e547 的 `GET /api/signals?strategy=custom` 漏成 500「服务内部出错」，Swift 回 400 并说明哪里错（和回测一样，`ScreenTests.testCustomSignalWithBadExpressionIsABadRequest`），没放进对照素材。Python 修了以后可以放进去。
+- **选股记录**：第一阶段没搬，`/api/screen/runs` 四个接口回 501。第二阶段搬完了，`KanpanAPI.pending` 清空；`features` 仍是 `["screen", "signals"]`（和 Python 的 `FEATURES` 一样）。
+- **重新生成素材时换掉选股结果里随机的 `id`**：第二阶段做了，见下面第二阶段的第一条。
+- **自定义条件的表达式写错**：d58e547 的 `GET /api/signals?strategy=custom` 漏成 500「服务内部出错」，Swift 回 400 并说明哪里错（`ScreenTests.testCustomSignalWithBadExpressionIsABadRequest`）。R6（`70e02d5`）以后 Python 也回 400，第二阶段放进了对照素材（`closed/signals_errors`）。
+
+第二阶段（选股记录、助手的两个工具、自有策略、Python 修的 bug）留下的：
+
+- **选股记录的编号、时间按结构换成占位**（`ios/fixtures.py` 的 `normalize_run`，`ScreenParityTests.normalize` 照做）：`type` 是 screen / screen_track / backtest 的字典，或者同时带 `created_at` 和 `universe` 的（记录列表的项），字符串的 `id` 换成 `"<id>"`、数字的 `created_at` 换成 0；任何地方的 `run_id` 换成 `"<id>"`。场景里的 `{last_id}` 换成上一个带 `id` 的返回里的编号（和 `Stage2ParityTests` 一样）。
+- **事后跟踪拿手工记录直接算**（`track` 组，`TRACK_RECORDS` 4 条）：记录要在几个月以前才有除权和可比的涨跌，走接口造不出来。除权核对要取几根按"今天"算：Python 把 `tencent.date.today()` 冻结成录制时刻的本机日期，Swift 用 `Day.today(clock(), TimeZone.current)`。录制时刻是 UTC 12:13，本机时区在 UTC−12 到 +11 之间都是 2026-12-01；在 UTC+12 及以东的机器上（比如新西兰）"今天"是第二天，取的根数和素材里的不一样，`check` 和这组 Swift 测试都会对不上。除权核对那一页（`kline/kline?param=<代码>,day,,,<根数>`）由录到的 2000 根那页切最后几根（`KlineSlicer`）。
+- **科创板、ETF 的素材是合成的**（`rules` 组）：`sh688981` 用阶段 1 茅台的行情、K 线、分时改代码（成交量按股，不乘 100）；三只 ETF 用 510300 的改——`sz159915` 行情里的涨停价是昨收 × 1.2，`sz159919` 是 × 1.1，`sh588000` 取不到行情（按代码算 20%）。2026-10-21 涨 12%（开盘 = 收盘 = 最高），10-22 开盘跌 13%、收盘跌 14%。从 10-21 起买入持有：10% 的那只当天涨停买不进、第二天开盘买，20% 的两只当天买进。带 10% 移动止损的三条都在 10-22 按开盘价卖出：引擎只把"一字跌停"（最高 = 最低，收在跌停）当成卖不出，两边一样；10% 的 ETF 开盘跌 13% 现实里不会有，只为让两边走同一条路。
+- **午休的素材**（`lunch` 组，2026-12-01 12:00 北京时间）：R8 的"今天的数据还没定下来……之后还会变"午休时也要出现，排行榜池和自选股池各一个场景。
+- **A7 的三个场景用离线的合成行情**（`offline_frame`）：网格回测分别带止损、移动止损、止盈，都在加仓那天触发（比如止损那条 2024-08-06 加仓 300 股、当天止损卖出能卖的 1500 股，当天买的 300 股 08-07 开盘卖）。
+- **已知的分歧，没放进对照**：
+  - 表达式里两个几百位的整数相除：Python 精确算出 1.0，Swift 报"表达式里的数字太大，算不了"（`Scalar.big` 只表示"大到算不了"，不做大整数运算）。表达式有 600 字符的上限，对照里每条只放一个 310 位的数。
+  - 请求体里原样写一个 400 位的整数参数：Swift 读成无穷大，回 400"参数 … 不是有效数字"；Python 回 400，说类型不对。都是 400，文字不同；`BigNumberTests.testHugeStrategyParamsAreReadable400s` 只核对 Swift 这边（还有 `1e999`、`"inf"`，都不发请求）。
+  - 第一阶段写的"超过 Int64 的整数 Swift 回 422"仍然成立。
+- **不搬的**：演示模式的两条脚本（`081cb19`）——Swift 版没有演示大脑；三个自有策略的评估脚本（`ee092ed`、`b7c7f38`，`backtest/strategy_eval.py`）是离线工具，网页和助手不调用。
+- **`ios/compare_live.py` 没有选股、信号、选股记录这几个接口**：这次的联网对照用的是临时脚本（见第 6 节）。
 
 ## 6. 完成情况
 
@@ -101,3 +115,37 @@ Python 那边还在改（strategy 会话在做第 3~6 步和修 bug），所以�
 - 第二阶段做完之前，对着工作区（HEAD）跑 `tests/test_ios_fixtures.py`、`tests/test_ios_shared_data.py` 会失败，是预期的：2026-12-03 跑过，stage2、backtest、screen、tools 的期望结果和 `recorded/screen.json` 对不上，`shared.json` 过期。
 - 没走真实网络：排行榜整池是合成的，K 线和个股行情是阶段 1 录的。第 1 节第 6 条（`kanpan-serve` 起服务，和 Python 版同一时刻对一遍）没做，留到第二阶段一起做。
 - 没在模拟器、真机上跑。
+
+**第二阶段：做完了**（2026-12-04，audit 会话）。对照的 Python 提交是 `b7a3b98`（R6~R8 和断网保护之后；到 `37bc9ef` 为止后端和测试没再变）；对照素材和 `shared.json` 在 `git archive c19e203` 解出的干净副本上生成。Swift 的改动、对照素材和测试都在提交 `f46de0a`。
+
+| 项 | Python 提交 | Swift 改在哪 | 对照 / 测试 |
+|---|---|---|---|
+| 选股记录和事后跟踪（含 R3 的除权核对、R5 的去重） | `6b07a13` | `Store.swift`（`screen_runs` 表、上限 500、同一天同样的选股只留一条）、新文件 `Screen/ScreenTrack.swift`、`Tencent.corporateActions`、`DataService.corporateActions`、`ScreenRoutes.swift`；`KanpanAPI.pending` 清空 | 场景 `closed/runs`（21 步：存、取、跟踪、去重、`limit`、`save=false`、删除、404 和 400）；`track` 组 4 条记录；去重键 3 条 |
+| 助手的两个工具、提示词 | `081cb19` | `AI/Tools.swift`；提示词在 `shared.json` | `closed` 组直接调 21 次工具（参数校验、自选股、金额按亿元）；工具调用的说明文字 10 条（`ai.json`）；工具数 16 |
+| R1~R5 | `280deb1` | `Screen.swift`、`Boards.swift`、`Signals.swift` | 原有的选股、信号场景重新生成后对上 |
+| 三个自有策略 | `ee092ed` | `Strategies.swift`（预热、每月调整）、`Numerics.ewmStd`（和 pandas 一样带偏差修正） | 回测 6 条（默认参数、小参数各一）、参数校验；信号场景里三个各一 |
+| A4 网格 | `3493ded` | `Strategies.swift` | 回测里的网格用例 |
+| A5 卡玛 | `5c865e7` | `Runner.swift` | `stage2` 的寻优（按卡玛排序那条） |
+| A6 超大的数 | `b7a3425` | `Expr.swift`（`Scalar.big`）、`Strategies.swift`（`"inf"`、`"1e999"`、1e300） | 表达式 27 条、参数若干；`BigNumberTests.testHugeStrategyParamsAreReadable400s` |
+| A7 加仓日查止损 | `4c48db0` | `Engine.swift`（`pendingExit`） | 网格回测带止损、移动止损、止盈各一条，都在加仓那天触发 |
+| A16 | `39592d7` | `Markets.swift` | 代码解析加 9 种写法 |
+| 科创板成交量 | `24d4f1d` | `Tencent.volumeMult` | `rules/star`：688981 的行情、日 K、周 K、分时、指标 |
+| ETF 的涨跌幅 | `9b3a2cc`、`727fb2b` | `PriceLimits.pct(…, etfTodayPct:)`、`DataService.etfLimitToday` | 规则 17 条（`markets.json`）；`rules/etf`：20%、10%、取不到行情的三只各两条回测；`MarketsTests.testETFLimitsFollowTodaysQuote` |
+| R6 | `70e02d5` | `Strategies.normalize` 先解析表达式 | `closed/signals_errors` 和回测参数里的语法错 |
+| R7 | `b5b47a2` | `Strategies.swift`：吊灯止损预热 `3 × max(entry, atr_period)` | 回测、信号里的吊灯止损（默认参数预热 170 根） |
+| R8 | `ef37c5f` | `MarketHours.dayBarPending`、`Boards.swift`、`Screen.swift`（自选股池） | `lunch` 组两个场景；`markets.json` 的 `day_bars`、`MarketsTests.testDayBarTimingLikePython` |
+| 断网保护 | `b7a3b98` | 不涉及 Swift | `./run.sh test` 带着它跑 |
+
+怎么验证的：
+
+- `swift test --package-path ios/KanpanCore`：201 个全过。第二阶段新加 11 个（`ScreenParityTests` 8 个、`MarketsTests` 2 个、`BigNumberTests` 1 个）；改了三处原有的断言：工具数 14 → 16 两处，`ServerTests` 里选股记录从 501 改成真的 200 / 404。
+- 在 `c19e203` 的副本上 `ios/shared_data.py export`、`ios/fixtures.py expect`，`check` 跑两次都一致；拷回工作区后 `./run.sh test` 679 个全过（含 `tests/test_ios_fixtures.py`、`tests/test_ios_shared_data.py`）。
+- `xcodebuild -project ios/Kanpan.xcodeproj -scheme Kanpan -configuration Release -destination 'generic/platform=iOS Simulator' build`（中间文件放临时目录）：编译通过，只有 AppIntents 那条常见的提示。没装到模拟器。
+- 联网对照（2026-12-04 07:50~08:15 东京时间，三个市场都不在交易时段，数据是 12-03 收盘的）：`kanpan-serve`（8100）和 Python 版（8024）各用新的临时数据目录，同一时刻请求 `/api/status`、`/api/screen/meta`、沪深300「低估值」选股（72 只符合、列出 30 只）、选股记录列表（同样的选股跑两次只留一条）、事后跟踪（同一个交易日，不可比）、茅台的全部策略信号、自选股的三周期表决信号，换掉编号和时间后两边一致。没有碰到 501。
+- 浏览器面板里用 Swift 版的服务走了选股页（选股、记进记录、记录列表和跟踪）和茅台的策略信号页（三个自有策略都在），接口都是 200。控制台有一条 Service Worker 注册失败的报错，Python 版的服务上一样有（第一阶段也记过，是面板的事）。
+
+没做的、没验证的：
+
+- 联网对照只在收盘后做了一次：盘中和午休的"还会变"提示（R8）只靠合成素材核对；港股池、科创板和 ETF 的真实行情、事后跟踪的除权和复权修正没有联网核对过。
+- 没在模拟器、真机上跑；网页只在浏览器面板里配 Swift 版的服务看过，没在 App 的 WKWebView 里看。
+- 第 5 节"已知的分歧"三条没有改，留着。
