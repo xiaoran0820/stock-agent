@@ -1,7 +1,7 @@
 // 7×24 财经快讯：财联社 + 东方财富，可按关键词筛选。
 
 import { api } from "../api.js";
-import { debounce, errorBox, fill, h, skeleton } from "../ui.js";
+import { debounce, emptyState, errorBox, fill, h, pageHead, skeleton } from "../ui.js";
 
 const KEYWORDS = ["美联储", "央行", "半导体", "人工智能", "新能源", "房地产", "港股", "美股"];
 
@@ -21,9 +21,9 @@ export class NewsView {
     this.importantChip = chip("只看重要", () => this.setFilter("", true));
     this.input = h("input", { class: "input", type: "search", placeholder: "筛选关键词，如 降息、芯片", "aria-label": "筛选关键词",
       onInput: debounce(() => this.setFilter(this.input.value.trim(), false, true), 350) });
+    this.head = pageHead({ title: "快讯", status: "财联社、东方财富的 7×24 快讯，每分钟自动更新" });
     this.el = h("section", { class: "view view-news" },
-      h("header", { class: "view-head" }, h("h1", {}, "快讯"), h("span", { class: "grow" }),
-        h("span", { class: "hint" }, "每分钟自动更新")),
+      this.head.bar, this.head.intro,
       h("div", { class: "filters" },
         h("div", { class: "chips" }, this.allChip, this.importantChip,
           ...KEYWORDS.map((k) => chip(k, () => this.setFilter(k, false)))),
@@ -87,10 +87,17 @@ export class NewsView {
     this.shownFilter = filter;
     this.shownKeys = new Set();
     if (!data.items.length) {
-      fill(this.feed, h("div", { class: "empty" },
-        this.keyword ? `最近的快讯里没有提到「${this.keyword}」。换个关键词，或者点「全部」。` : "暂时没有快讯"));
+      this.head.setStatus("财联社、东方财富的 7×24 快讯，每分钟自动更新");
+      fill(this.feed, this.keyword || this.important
+        ? emptyState({ title: this.keyword ? `最近的快讯里没有提到「${this.keyword}」` : "最近没有标为重要的快讯",
+          text: "筛选只在最近的一批快讯里找。换个关键词，或者看全部。",
+          action: { label: "看全部快讯", onClick: () => this.setFilter("", false) }, primary: false })
+        : emptyState({ title: "暂时没有取到快讯", text: "新闻源可能在限流或暂时连不上，过一分钟会自动再取一次。",
+          action: { label: "现在重试", onClick: () => this.load() }, primary: false }));
       return;
     }
+    const latest = (data.items[0].time || "").slice(11, 16);
+    this.head.setStatus(`财联社、东方财富的 7×24 快讯，每分钟自动更新${latest ? ` · 最新一条 ${latest}` : ""}`);
     const open = new Set([...this.feed.querySelectorAll('.feed-item[data-open="1"]')].map((el) => el.dataset.key));
     const nodes = [];
     let day = "";
@@ -104,7 +111,7 @@ export class NewsView {
       const item = h("article", { class: `feed-item${it.important ? " important" : ""}${fresh}`, dataset: { key, open: open.has(key) ? "1" : "0" } },
         h("time", {}, (it.time || "").slice(11, 16)),
         h("div", {}, h("h3", {}, it.title), summary ? h("p", {}, summary) : null,
-          h("div", { class: "meta" }, h("span", {}, it.source), it.important ? h("span", {}, "重要") : null,
+          h("div", { class: "meta" }, h("span", {}, it.source), it.important ? h("span", { class: "tag" }, "重要") : null,
             summary.length > 90 ? h("button", { type: "button", onClick: (e) => {
               const openNow = item.dataset.open === "1";
               item.dataset.open = openNow ? "0" : "1";

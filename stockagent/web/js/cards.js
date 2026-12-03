@@ -4,7 +4,7 @@
 import { api } from "./api.js";
 import { MA_SPEC, ZOOM, compareChart, curveStyles, equityChart, klineChart, learningChart } from "./charts.js";
 import { MARKET_NAME, currencyName, dirClass, errorBox, fadeIn, fmtBig, fmtNum, fmtPct, fmtPrice, fmtQuoteTime,
-         fill, h, icon, isNum, loading, segmented, skeleton } from "./ui.js";
+         fill, footnotes, h, icon, isNum, loading, segmented, skeleton, term } from "./ui.js";
 
 // ------------------------------------------------------------ 图表生命周期 ----
 const live = new Set();          // {el, handle}
@@ -168,6 +168,9 @@ function metric(k, v, cls, sub) {
     sub ? h("div", { class: "s" }, sub) : null);
 }
 const val = (v, f) => (isNum(v) ? f(v) : "--");
+/** 正文里一串脚注号 [1][2]…（局限和口径都在结果末尾）。 */
+// 一组脚注编号排在一起、不在中间折行（窄屏上 [1] 留在行尾、[2][3] 掉到下一行不好认）
+const allRefs = (fn) => fn.count ? [h("span", { class: "fn-refs" }, ...Array.from({ length: fn.count }, (_, i) => fn.ref(i + 1)))] : [];
 
 export function backtestView(r, { embedded = false } = {}) {
   const m = r.metrics;
@@ -188,32 +191,39 @@ export function backtestView(r, { embedded = false } = {}) {
                 s.trailing_stop_pct ? `移动止损 ${s.trailing_stop_pct}%` : ""].filter(Boolean);
   const settingsText = [`初始资金 ${fmtNum(s.initial_capital, 0)} ${cur}`, s.execution_text, `滑点 ${s.slippage_pct}%`,
                         ...risk, s.rules].join("；");
+  const eventsText = r.events && r.events.length
+    ? `区间内有 ${r.events.length} 次分红或拆股，已按涨跌幅复权处理（相当于分红再投资）。` : null;
+  // 局限、口径做成脚注排在末尾（对话里的卡片地方小，照旧放在图下面）；要用户动手改的（资金不够买一手、整段没成交）
+  // 不是口径，照旧显眼地放在最前面
+  const urgent = (n) => n.includes("请调高初始资金");
+  const fn = embedded ? null : footnotes([...r.notes.filter((n) => !urgent(n)), `成交设置：${settingsText}。`, eventsText,
+    "回测基于历史数据和简化的成交假设（日线撮合、固定滑点），不代表未来收益。策略是纪律，不是预测。"]);
+  const bh = term("买入持有");
 
   return h("div", {},
     embedded ? null : h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, r.label)),
-    embedded ? null : h("p", { class: "sub hint" }, `${r.period.start} 至 ${r.period.end}，共 ${r.period.bars} 个交易日`),
-    !embedded && r.notes.length ? h("div", { class: "notes" }, ...r.notes.map((n) => h("div", { class: "notice-box" }, n))) : null,
+    embedded ? null : h("p", { class: "sub hint" }, `${r.period.start} 至 ${r.period.end}，共 ${r.period.bars} 个交易日 `, ...allRefs(fn)),
+    !embedded && r.notes.some(urgent) ? h("div", { class: "notes" }, ...r.notes.filter(urgent).map((n) => h("div", { class: "notice-box" }, n))) : null,
     embedded ? null : h("div", { class: "metrics" },
-      metric("总收益", val(m.total_return_pct, fmtPct), dirClass(m.total_return_pct),
-        ["买入持有 ", h("b", {}, val(m.benchmark.total_return_pct, fmtPct))]),
-      metric("年化收益", val(m.annual_return_pct, fmtPct), dirClass(m.annual_return_pct),
-        ["年化波动 ", h("b", {}, val(m.annual_volatility_pct, (v) => `${v}%`))]),
-      metric("最大回撤", val(m.max_drawdown_pct, (v) => `${v}%`), "",
+      metric(term("总收益"), val(m.total_return_pct, fmtPct), dirClass(m.total_return_pct),
+        [bh, " ", h("b", {}, val(m.benchmark.total_return_pct, fmtPct))]),
+      metric(term("年化收益"), val(m.annual_return_pct, fmtPct), dirClass(m.annual_return_pct),
+        [term("年化波动"), " ", h("b", {}, val(m.annual_volatility_pct, (v) => `${v}%`))]),
+      metric(term("最大回撤"), val(m.max_drawdown_pct, (v) => `${v}%`), "",
         ["买入持有 ", h("b", {}, val(m.benchmark.max_drawdown_pct, (v) => `${v}%`))]),
-      metric("夏普比率", val(m.sharpe, (v) => v.toFixed(2)), "", ["买入持有 ", h("b", {}, val(m.benchmark.sharpe, (v) => v.toFixed(2)))]),
-      metric("交易次数", String(m.trades), "", ["胜率 ", h("b", {}, val(m.win_rate_pct, (v) => `${v}%`))]),
-      metric("盈亏比", val(m.payoff_ratio, (v) => v.toFixed(2)), "", ["平均持有 ", h("b", {}, val(m.avg_bars_held, (v) => `${v} 天`))]),
-      metric("持仓时间", val(m.exposure_pct, (v) => `${v}%`), "", ["手续费 ", h("b", {}, fmtNum(r.fees, 0))]),
-      metric("期末资产", fmtBig(m.final_equity), "", cur)),
+      metric(term("夏普比率"), val(m.sharpe, (v) => v.toFixed(2)), "", ["买入持有 ", h("b", {}, val(m.benchmark.sharpe, (v) => v.toFixed(2)))]),
+      metric(term("交易次数"), String(m.trades), "", [term("胜率"), " ", h("b", {}, val(m.win_rate_pct, (v) => `${v}%`))]),
+      metric(term("盈亏比"), val(m.payoff_ratio, (v) => v.toFixed(2)), "", ["平均持有 ", h("b", {}, val(m.avg_bars_held, (v) => `${v} 天`))]),
+      metric(term("持仓时间"), val(m.exposure_pct, (v) => `${v}%`), "", ["手续费 ", h("b", {}, fmtNum(r.fees, 0))]),
+      metric(term("期末资产"), fmtBig(m.final_equity), "", cur)),
     h("div", { class: "panel chart-panel" },
       h("div", { class: "chart-top" }, h("div", { class: "legend" },
         h("span", {}, h("i", { style: { borderTopColor: "var(--s1)" } }), "策略"),
         h("span", {}, h("i", { style: { borderTopColor: "var(--n2)" } }), "买入持有（不计费用）"),
         h("span", {}, h("i", { style: { borderTopColor: "var(--n1)" } }), "下方：策略回撤"))),
       readout, chartEl),
-    h("p", { class: "settings-line" }, settingsText),
-    r.events && r.events.length ? h("p", { class: "settings-line" },
-      `区间内有 ${r.events.length} 次分红或拆股，已按涨跌幅复权处理（相当于分红再投资）。`) : null,
+    embedded ? h("p", { class: "settings-line" }, settingsText) : null,
+    embedded && eventsText ? h("p", { class: "settings-line" }, eventsText) : null,
 
     h("h3", { class: "section-title" }, "逐年收益"),
     h("div", { class: "panel table-wrap" }, h("table", { class: "data" },
@@ -234,8 +244,7 @@ export function backtestView(r, { embedded = false } = {}) {
         h("td", { class: "num" }, fmtPrice(t.exit_price)), h("td", { class: `num ${dirClass(t.return_pct)}` }, fmtPct(t.return_pct)),
         h("td", { class: "num" }, `${t.bars} 天`), h("td", { class: `num ${dirClass(t.pnl)}` }, fmtNum(t.pnl, 0)),
         h("td", {}, t.exit_reason)))))) : h("div", { class: "empty panel" }, "这段时间内没有成交"),
-    embedded ? null : h("p", { class: "hint", style: { marginTop: "14px" } },
-      "回测基于历史数据和简化的成交假设（日线撮合、固定滑点），不代表未来收益。"));
+    fn ? fn.list : null);
 }
 
 const CMP_COLS = [["total_return_pct", "总收益", fmtPct, true], ["annual_return_pct", "年化", fmtPct, true],
@@ -272,13 +281,14 @@ export function compareView(r, { compact = false } = {}) {
   const errors = (r.errors || []).map((e) => h("div", { class: "notice-box" }, `${e.strategy || ""} 没有跑成：${e.error}`));
   if (compact) return h("div", {}, chartBlock, table, ...errors);
   const first = r.rows[0];
+  const fn = footnotes(["在同一段历史上挑出表现最好的方案有事后选择的成分，不代表它以后也最好。",
+    "各方案都用默认参数、同一起点、同一笔资金，按相同的成交规则撮合。"]);
   return h("div", {},
     h("div", { class: "result-head" }, h("h2", {}, multiSymbol ? "多只股票对比" : first.name),
       multiSymbol ? null : h("span", { class: "tag" }, first.symbol), h("span", {}, `${r.rows.length} 个方案`)),
-    r.period ? h("p", { class: "hint" }, `${r.period.start} 至 ${r.period.end}`) : null,
-    h("div", { style: { height: "12px" } }), chartBlock, h("div", { style: { height: "14px" } }), table, ...errors,
-    h("p", { class: "hint", style: { marginTop: "14px" } },
-      "在同一段历史上挑出表现最好的方案有事后选择的成分，不代表它以后也最好。"));
+    h("p", { class: "sub hint" }, r.period ? `${r.period.start} 至 ${r.period.end} ` : "", ...allRefs(fn)),
+    ...errors, h("div", { style: { height: "12px" } }), chartBlock, h("div", { style: { height: "14px" } }), table,
+    fn.list);
 }
 
 export function optimizeView(r, { compact = false } = {}) {
@@ -300,11 +310,12 @@ export function optimizeView(r, { compact = false } = {}) {
     `样本内 ${r.in_sample_period.start} 至 ${r.in_sample_period.end}（用来挑参数）；` +
     `样本外 ${r.out_of_sample_period.start} 至 ${r.out_of_sample_period.end}（用来检验）。` +
     `同期买入持有：样本内 ${val(r.buy_hold.in_sample_return_pct, fmtPct)}，样本外 ${val(r.buy_hold.out_of_sample_return_pct, fmtPct)}。`);
-  const notes = r.notes.map((n) => h("div", { class: "notice-box" }, n));
   if (compact) return h("div", {}, periods, table);
+  const fn = footnotes(r.notes);
   return h("div", {},
-    h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, "参数寻优")),
-    periods, h("div", { style: { height: "12px" } }), table, h("div", { class: "notes" }, ...notes));
+    h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, "参数寻优"),
+      ...allRefs(fn)),
+    periods, h("div", { style: { height: "12px" } }), table, fn.list);
 }
 
 // ------------------------------------------------------------ 强化学习结果 ----
@@ -353,15 +364,18 @@ export function rlView(r) {
       ...row.actions.map((a, col) => h("td", { class: a ? "act-on" : "act-off",
         title: `${row.votes[col]}/${monkeys} 只猴子选了「${ACTION_TEXT[col][1]}」` }, ACTION_TEXT[col][a])))))));
 
+  // 后端给的几句是对这次结果的解读（过拟合没有、跑没跑赢买入持有和随机猴子、学出了什么习惯），是正文，不做脚注；
+  // 它最后那句"以上都是对历史的模拟……"和下面这条脚注说的是一回事，不重复
+  const readings = r.notes.filter((n) => n !== "以上都是对历史的模拟，不代表未来，也不是买卖建议。");
+  const fn = footnotes(["强化学习的结果是对一段历史的模拟：它学到的规则只对这段行情成立，不代表未来，也不是买卖建议。"]);
   return h("div", {},
     h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, r.label)),
     h("p", { class: "sub hint" },
       `训练期 ${r.train_period.start} 至 ${r.train_period.end}（猴子反复练了 ${r.params.episodes} 轮）；`,
-      `测试期 ${r.test_period.start} 至 ${r.test_period.end}（猴子没见过，用来检验）。`),
+      `测试期 ${r.test_period.start} 至 ${r.test_period.end}（猴子没见过，用来检验）。`, ...allRefs(fn)),
     h("div", { class: "panel panel-pad rl-preset" },
       h("div", { class: "k" }, "奖惩规则"), h("p", {}, r.preset.summary),
       h("div", { class: "k" }, "看点"), h("p", {}, r.preset.lesson)),
-    h("div", { class: "notes" }, ...r.notes.map((n) => h("div", { class: "notice-box" }, n))),
     h("div", { class: "metrics" },
       metric("测试期收益", val(te.total_return_pct, fmtPct), dirClass(te.total_return_pct),
         ["买入持有 ", h("b", {}, val(te.benchmark_return_pct, fmtPct))]),
@@ -375,6 +389,8 @@ export function rlView(r) {
       metric("测试期交易", String(te.trades ?? "--"), "", ["胜率 ", h("b", {}, val(te.win_rate_pct, (v) => `${v}%`))]),
       metric("持仓时间", val(te.exposure_pct, (v) => `${v}%`), "", ["手续费 ", h("b", {}, fmtNum(r.test.fees, 0)), ` ${cur}`]),
       metric("每只猴子", spread, "", "测试期收益范围")),
+    ...(readings.length ? [h("h3", { class: "section-title" }, "怎么看这次的结果"),
+      h("ul", { class: "readings" }, ...readings.map((n) => h("li", {}, n)))] : []),
     h("h3", { class: "section-title" }, "测试期：猴群 vs 随机猴子 vs 买入持有"),
     h("div", { class: "panel chart-panel" }, ...curvesBlock(r.series, { tall: true, label: "测试期累计收益对比图" }),
       h("p", { class: "chart-note" }, `纵轴是累计收益率。随机猴子共 ${rnd.count} 只，持仓时间和买卖频率跟猴群差不多，买卖时机全凭运气；`,
@@ -400,8 +416,7 @@ export function rlView(r) {
       h("p", { class: "hint" }, pol.note)),
     h("h3", { class: "section-title" }, "测试期回测明细"),
     backtestView(r.test, { embedded: true }),
-    h("p", { class: "hint", style: { marginTop: "14px" } },
-      "强化学习的结果是对一段历史的模拟：它学到的规则只对这段行情成立，不代表未来，也不是买卖建议。"));
+    fn.list);
 }
 
 // ------------------------------------------------------- 对话里的结果卡片 ----

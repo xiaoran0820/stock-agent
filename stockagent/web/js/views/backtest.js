@@ -2,7 +2,7 @@
 
 import { api } from "../api.js";
 import { backtestView, compareView, optimizeView, rlView, sweepCharts, symbolSearch } from "../cards.js";
-import { errorBox, fmtAgo, fill, h, haptic, loading, segmented, toast } from "../ui.js";
+import { emptyState, errorBox, fmtAgo, fill, h, haptic, loading, pageHead, segmented, toast } from "../ui.js";
 
 const RANGES = [["1", "近 1 年"], ["3", "近 3 年"], ["5", "近 5 年"], ["10", "近 10 年"], ["custom", "自定义"]];
 const KIND_NAME = { backtest: "回测", compare: "对比", optimize: "寻优", rl: "强化学习" };
@@ -37,8 +37,10 @@ export class BacktestView {
     const modes = segmented([["single", "单个策略"], ["compare", "策略对比"], ["optimize", "参数寻优"], ["rl", "强化学习"]], this.mode,
       (m) => { this.mode = m; this.renderForm(); }, "回测方式");
     this.modeSeg = modes;
+    const head = pageHead({ title: "回测", tools: [modes.el] });
+    head.intro.append(h("p", { class: "lede" }, "策略是纪律，不是预测：回测只说明一条规则放在过去的行情里会怎样，不代表以后。"));
     this.el = h("section", { class: "view view-backtest" },
-      h("header", { class: "view-head" }, h("h1", {}, "回测"), h("span", { class: "grow" }), modes.el),
+      head.bar, head.intro,
       h("div", { class: "bt-cols" }, this.form, h("div", {}, this.result, this.recent)));
   }
 
@@ -65,9 +67,11 @@ export class BacktestView {
 
   hide() {}
 
-  prefill(symbol, name) {
+  /** 从别处带着股票（和策略）过来：行情详情的「回测这只股票」、「从这里开始」。 */
+  prefill(symbol, name, strategy) {
     this.symbol = symbol;
     this.symbolName = name || symbol;
+    if (strategy) this.strategy = strategy;
     this.mode = "single";
     this.modeSeg.set("single");
     if (this.strategies.length) this.renderForm();
@@ -358,6 +362,7 @@ export class BacktestView {
       this.loadRecent();
       this.revealResult(true);
       haptic("success");
+      this.app.guide.done("backtest");
     } catch (e) {
       // 失败的原因和「重试」放在结果区；窄屏上结果区在长表单下面，滚过去才看得见
       fill(this.result, errorBox(e.message, () => this.run()));
@@ -392,12 +397,13 @@ export class BacktestView {
     sweepCharts();
   }
 
+  /** 还没有结果时：说清这一块会出现什么、是怎么算的（表单就在旁边，不另放按钮）。 */
   renderIntro() {
-    fill(this.result, h("div", { class: "panel panel-pad" },
-      h("h2", { style: { fontSize: "16px", marginBottom: "6px" } }, "用历史数据检验一个交易想法"),
-      h("p", { class: "hint", style: { fontSize: "13.5px" } },
-        "选一只股票和一个策略，回测会按当时的真实规则模拟成交：信号次日开盘价成交、按手取整、扣除佣金印花税和滑点；",
-        "A 股 T+1、涨跌停买不进卖不出；价格用涨跌幅复权，分红相当于再投资。")));
+    fill(this.result, h("div", { class: "panel" }, emptyState({
+      title: "结果会出现在这里",
+      text: "选一只股票和一个策略，回测会按当时的真实规则模拟成交：信号次日开盘价成交、按手取整、扣除佣金印花税和滑点；"
+        + "A 股 T+1、涨跌停买不进卖不出；价格用涨跌幅复权，分红相当于再投资。",
+    })));
   }
 
   /** 返回是否打开成功。 */

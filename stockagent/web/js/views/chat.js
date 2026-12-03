@@ -120,7 +120,7 @@ export class ChatView {
       blocks.push(h("div", { class: "panel setup" },
         h("h3", {}, "还没有接入 AI 模型"),
         h("p", {}, "助手对话默认是关闭的。在设置里填上你自己的 API（Claude、DeepSeek、通义千问、智谱等都可以），就可以开始提问。"),
-        h("a", { class: "btn btn-primary btn-small", href: "#/settings" }, "去设置里接入"),
+        h("a", { class: "btn btn-primary btn-small", href: "#/settings/ai" }, "去设置里接入"),
         ignoredEnvNote(agent),
         h("p", { class: "hint", style: { marginTop: "10px" } }, "行情、回测、快讯三个页面不需要这一步，现在就能用。")));
     }

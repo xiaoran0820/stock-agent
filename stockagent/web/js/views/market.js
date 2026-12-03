@@ -2,8 +2,8 @@
 
 import { api } from "../api.js";
 import { klinePanel, newsList, quoteRow, symbolSearch, sweepCharts } from "../cards.js";
-import { MARKET_NAME, collapse, currencyName, dirClass, edgeFade, enter, errorBox, fmtBig, fmtPct, fmtPrice, fmtQuoteTime,
-         fmtSigned, fill, h, haptic, icon, isNum, loading, skeleton, slideMark, toast } from "../ui.js";
+import { MARKET_NAME, collapse, currencyName, dirClass, edgeFade, emptyState, enter, errorBox, fmtBig, fmtPct, fmtPrice,
+         fmtQuoteTime, fmtSigned, fill, h, haptic, icon, isNum, loading, pageHead, skeleton, slideMark, term, toast } from "../ui.js";
 
 export class MarketView {
   constructor(app) {
@@ -29,13 +29,42 @@ export class MarketView {
       this.renderWatch();
     } }, "编辑");
     this.detail = h("div", { class: "detail" });
-    const search = symbolSearch({ onPick: (r, input) => { input.value = ""; input.blur(); this.app.go(`#/market/${encodeURIComponent(r.symbol)}`); } });
+    this.search = symbolSearch({ onPick: (r, input) => { input.value = ""; input.blur(); this.app.go(`#/market/${encodeURIComponent(r.symbol)}`); } });
+    this.head = pageHead({ title: "行情", tools: [this.search.el] });
+    this.guideBox = h("div", { class: "guide-slot", hidden: true });     // 「从这里开始」（guide.js）
     this.el = h("section", { class: "view view-market", dataset: { detail: "0" } },
-      h("header", { class: "view-head" }, h("h1", {}, "行情"), h("span", { class: "grow" }), search.el),
+      this.head.bar, this.head.intro, this.guideBox,
       this.strip,
       h("div", { class: "market-cols" },
         h("div", { class: "panel watch" }, h("div", { class: "watch-head" }, h("h2", {}, "自选"), this.editBtn), this.watchList),
         this.detail));
+  }
+
+  /** 把例子填进搜索框并展开结果（「从这里开始」的第一步、自选为空时的按钮）。页面还没放上去时，等 show() 再填。 */
+  focusSearch(text = "") {
+    this.pendingSearch = text;
+    if (this.el.isConnected && this.el.dataset.detail === "0") this.applySearch();
+  }
+
+  applySearch() {
+    if (this.pendingSearch === undefined) return;
+    const { input } = this.search;
+    input.value = this.pendingSearch;
+    this.pendingSearch = undefined;
+    input.focus();
+    if (input.value) input.dispatchEvent(new Event("input"));
+  }
+
+  /** 标题下面的一句话：自选股今天几涨几跌（市场开没开在下面的指数条里，不重复）。 */
+  renderStatus() {
+    const quoted = this.watch.map((w) => w.quote).filter((q) => q && !q.error && isNum(q.change_pct));
+    if (!this.watch.length) { this.head.setStatus("还没有自选股"); return; }
+    if (!quoted.length) { this.head.setStatus(`自选 ${this.watch.length} 只`); return; }
+    const up = quoted.filter((q) => q.change_pct > 0).length;
+    const down = quoted.filter((q) => q.change_pct < 0).length;
+    const flat = quoted.length - up - down;
+    this.head.setStatus(`自选 ${this.watch.length} 只：`,
+      h("span", { class: "up" }, `${up} 涨`), " · ", h("span", { class: "down" }, `${down} 跌`), flat ? ` · ${flat} 平` : "");
   }
 
   // 进入页面 / 路由变化。fresh：是不是刚从别的页面切过来（那时整页有自己的进场过渡）
@@ -47,12 +76,14 @@ export class MarketView {
     if (swap && symbol && stage) this.listScroll = stage.scrollTop;     // 换屏之前量：列表一藏起来，滚动位置就被压成 0 了
     this.el.dataset.detail = now;
     if (swap) this.slide(Boolean(symbol));
+    this.app.guide.mount(this.guideBox);
     if (!this.started) {
       this.started = true;
       fill(this.strip, skeleton("strip"));
       fill(this.watchList, skeleton("rows"));
       await Promise.all([this.loadOverview(), this.loadWatch()]);
     }
+    if (!symbol) this.applySearch();
     const target = symbol || (wide && this.watch.length ? this.watch[0].symbol : null);
     if (target && target !== this.symbol) this.openDetail(target);
     if (!target) { this.symbol = null; fill(this.detail, ); sweepCharts(); }
@@ -128,8 +159,11 @@ export class MarketView {
     const before = this.rowSymbols;
     this.rowSymbols = new Set(this.watch.map((w) => w.symbol));
     this.rowEls.clear();
+    this.renderStatus();
     if (!this.watch.length) {
-      fill(this.watchList, h("div", { class: "empty" }, "还没有自选股。用上面的搜索框找到股票，再点「加自选」。"));
+      fill(this.watchList, emptyState({ title: "还没有自选股",
+        text: "搜到想关注的股票，在它的详情里点「加自选」。以后打开这一页，它们的价格和涨跌都在这里。",
+        action: { label: "搜一只股票", onClick: () => this.focusSearch("") } }));
       return;
     }
     fill(this.watchList, ...this.watch.map((item) => {
@@ -153,6 +187,7 @@ export class MarketView {
       this.renderWatch();
       this.updateWatchButton(true);
       toast(inList ? "已移出自选" : "已加入自选");
+      if (!inList) this.app.guide.done("watch");                // 放在提示后面：引导因此做完时，它那句提示盖掉这句
     } catch (e) {
       toast(e.message);
     }
@@ -240,7 +275,7 @@ export class MarketView {
       h("span", { class: `price ${dir}${this.tick("detail", q.symbol, q.price)}` }, fmtPrice(q.price)),
       h("span", { class: `chg ${dir}` }, `${fmtSigned(q.change)}  ${fmtPct(q.change_pct)}`),
       h("span", { class: "when" }, `${fmtQuoteTime(q.time, q.market)} ${currencyName(q.currency)}`)));
-    const fact = (k, v) => (v === null || v === undefined || v === "--" ? null : h("div", {}, h("dt", {}, k), h("dd", {}, v)));
+    const fact = (k, v) => (v === null || v === undefined || v === "--" ? null : h("div", {}, h("dt", {}, term(k)), h("dd", {}, v)));
     const p = (v) => (isNum(v) ? fmtPrice(v) : null);
     fill(this.factsBox, ...[
       fact("今开", p(q.open)), fact("最高", p(q.high)), fact("最低", p(q.low)), fact("昨收", p(q.prev_close)),
@@ -266,7 +301,10 @@ export class MarketView {
     try {
       const d = await api.indicators(symbol);
       if (this.symbol !== symbol) return;
-      const kv = (k, v) => (isNum(v) ? h("div", {}, h("dt", {}, k), h("dd", {}, String(v))) : null);
+      // 指标名可以点开解释：MACD DIF → MACD，RSI6 → RSI，布林上轨 → 布林带
+      const explain = (k) => term(k, /^MACD/.test(k) ? "MACD" : /^RSI/.test(k) ? "RSI" : /^KDJ/.test(k) ? "KDJ"
+        : /^布林/.test(k) ? "布林带" : k === "量/5日均量" ? "量比" : /年化波动/.test(k) ? "年化波动" : k);
+      const kv = (k, v) => (isNum(v) ? h("div", {}, h("dt", {}, explain(k)), h("dd", {}, String(v))) : null);
       const r = d.returns_pct || {};
       fill(box, 
         h("ul", { class: "states" }, ...d.states.map((s) => h("li", {}, s))),

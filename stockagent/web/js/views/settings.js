@@ -1,19 +1,16 @@
-// 设置：外观、涨跌配色、AI 接口（接入自己的 API）、退出登录、关于。
+// 设置：外观、涨跌配色、AI 接口（接入自己的 API）、新功能和上手引导、退出登录、关于。
 
 import { api } from "../api.js";
-import { fill, h, icon, inApp, loading, reducedMotion, segmented, toast } from "../ui.js";
+import { fill, h, icon, inApp, loading, pageHead, readPref, reducedMotion, scrollToSection, segmented, toast, writePref } from "../ui.js";
+import { EDITION } from "../whatsnew.js";
 
 // 密钥存在哪：电脑版存在运行它的电脑的 data 文件夹，iPhone 版存在 App 自己的存储里
 const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（看盘助手自己的存储里）" : "密钥保存在运行看盘助手的电脑上（data 文件夹）";
 
 const LIST_ROWS = 200;       // 模型列表一次最多画多少行，再多就请用户筛选
 
-function store(key, value) {
-  try { localStorage.setItem(key, value); } catch (e) { /* 隐私模式下可能不可写，忽略 */ }
-}
-function read(key, fallback) {
-  try { return localStorage.getItem(key) || fallback; } catch (e) { return fallback; }
-}
+const store = (key, value) => writePref(key, value);          // 隐私模式下可能不可写，忽略
+const read = (key, fallback) => readPref(key) || fallback;
 
 function fmtSaved(ts) {
   if (!ts) return "";
@@ -42,7 +39,8 @@ export class SettingsView {
     this.dirty = false;        // 表单里有还没保存的改动
   }
 
-  show() {
+  /** arg 为 "ai" 时（「从这里开始」的最后一步、助手页的「去设置里接入」）直接滚到 AI 接口。 */
+  show(arg) {
     const { status } = this.app;
     const retheme = () => {
       const swap = () => { window.__applyTheme(); window.dispatchEvent(new Event("themechange")); };
@@ -55,13 +53,24 @@ export class SettingsView {
     const updown = segmented([["red-up", "红涨绿跌"], ["green-up", "绿涨红跌"]], read("sa-updown", "red-up"),
       (v) => { store("sa-updown", v); retheme(); }, "涨跌颜色");
 
+    const head = pageHead({ title: "设置", gear: false });
+    this.aiGroup = h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox);
     fill(this.el,
-      h("header", { class: "view-head" }, h("h1", {}, "设置")),
+      head.bar, head.intro,
       h("div", { class: "set-group" }, h("h2", {}, "显示"),
         h("div", { class: "panel" },
           h("div", { class: "set-row" }, h("div", { class: "label" }, "外观"), theme.el),
           h("div", { class: "set-row" }, h("div", { class: "label" }, "涨跌颜色", h("small", {}, "A 股、港股习惯红涨绿跌；美股习惯相反")), updown.el))),
-      h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox),
+      this.aiGroup,
+      h("div", { class: "set-group" }, h("h2", {}, "上手与更新"),
+        h("div", { class: "panel" },
+          h("a", { class: "set-row set-link", href: "#/whatsnew" },
+            h("div", { class: "label" }, "新功能", h("small", {}, `${EDITION.season} · ${EDITION.name}`)),
+            h("i", { class: "dot", "aria-hidden": "true" }), icon("forward")),
+          h("div", { class: "set-row" },
+            h("div", { class: "label" }, "从这里开始", h("small", {}, "行情页顶上的几步上手引导：加一只自选股、回测一个策略、接入助手")),
+            h("button", { class: "btn btn-line btn-small", type: "button",
+              onClick: () => { this.app.guide.reset(); this.app.go("#/market"); } }, "重新看一遍")))),
       status.auth_required ? h("div", { class: "set-group" }, h("h2", {}, "访问"),
         h("div", { class: "panel" }, h("div", { class: "set-row" }, h("div", { class: "label" }, "这台设备已登录"),
           h("button", { class: "btn btn-line btn-small", type: "button", onClick: async () => {
@@ -75,6 +84,7 @@ export class SettingsView {
           h("p", {}, "图表使用 TradingView Lightweight Charts™（Copyright (c) 2025 TradingView, Inc.，Apache License 2.0），",
             h("a", { href: "https://www.tradingview.com/", target: "_blank", rel: "noopener noreferrer" }, "www.tradingview.com"), "。"))));
     this.loadAi();
+    if (arg === "ai") requestAnimationFrame(() => scrollToSection(this.aiGroup));
   }
 
   hide() {}
