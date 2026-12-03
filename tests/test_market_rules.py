@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from stockagent.data import tencent
-from stockagent.markets import parse_symbol
+from stockagent.markets import Symbol, parse_symbol, price_limit_pct
 
 # 2026-12-03 收盘后腾讯接口的原值：代码、价格、成交量 f[36]、成交额 f[37]（万元）。
 # 科创板的成交量本来就是股（成交额 ÷ 成交量 ≈ 价格），创业板、主板是手。
@@ -52,3 +52,16 @@ def test_star_market_volume_is_already_in_shares(code, price, vol, amount_wan, s
 def test_hk_prefix_with_letters_is_only_for_hang_seng_indexes(text, canonical):
     """A16："HK" 后面跟字母的写法只认恒生系列指数，其余是不带后缀的美股代码。"""
     assert parse_symbol(text).canonical == canonical
+
+
+@pytest.mark.parametrize("code, exchange, day, pct", [
+    ("588000", "SH", date(2020, 11, 16), 0.20), ("588080", "SH", date(2024, 9, 30), 0.20),   # 科创板 ETF
+    ("589360", "SH", date(2026, 12, 3), 0.20),
+    ("510300", "SH", date(2024, 9, 30), 0.10), ("512480", "SH", date(2024, 9, 30), 0.10),     # 沪深 300、半导体
+    ("511010", "SH", date(2026, 12, 3), 0.10),                                                # 国债 ETF
+    ("688981", "SH", date(2024, 9, 30), 0.20), ("600519", "SH", date(2024, 9, 30), 0.10),
+    ("300750", "SZ", date(2020, 8, 21), 0.10), ("300750", "SZ", date(2020, 8, 24), 0.20),
+])
+def test_star_market_etfs_have_twenty_percent_limits(code, exchange, day, pct):
+    """上交所 588 / 589 开头的科创板 ETF 涨跌幅是 20%（以前按 10% 算）；别的 ETF 和股票不变。"""
+    assert price_limit_pct(Symbol(code, exchange), day) == pct

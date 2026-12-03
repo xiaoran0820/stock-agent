@@ -169,6 +169,10 @@ def price_limit_pct(sym: Symbol, d: date) -> float | None:
 
     没有识别 ST 和新股上市头几天（不设涨跌幅）。主板 ST 在 2026-07-06 以前是 5%，
     这天起和普通股票一样是 10%；所以只有更早的 ST 会被当成 10%。
+
+    ETF：上交所 588 / 589 开头的是科创板 ETF，20%（2026-12-03 行情接口里这一段 153 只的涨跌停价全是 ±20%，
+    科创 50 ETF 在 2024-09-30、10-08 单日涨了 19.95%、20%）。深交所 159 开头的 ETF 里，跟踪创业板、科创创业
+    指数的也是 20%（创业板 ETF、科创创业 ETF），沪深 300、芯片、纳指这些是 10%，光看代码分不出来，都按 10%。
     """
     if sym.market != "CN" or sym.kind == "index":
         return None
@@ -176,6 +180,8 @@ def price_limit_pct(sym: Symbol, d: date) -> float | None:
     if sym.exchange == "BJ":
         return 0.30
     if c.startswith(("688", "689")):
+        return 0.20
+    if sym.exchange == "SH" and c.startswith(("588", "589")):
         return 0.20
     if c.startswith(("300", "301")):
         return 0.20 if d >= date(2020, 8, 24) else 0.10
