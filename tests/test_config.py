@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import pytest
+
+from stockagent import config
 from stockagent.aiprofile import ProfileStore
 from stockagent.brain import agent_status
 from stockagent.config import Settings, scrub_inherited_credentials
@@ -69,3 +72,19 @@ def test_inherited_custom_headers_are_dropped_too():
     own = {"ANTHROPIC_CUSTOM_HEADERS": "X-Mine: 1"}
     env = {"ANTHROPIC_CUSTOM_HEADERS": "X-Inherited: 1"}
     assert scrub_inherited_credentials(env, own) == [] and env == own
+
+
+@pytest.mark.parametrize("raw", ["inf", "-inf", "nan", "1e999"])
+def test_numbers_in_the_settings_must_be_finite(monkeypatch, raw):
+    # 以前：端口写成 inf / nan 启动时抛出没接住的异常；花费上限写成 inf 会原样进到 /api/status，
+    # JSON 写不出无穷大，接口回 500，页面打不开。现在和写成 abc 一样，退回默认值
+    monkeypatch.setattr(config, "_load_dotenv", lambda: {})                       # 不读项目里的 .env
+    monkeypatch.setattr(config, "scrub_inherited_credentials", lambda environ, own: [])   # 不动进程的环境变量
+    monkeypatch.setenv("STOCKAGENT_PORT", raw)
+    monkeypatch.setenv("STOCKAGENT_SESSION_BUDGET_USD", raw)
+    config.get_settings.cache_clear()
+    try:
+        settings = config.get_settings()
+    finally:
+        config.get_settings.cache_clear()
+    assert settings.port == 8000 and settings.session_budget_usd == 2.0

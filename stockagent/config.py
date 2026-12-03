@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
@@ -71,10 +72,13 @@ def _anthropic_config_dir() -> Path:
 
 
 def _float(name: str, default: float) -> float:
+    """环境变量里的数。写的不是数，或者是无穷大、NaN，都用默认值（无穷大的端口启动就崩，无穷大的花费上限
+    会让 /api/status 写不出 JSON）。"""
     try:
-        return float(os.environ.get(name, "") or default)
+        value = float(os.environ.get(name, "") or default)
     except ValueError:
         return default
+    return value if math.isfinite(value) else default
 
 
 @dataclass(frozen=True)

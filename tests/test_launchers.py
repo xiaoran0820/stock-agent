@@ -189,6 +189,14 @@ def test_an_invalid_host_is_explained():
     assert "STOCKAGENT_HOST" in entry.port_problem("not a host name..", 8000)
 
 
+@pytest.mark.parametrize("port", [0, -1, 65536, 70000])
+def test_a_port_out_of_range_is_blamed_on_the_port(port):
+    # 以前 70000 这样的端口被说成"监听地址 127.0.0.1 无效"、叫人去改 STOCKAGENT_HOST；
+    # 0 会让系统随便挑一个端口，窗口里却印着 http://localhost:0
+    message = entry.port_problem("127.0.0.1", port)
+    assert message and "STOCKAGENT_PORT" in message and "1~65535" in message and "STOCKAGENT_HOST" not in message
+
+
 def test_main_stops_before_starting_when_the_port_is_busy(monkeypatch, capsys, tmp_path):
     with socket.socket() as server:
         server.bind(("127.0.0.1", 0))

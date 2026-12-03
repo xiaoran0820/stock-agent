@@ -74,6 +74,9 @@ def _keep_console_responsive() -> None:
 def port_problem(host: str, port: int) -> str | None:
     """先试着占一下端口。占不上时返回看得懂的说明：uvicorn 只会打印一行系统错误（Windows 上还是本地化的
     错误码说明），看不出该改什么。"""
+    if not 0 < port < 65536:
+        # 超出范围的端口，getaddrinfo 报的错和地址写错一样；0 则会让系统随便挑一个，窗口里印出来的地址就不对了
+        return f"端口 {port} 不能用：端口号要在 1~65535 之间。在 .env 里把 STOCKAGENT_PORT 改成比如 8001 再启动。"
     try:
         family, kind, proto, _, address = socket.getaddrinfo(host or None, port, type=socket.SOCK_STREAM,
                                                              flags=socket.AI_PASSIVE)[0]
