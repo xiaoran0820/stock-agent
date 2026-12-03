@@ -59,8 +59,12 @@ def board(monkeypatch):
         return [{"symbol": str(s), "name": "沪深300", "price": 4000.0, "time": "2026-12-03T15:00:01+08:00"}
                 if str(s) in BENCH else {"symbol": str(s), "error": "没有行情"} for s in symbols]
 
+    def get_index_members(index, min_total=1):          # 沪深300 这类指数池的成分股（演示模式选的就是沪深300）
+        return [r["symbol"] for r in rows if r["market"] == "CN"]
+
     monkeypatch.setattr(screen.ds, "get_board", get_board)
     monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)
+    monkeypatch.setattr(screen.ds, "get_index_members", get_index_members)
     return rows
 
 
