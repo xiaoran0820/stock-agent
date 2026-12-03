@@ -326,7 +326,7 @@ def test_screen_runs_a_preset_on_the_board(env, board):
     out = resp.json()
     assert [i["name"] for i in out["items"]] == ["便宜大盘"]                 # ST 默认剔除，不便宜的不符合
     assert out["counts"]["excluded"] == {"st": 1} and out["counts"]["matched"] == 1
-    assert out["id"] is None and out["type"] == "screen" and out["disclaimer"].startswith("这是按写明的规则")
+    assert out["id"] and out["type"] == "screen" and out["disclaimer"].startswith("这是按写明的规则")   # 默认存一条记录
     assert out["benchmarks"]["CN"]["symbol"] == "000300.SH"
     custom = client.post("/api/screen", headers=CSRF, json={
         "universe": "a_all", "conditions": [{"field": "pe_ttm", "op": "between", "value": [0, 50]}],
@@ -350,6 +350,29 @@ def test_screen_reports_readable_errors(env, board):
     failed = post({"universe": "a_all", "preset": "value"})
     assert failed.status_code == 502 and "没有用不完整的数据" in failed.json()["error"]
 
+
+
+def test_screen_runs_are_saved_listed_tracked_and_deleted(env, board):
+    client = env()
+    post = lambda body: client.post("/api/screen", json=body, headers=CSRF).json()      # noqa: E731
+    first = post({"universe": "a_all", "preset": "value"})
+    assert first["id"]
+    assert post({"universe": "a_all", "preset": "value", "save": False})["id"] is None
+    assert post({"universe": "a_all", "preset": "value", "params": {"pe_max": 1}})["id"] is None   # 一只都没选出来，不存
+    runs = client.get("/api/screen/runs").json()["items"]
+    assert [r["id"] for r in runs] == [first["id"]] and runs[0]["title"] == "全部 A 股 · 低估值" and runs[0]["shown"] == 1
+    record = client.get(f"/api/screen/runs/{first['id']}").json()
+    assert record["items"] == first["items"] and record["rules"] == first["rules"] and record["created_at"] > 0
+    track = client.get(f"/api/screen/runs/{first['id']}/track").json()
+    assert track["type"] == "screen_track" and track["comparable"] is False                # 行情还是同一天的
+    assert track["items"][0]["price_then"] == 10.0 and track["items"][0]["price_now"] == 10.5
+    assert client.delete(f"/api/screen/runs/{first['id']}").status_code == 403             # 要带自定义请求头
+    assert client.delete(f"/api/screen/runs/{first['id']}", headers=CSRF).json() == {"ok": True}
+    gone = client.get(f"/api/screen/runs/{first['id']}")
+    assert gone.status_code == 404 and "没有这条选股记录" in gone.json()["error"]
+    assert client.get(f"/api/screen/runs/{first['id']}/track").status_code == 404
+    assert client.delete(f"/api/screen/runs/{first['id']}", headers=CSRF).status_code == 404
+    assert client.get("/api/screen/runs", params={"limit": 0}).status_code == 422
 
 # -------------------------------------------------------------- 策略信号 ----
 

@@ -485,3 +485,94 @@ def test_meta_describes_everything_without_advice_words():
     assert value["plans"]["HK"]["rules"][-1] == "按「市盈率(TTM)」从低到高排" and set(value["plans"]) == {"CN", "HK", "MIXED"}
     near = next(p for p in m["presets"] if p["id"] == "near_high")["plans"]
     assert any("近60日" in r for r in near["CN"]["rules"]) and not any("近60日" in r for r in near["HK"]["rules"])
+
+
+# ------------------------------------------------------------ 选股记录 ----
+
+def _record(items, benchmarks, fetched_at="2026-12-01T16:00:00+08:00"):
+    return {"id": "r1", "title": "沪深300 · 低估值", "created_at": time.time() - 2 * 86400, "as_of": "2026-12-01T15:00:00+08:00",
+            "fetched_at": fetched_at, "items": items, "benchmarks": benchmarks}
+
+
+def _quotes(monkeypatch, table):
+    def get_quotes(symbols):
+        return [dict(table[s], symbol=s) if s in table else {"symbol": s, "error": "没有查到该代码的行情"} for s in symbols]
+    monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)
+
+
+def test_track_compares_each_pick_with_the_benchmark(monkeypatch):
+    later = "2026-12-03T15:00:00+08:00"
+    rec = _record([{"symbol": "600001.SH", "name": "甲", "market": "CN", "currency": "CNY", "price": 10.0},
+                   {"symbol": "600002.SH", "name": "乙", "market": "CN", "currency": "CNY", "price": 20.0},
+                   {"symbol": "600003.SH", "name": "丙", "market": "CN", "currency": "CNY", "price": 5.0}],
+                  {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4000.0, "time": "2026-12-01T15:00:01+08:00"}})
+    _quotes(monkeypatch, {"600001.SH": {"price": 11.0, "time": later}, "600002.SH": {"price": 19.0, "time": later},
+                          "000300.SH": {"price": 4100.0, "time": later}})
+    out = screen.track(rec)
+    assert out["comparable"] is True and out["days"] == 2
+    assert [r["change_pct"] for r in out["items"]] == [10.0, -5.0, None]
+    assert [r["beat_benchmark"] for r in out["items"]] == [True, False, None]
+    assert out["items"][2]["error"] and any("1 只取不到现在的价格" in n and "丙" in n for n in out["notes"])
+    (cn,) = out["summary"]
+    assert cn["benchmark"]["change_pct"] == 2.5 and cn["avg_change_pct"] == 2.5 and cn["median_change_pct"] == 2.5
+    assert (cn["count"], cn["up"], cn["down"], cn["beat"], cn["excess_pct"]) == (2, 1, 1, 1, 0.0)
+    text = " ".join(out["notes"])
+    assert "不复权" in text and "说明不了什么" in text and "等权" in text and "策略是纪律" in out["disclaimer"]
+
+
+def test_track_on_the_same_day_has_nothing_to_compare(monkeypatch):
+    rec = _record([{"symbol": "600001.SH", "name": "甲", "market": "CN", "currency": "CNY", "price": 10.0}],
+                  {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4000.0, "time": "2026-12-03T10:00:00+08:00"}},
+                  fetched_at="2026-12-03T10:00:05+08:00")
+    _quotes(monkeypatch, {"600001.SH": {"price": 10.5, "time": "2026-12-03T15:00:00+08:00"},
+                          "000300.SH": {"price": 4050.0, "time": "2026-12-03T15:00:01+08:00"}})
+    out = screen.track(rec)
+    assert out["comparable"] is False and out["items"][0]["change_pct"] is None and out["items"][0]["price_now"] == 10.5
+    assert out["summary"][0]["avg_change_pct"] is None and "还没有可比的数据" in out["notes"][0]
+
+
+def test_track_handles_each_market_on_its_own(monkeypatch):
+    rec = _record([{"symbol": "600001.SH", "name": "甲", "market": "CN", "currency": "CNY", "price": 10.0},
+                   {"symbol": "00700.HK", "name": "腾讯控股", "market": "HK", "currency": "HKD", "price": 600.0}],
+                  {"CN": {"symbol": "000300.SH", "name": "沪深300", "price": 4000.0, "time": "2026-12-01T15:00:01+08:00"},
+                   "HK": {"symbol": "HSI.HK", "name": "恒生指数", "price": 25000.0, "time": "2026-12-03T16:08:00+08:00"}})
+    _quotes(monkeypatch, {"600001.SH": {"price": 9.0, "time": "2026-12-03T15:00:00+08:00"},
+                          "00700.HK": {"price": 630.0, "time": "2026-12-03T16:08:00+08:00"},
+                          "000300.SH": {"price": 3900.0, "time": "2026-12-03T15:00:01+08:00"},
+                          "HSI.HK": {"price": 25500.0, "time": "2026-12-03T16:08:00+08:00"}})
+    out = screen.track(rec)
+    cn, hk = out["summary"]
+    assert cn["comparable"] and cn["avg_change_pct"] == -10.0 and cn["benchmark"]["change_pct"] == -2.5 and cn["beat"] == 0
+    assert not hk["comparable"] and hk["avg_change_pct"] is None and hk["benchmark"]["change_pct"] is None
+    assert out["comparable"] is True and any("有的市场" in n for n in out["notes"])
+
+
+def test_records_have_their_own_table_and_limit(tmp_path, monkeypatch):
+    import sqlite3
+
+    from stockagent import store as store_mod
+    path = tmp_path / "old.db"                     # 老版本的数据库：没有 screen_runs 这张表
+    db = sqlite3.connect(path)
+    db.executescript("CREATE TABLE watchlist (symbol TEXT PRIMARY KEY, name TEXT NOT NULL, market TEXT NOT NULL, "
+                     "kind TEXT NOT NULL DEFAULT 'stock', added_at REAL NOT NULL, position INTEGER NOT NULL DEFAULT 0);"
+                     "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+                     "INSERT INTO watchlist VALUES ('600519.SH', '贵州茅台', 'CN', 'stock', 1, 0);"
+                     "INSERT INTO kv VALUES ('watchlist_seeded', '1');")
+    db.close()
+    s = store_mod.Store(path)
+    assert s.list_screen_runs() == [] and [w["symbol"] for w in s.watchlist()] == ["600519.SH"]
+    monkeypatch.setattr(store_mod, "MAX_SCREEN_RUNS", 3)
+    monkeypatch.setattr(store_mod, "MAX_ARTIFACTS", 1)
+    ids = []
+    for i in range(5):
+        ids.append(s.save_screen_run({"title": f"第{i}次", "universe": {"id": "hs300"}, "preset": None,
+                                      "counts": {"matched": i}, "items": [{"symbol": "600519.SH"}] * i}))
+        time.sleep(0.002)
+    for _ in range(3):
+        s.save_artifact("backtest", "回测", {"x": 1})            # 回测结果挤不掉选股记录
+    listed = s.list_screen_runs()
+    assert [r["id"] for r in listed] == ids[:1:-1] and listed[0]["title"] == "第4次" and listed[0]["shown"] == 4
+    got = s.get_screen_run(ids[-1])
+    assert got["id"] == ids[-1] and got["title"] == "第4次" and isinstance(got["created_at"], float)
+    assert s.delete_screen_run(ids[-1]) and not s.delete_screen_run(ids[-1]) and s.get_screen_run(ids[-1]) is None
+    s.close()

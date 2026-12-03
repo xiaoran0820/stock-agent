@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Callable
 
 import numpy as np
@@ -878,4 +878,117 @@ def meta() -> dict:
                    "quote_limit": QUOTE_LIMIT, "tech_limit": TECH_LIMIT, "tech_max_len": expr_mod.MAX_LEN},
         "expression_help": expr_mod.DOC,
         "disclaimer": DISCLAIMER,
+    }
+
+
+# ------------------------------------------------------------ 事后跟踪 ----
+
+TRACK_RAW_NOTE = ("用的是不复权的价格直接比：这期间有分红除息的股票，涨幅会被少算（除息那天价格掉下来不是亏损）；"
+                  "有送转、拆股的，会显示成大跌。")
+TRACK_SAMPLE_NOTE = ("这只是某一天按一条规则选出的一批股票，涨跌里运气占很大一部分。" + SMALL_SAMPLE
+                     + "要看一个选法好不好，得攒很多次、很长时间的记录再比。")
+TRACK_WEIGHT_NOTE = "平均涨跌是等权的：每只股票算一份，不考虑手数、费用和买不买得进（涨停、停牌）。"
+
+
+def _iso_date(text) -> date | None:
+    try:
+        return datetime.fromisoformat(str(text)).date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _chg_pct(then, now) -> float | None:
+    if not then or now is None or not math.isfinite(float(then)) or not math.isfinite(float(now)):
+        return None
+    return round((float(now) / float(then) - 1) * 100, 2)
+
+
+def track(record: dict) -> dict:
+    """一条选股记录的事后跟踪：这批股票现在的价格、各自的涨跌、等权平均，和同期基准指数比。
+
+    每个市场分开算：记录时的数据日期（基准指数的行情时间）和现在是同一天，就是"还没有可比的数据"。
+    """
+    started = time.time()
+    items = list(record.get("items") or [])
+    benches = dict(record.get("benchmarks") or {})
+    wanted = [i["symbol"] for i in items] + [b["symbol"] for b in benches.values()]
+    quotes = {q["symbol"]: q for q in ds.get_quotes(list(dict.fromkeys(wanted)))} if wanted else {}
+
+    def price(sym):
+        q = quotes.get(sym) or {}
+        return (None, q.get("error")) if q.get("error") or q.get("price") is None else (q["price"], None)
+
+    then_day = _iso_date(record.get("fetched_at"))
+    markets = list(dict.fromkeys([i["market"] for i in items] + list(benches)))
+    by_market: dict[str, dict] = {}
+    for m in markets:
+        b = benches.get(m)
+        q = quotes.get(b["symbol"]) if b else None
+        day_then = _iso_date(b.get("time")) if b else None
+        day_now = _iso_date(q.get("time")) if q and not q.get("error") else None
+        if day_now is None:                    # 基准取不到时，看这个市场里随便一只股票的行情时间
+            day_now = next((_iso_date(quotes[i["symbol"]].get("time")) for i in items
+                            if i["market"] == m and i["symbol"] in quotes and quotes[i["symbol"]].get("time")), None)
+        day_then = day_then or then_day
+        comparable = bool(day_then and day_now and day_now > day_then)
+        bench = None
+        if b:
+            now, _ = price(b["symbol"])
+            bench = {"symbol": b["symbol"], "name": b.get("name"), "price_then": b.get("price"), "price_now": now,
+                     "change_pct": _chg_pct(b.get("price"), now) if comparable else None}
+        by_market[m] = {"market": m, "name": MARKET_NAMES.get(m, m), "comparable": comparable,
+                        "data_date_then": day_then.isoformat() if day_then else None,
+                        "data_date_now": day_now.isoformat() if day_now else None, "benchmark": bench}
+
+    rows, missing = [], []
+    for it in items:
+        now, err = price(it["symbol"])
+        g = by_market[it["market"]]
+        chg = _chg_pct(it.get("price"), now) if g["comparable"] else None
+        bench_chg = (g["benchmark"] or {}).get("change_pct")
+        rows.append({"symbol": it["symbol"], "name": it["name"], "market": it["market"], "currency": it.get("currency"),
+                     "price_then": it.get("price"), "price_now": now, "change_pct": chg,
+                     "beat_benchmark": (chg > bench_chg) if chg is not None and bench_chg is not None else None,
+                     "error": err})
+        if err:
+            missing.append(it["name"])
+
+    summary = []
+    for m, g in by_market.items():
+        vals = [r["change_pct"] for r in rows if r["market"] == m and r["change_pct"] is not None]
+        if not any(r["market"] == m for r in rows):
+            continue
+        bench_chg = (g["benchmark"] or {}).get("change_pct")
+        avg = round(float(np.mean(vals)), 2) if vals else None
+        summary.append({**g, "count": len(vals),
+                        "avg_change_pct": avg,
+                        "median_change_pct": round(float(np.median(vals)), 2) if vals else None,
+                        "up": sum(1 for v in vals if v > 0), "down": sum(1 for v in vals if v < 0),
+                        "beat": sum(1 for r in rows if r["market"] == m and r["beat_benchmark"]),
+                        "excess_pct": round(avg - bench_chg, 2) if avg is not None and bench_chg is not None else None})
+
+    comparable = any(g["comparable"] for g in summary)
+    notes = []
+    if not comparable:
+        notes.append("这条记录和现在还是同一个交易日的数据，还没有可比的数据；过一个交易日以后再来看。")
+    elif not all(g["comparable"] for g in summary):
+        notes.append("有的市场和记录时还是同一个交易日，那部分还没有可比的数据。")
+    if missing:
+        notes.append(f"{len(missing)} 只取不到现在的价格（可能停牌、退市或者代码变了），没有算进去："
+                     + "、".join(missing[:5]))
+    notes += [TRACK_RAW_NOTE, TRACK_WEIGHT_NOTE, TRACK_SAMPLE_NOTE]
+    created = record.get("created_at")
+    return {
+        "type": "screen_track",
+        "id": record.get("id"),
+        "title": record.get("title"),
+        "created_at": created,
+        "as_of": record.get("as_of"),
+        "days": int((time.time() - created) // 86400) if isinstance(created, (int, float)) else None,
+        "comparable": comparable,
+        "items": rows,
+        "summary": summary,
+        "notes": notes,
+        "disclaimer": DISCLAIMER,
+        "elapsed_ms": int((time.time() - started) * 1000),
     }

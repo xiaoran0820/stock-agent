@@ -422,7 +422,34 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
     @app.post("/api/screen")
     def screen_run(body: ScreenBody):
         req = screen_mod.ScreenRequest(**{k: v for k, v in dump(body).items() if k != "save"})
-        return screen_mod.run(req, store.watchlist())
+        result = screen_mod.run(req, store.watchlist())
+        if body.save and result["items"]:           # 一只都没选出来的不存：没有可以跟踪的
+            result["id"] = store.save_screen_run(result)
+        return result
+
+    @app.get("/api/screen/runs")
+    def screen_runs(limit: int = Query(50, ge=1, le=200)):
+        return {"items": store.list_screen_runs(limit)}
+
+    def _screen_run(rid: str) -> dict:
+        record = store.get_screen_run(rid[:40])
+        if record is None:
+            raise HTTPException(404, "没有这条选股记录（可能已经删了）")
+        return record
+
+    @app.get("/api/screen/runs/{rid}")
+    def screen_run_get(rid: str):
+        return _screen_run(rid)
+
+    @app.get("/api/screen/runs/{rid}/track")
+    def screen_run_track(rid: str):
+        return screen_mod.track(_screen_run(rid))
+
+    @app.delete("/api/screen/runs/{rid}")
+    def screen_run_delete(rid: str):
+        if not store.delete_screen_run(rid[:40]):
+            raise HTTPException(404, "没有这条选股记录（可能已经删了）")
+        return {"ok": True}
 
     # ---------------------------------------------------------- 策略信号 ----
     @app.get("/api/signals")

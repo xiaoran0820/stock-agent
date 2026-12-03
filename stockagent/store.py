@@ -1,4 +1,4 @@
-"""本地存储（SQLite）：自选股、对话记录、回测结果。单用户应用，一把锁足够。"""
+"""本地存储（SQLite）：自选股、对话记录、回测结果、选股记录。单用户应用，一把锁足够。"""
 
 from __future__ import annotations
 
@@ -24,9 +24,14 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, id);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brain_state (conversation_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS screen_runs (
+    id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, universe TEXT NOT NULL,
+    preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_screen_runs_time ON screen_runs(created_at);
 """
 
 MAX_ARTIFACTS = 400
+MAX_SCREEN_RUNS = 500      # 选股记录单独一张表、单独的上限：要隔几周几个月回头看，不能被回测结果挤掉
 DEFAULT_WATCHLIST = [
     ("000300.SH", "沪深300", "CN", "index"), ("600519.SH", "贵州茅台", "CN", "stock"),
     ("300750.SZ", "宁德时代", "CN", "stock"), ("00700.HK", "腾讯控股", "HK", "stock"),
@@ -120,6 +125,32 @@ class Store:
             sql += " WHERE kind=?"
             args = (kind,)
         return self._all(sql + " ORDER BY created_at DESC LIMIT ?", args + (limit,))
+
+    # -- 选股记录 -------------------------------------------------------------
+    def save_screen_run(self, result: dict) -> str:
+        """存一次选股的完整结果（和接口当时返回的一样），返回记录 id。超过上限时删掉最老的。"""
+        rid = new_id()
+        with self._lock:
+            self._run("INSERT INTO screen_runs VALUES (?,?,?,?,?,?,?,?)",
+                      (rid, time.time(), str(result.get("title") or "")[:200], (result.get("universe") or {}).get("id", ""),
+                       (result.get("preset") or {}).get("id"), int((result.get("counts") or {}).get("matched") or 0),
+                       len(result.get("items") or []), json.dumps({**result, "id": rid}, ensure_ascii=False)))
+            self._run("DELETE FROM screen_runs WHERE id NOT IN "
+                      "(SELECT id FROM screen_runs ORDER BY created_at DESC LIMIT ?)", (MAX_SCREEN_RUNS,))
+        return rid
+
+    def get_screen_run(self, rid: str) -> dict | None:
+        row = self._one("SELECT created_at, payload FROM screen_runs WHERE id=?", (rid,))
+        if not row:
+            return None
+        return {**json.loads(row["payload"]), "id": rid, "created_at": row["created_at"]}
+
+    def list_screen_runs(self, limit: int = 50) -> list[dict]:
+        return self._all("SELECT id, created_at, title, universe, preset, matched, shown FROM screen_runs "
+                         "ORDER BY created_at DESC LIMIT ?", (limit,))
+
+    def delete_screen_run(self, rid: str) -> bool:
+        return self._run("DELETE FROM screen_runs WHERE id=?", (rid,)) > 0
 
     # -- 对话 -----------------------------------------------------------------
     def create_conversation(self, title: str = "新对话") -> dict:

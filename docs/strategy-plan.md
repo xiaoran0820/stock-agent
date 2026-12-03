@@ -146,17 +146,17 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 ## 6. 接口
 
-状态：`GET /api/status` 的 `features`、选股的两个接口（第 1 步）、策略信号的两个接口（第 2 步）已定稿；选股记录的几个接口还是 leader 的建议稿，第 3 步做完再改。
+状态：全部定稿（选股第 1 步、策略信号第 2 步、选股记录第 3 步）。
 
 | 接口 | 作用 | 状态 |
 |---|---|---|
 | `GET /api/status` | 多一个 `features` 数组 | 定稿，见 6.1 |
 | `GET /api/screen/meta` | 股票池、可筛字段、比较符、剔除项、内置选股策略 | 定稿，见 6.2 |
-| `POST /api/screen` | 跑一次选股 | 定稿，见 6.3（`save` 第 3 步才生效） |
-| `GET /api/screen/runs` | 选股记录列表 | 建议稿 |
-| `GET /api/screen/runs/{id}` | 一条记录的内容 | 建议稿 |
-| `GET /api/screen/runs/{id}/track` | 这条记录的事后跟踪 | 建议稿 |
-| `DELETE /api/screen/runs/{id}` | 删一条记录 | 建议稿 |
+| `POST /api/screen` | 跑一次选股（默认存一条选股记录） | 定稿，见 6.3 |
+| `GET /api/screen/runs` | 选股记录列表 | 定稿，见 6.6 |
+| `GET /api/screen/runs/{id}` | 一条记录的内容 | 定稿，见 6.6 |
+| `GET /api/screen/runs/{id}/track` | 这条记录的事后跟踪 | 定稿，见 6.7 |
+| `DELETE /api/screen/runs/{id}` | 删一条记录 | 定稿，见 6.6 |
 | `GET /api/signals?symbol=…` | 一只股票上全部内置策略的信号和回测摘要；可选 `strategy` + `params` 只看一个 | 定稿，见 6.4 |
 | `GET /api/signals/watchlist?strategy=…` | 自选股在一个策略下的状态总览 | 定稿，见 6.5 |
 
@@ -262,7 +262,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
   "tech": "close > ma(close, 60)",     // 可选，≤ 600 字；对前 30 只逐只取日 K，按最近一根完整的日 K 判断
   "limit": 30,                         // 1~100，默认 30
   "exclude": ["st", "suspended", "new", "bj"],      // 省略 = 默认全开；[] 表示什么都不剔除
-  "save": true                         // 存一条选股记录（第 3 步才生效；现在一律不存，id 为 null）
+  "save": true                         // 默认 true：存一条选股记录；一只都没选出来的不存。页面上调参数预览时用 false
 }
 ```
 
@@ -271,7 +271,7 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 ```jsonc
 {
   "type": "screen",
-  "id": null,                          // 第 3 步以后是选股记录的 id（save 为 false 时仍是 null）
+  "id": "kq3V0b7xY2s",                 // 选股记录的 id；save 为 false 或者一只都没选出来时是 null
   "title": "沪深300 · 低估值",
   "universe": {"id": "hs300", "name": "沪深300", "market": "CN", "size": 300},   // size：池里有几只（以接口返回为准）
   "preset": {"id": "value", "title": "低估值", "params": {"pe_max": 15.0, ...}} ,  // 自己搭条件时是 null
@@ -397,6 +397,47 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 
 每只的状态和 6.4 查同一只、同一个策略时完全一样。错误：400（策略不对，同 6.4）、422（缺 `strategy`）。个别股票出错放进 `errors`，不让整个接口失败。
 
+### 6.6 选股记录：列表、内容、删除
+
+`POST /api/screen` 默认把返回的整个结果存成一条记录（单独一张表，最多留最近 500 条，回测结果挤不掉它）。
+
+- `GET /api/screen/runs?limit=50`（1~200）：`{"items": [{"id", "created_at", "title", "universe", "preset", "matched", "shown"}]}`，新的在前。`created_at` 是 Unix 时间戳（秒，和回测结果列表一样）；`universe` 是池的 id，`preset` 是策略 id（自己搭条件时是 null），`matched` 符合的只数，`shown` 存下来的只数。
+- `GET /api/screen/runs/{id}`：当时 `POST /api/screen` 返回的整个结果（形状同 6.3），外加 `created_at`。页面可以用同一套代码画出来。没有这条记录时 404：`{"error": "没有这条选股记录（可能已经删了）"}`。
+- `DELETE /api/screen/runs/{id}`（要带 `X-Requested-With`）：`{"ok": true}`；没有这条 404。
+
+### 6.7 `GET /api/screen/runs/{id}/track`
+
+这批股票现在的价格、各自涨跌、等权平均，和同期基准指数比。每个市场分开算；记录时的数据日期（基准指数的行情时间）和现在是同一天的，那个市场"还没有可比的数据"（涨跌都是 null）。
+
+```jsonc
+{
+  "type": "screen_track",
+  "id": "kq3V0b7xY2s", "title": "沪深300 · 低估值",
+  "created_at": 1796297160.3,          // 记录的时间（Unix 秒）
+  "as_of": "2026-12-01T15:00:01+08:00",  // 记录时的数据时间
+  "days": 2,                           // 过了几天（自然日）
+  "comparable": true,                  // 有没有哪个市场已经可以比了
+  "items": [{"symbol": "601398.SH", "name": "工商银行", "market": "CN", "currency": "CNY",
+             "price_then": 7.33, "price_now": 7.51, "change_pct": 2.46,       // 不可比时 change_pct 是 null
+             "beat_benchmark": true,                                          // 跑赢同市场的基准没有；算不出是 null
+             "error": null}],                                                 // 取不到现价时是原因，price_now 为 null
+  "summary": [{                        // 每个市场一行（多数记录只有一个市场）
+    "market": "CN", "name": "A股", "comparable": true,
+    "data_date_then": "2026-12-01", "data_date_now": "2026-12-03",
+    "benchmark": {"symbol": "000300.SH", "name": "沪深300", "price_then": 4000.0, "price_now": 4100.0, "change_pct": 2.5},
+    "count": 28,                       // 算进平均的只数
+    "avg_change_pct": 2.5, "median_change_pct": 1.9, "up": 18, "down": 10,
+    "beat": 15,                        // 跑赢基准的只数
+    "excess_pct": 0.0                  // 等权平均减基准涨跌（百分点）
+  }],
+  "notes": ["...不复权的价格直接比……", "...等权……", "...次数少的时候，跑赢还是跑输都说明不了什么……"],
+  "disclaimer": "...策略是纪律，不是预测……",
+  "elapsed_ms": 320
+}
+```
+
+页面要把 `notes` 都显示出来（尤其是"不复权"和"次数少说明不了什么"两条）。
+
 ## 7. 助手
 
 - 两个新工具（`stockagent/tools.py`）：按策略或条件选股；查一只股票（或自选股）的策略信号。返回给模型的内容要精简（现有工具的 `_compact_quote` 是例子），同时给页面一张卡片的数据（看现有工具怎么带卡片）。
@@ -488,3 +529,15 @@ GET https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList
 - **指数照样算，标 `tradable: false`**，`notes` 里说"指数不能直接交易"。
 - **自选股总览最多算前 60 只**，逐只顺序取 K 线；个别股票失败放进 `errors`。总览里没有回测摘要（要看就点进单只），每只的状态和单只查询完全一样（测试核对）。
 - `params` 里的 `1e999` 这类数会让 `normalize_params` 抛 `OverflowError`（audit 的 A6），信号接口自己接住，回 400；`normalize_params` 本身没改，留给 audit 的修复。
+
+### 第 3 步：选股记录和事后跟踪
+
+做了什么：`store.py` 新表 `screen_runs`（`CREATE TABLE IF NOT EXISTS`，老数据库打开时自动加上，测试里拿老结构的库核对过）、`save_screen_run` 等四个方法；`screen.track`；`POST /api/screen` 的 `save`；`GET /api/screen/runs`、`GET /api/screen/runs/{id}`、`GET /api/screen/runs/{id}/track`、`DELETE /api/screen/runs/{id}`。测试在 `tests/test_screen.py`（手算的跟踪例子、同一天、两个市场、上限和老库）和 `tests/test_server.py`。
+
+定下来的事和理由：
+
+- **单独一张表，最多 500 条**，和回测结果（`MAX_ARTIFACTS` 400 条、各种结果合在一起）分开，互相挤不掉。存的是当时接口返回的整个结果，这样记录和当时看到的一模一样，页面也能用同一套代码画。一条 30 只的记录约 11 KB、100 只的约 27 KB（拿 2026-12-03 的全部 A 股快照量的），500 条最多十几 MB。
+- **一只都没选出来的不存**：没有可以跟踪的东西。页面调参数预览时传 `save: false`，免得记录里全是试出来的。
+- **用不复权的价格直接比**，没有用复权因子修正：修正要逐只取 K 线（腾讯的复权接口取得密了会被封），一条记录最多 100 只，不值得。分红会让涨幅少算、送转拆股会显示成大跌，`notes` 里写明。
+- **"同一天"按每个市场基准指数的行情日期判断**：记录时和现在是同一个交易日，就不算涨跌（盘中选、收盘后看，也还是同一天）。自选股的记录可能有几个市场，各自判断、各自和自己市场的指数比。
+- **基准**：池本身是指数的用那个指数（沪深300、中证500、科创50……），全部 A 股、科创板、创业板用沪深300 / 科创50 / 创业板指，港股用恒生指数，自选股按市场取沪深300、恒生指数、标普500。
