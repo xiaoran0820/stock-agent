@@ -1,10 +1,131 @@
-"""测试公用：构造不联网的合成行情；记录对话后端回调的小工具。"""
+"""测试公用：断网保护；构造不联网的合成行情；记录对话后端回调的小工具。"""
 
 from __future__ import annotations
+
+import ipaddress
+import os
+import socket
 
 import numpy as np
 import pandas as pd
 import pytest
+
+# ---------------------------------------------------------------- 断网保护 ----
+# 测试一律不联网：行情、新闻用合成数据或录好的样本，模型服务用本机的模拟服务。以前没有东西拦着，漏了替身的测试
+# 有网时照样通过（悄悄去连真实接口，结果跟着行情变，被限流时还连累手工验证），2026-12-03 就查出过一条。
+# 这里在 pytest 进程里拦下本机以外的连接和域名解析：
+#   · 当场抛 NetworkBlocked。它不是 OSError：requests、httpx 不会把它包成"连不上"，
+#     代码里"取不到就降级"的处理（DataError 那一路）也接不住；
+#   · 每个测试结束时再查一遍、报一次失败：中间被 except Exception 吞掉、或者发生在别的线程里，也漏不掉。
+# 放行：127.0.0.0/8、::1、localhost、*.localhost（模拟的模型服务、桌面版的本机服务要用）；Unix 套接字；
+#   给监听用的解析（AI_PASSIVE，tests/test_launchers.py 故意拿一个无效的监听地址去解析）；
+#   IP 写法的解析（不发查询，真去连的时候再拦）。
+# 本机上开着的代理（127.0.0.1:7890 这类）会把请求转出去，光看连的是不是本机拦不住，
+#   所以测试进程里把 NO_PROXY 设成 *：环境变量和系统设置里的代理都不走，请求直接去连目标，在这里被拦下。
+# 拦不到：另起的解释器（启动脚本、桌面版自检的测试用了子进程），以及不经过 Python 的 socket 模块的连接。
+# 只在 pytest 里生效（pytest_configure 里才装上）：ios/fixtures.py 这类脚本也 import 这个文件，不能连它们一起拦。
+# 对应的测试在 tests/test_no_network.py。
+
+
+class NetworkBlocked(RuntimeError):
+    """测试里要连本机以外的地址。"""
+
+
+_attempts: list[str] = []            # 当前这个测试里被拦下的目标
+_originals: dict[str, tuple] = {}    # 装上之前的样子（原来有没有、是什么），pytest 结束时还原
+
+
+def _text(host) -> str | None:
+    if isinstance(host, (bytes, bytearray)):
+        return bytes(host).decode("ascii", "replace")
+    return host if isinstance(host, str) else None
+
+
+def _ip(host):
+    try:
+        return ipaddress.ip_address((_text(host) or "").split("%", 1)[0].strip("[]"))
+    except ValueError:
+        return None
+
+
+def _is_local(host) -> bool:
+    name = (_text(host) or "").strip().lower().rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    ip = _ip(name)
+    mapped = getattr(ip, "ipv4_mapped", None)        # ::ffff:127.0.0.1 这种写法
+    return ip is not None and (ip.is_loopback or bool(mapped and mapped.is_loopback))
+
+
+def _refuse(target: str):
+    _attempts.append(target)
+    raise NetworkBlocked(
+        f"测试不许联网：正要连 {target}。给这个测试换上替身（行情用合成数据或录好的样本，模型服务用 tests/fake_llm.py）；"
+        "本机地址（127.0.0.1、localhost）不受影响。说明在 tests/conftest.py「断网保护」。")
+
+
+def _guarded_connect(name: str):
+    real = getattr(socket.socket, name)
+
+    def guarded(self, address, *args, **kwargs):
+        if self.family in (socket.AF_INET, socket.AF_INET6):
+            pair = address if isinstance(address, tuple) else (address,)
+            if not (pair and _is_local(pair[0])):
+                _refuse(f"{_text(pair[0]) if pair else address}:{pair[1] if len(pair) > 1 else '?'}")
+        return real(self, address, *args, **kwargs)
+
+    guarded.__name__ = name
+    return guarded
+
+
+def _guarded_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    if host and not flags & socket.AI_PASSIVE and not _is_local(host) and _ip(host) is None:
+        _refuse(f"{_text(host)}:{port}（域名解析）")
+    return _originals["getaddrinfo"][1](host, port, family, type, proto, flags)
+
+
+def pytest_configure(config):
+    if _originals:
+        return
+    for name in ("connect", "connect_ex"):
+        _originals[name] = (name in vars(socket.socket), vars(socket.socket).get(name))
+        setattr(socket.socket, name, _guarded_connect(name))
+    _originals["getaddrinfo"] = (True, socket.getaddrinfo)
+    socket.getaddrinfo = _guarded_getaddrinfo
+    _originals["no_proxy"] = tuple(os.environ.get(name) for name in ("NO_PROXY", "no_proxy"))
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "*"
+
+
+def pytest_unconfigure(config):
+    for name in ("connect", "connect_ex"):
+        if name in _originals:
+            had, value = _originals.pop(name)
+            if had:
+                setattr(socket.socket, name, value)
+            else:
+                delattr(socket.socket, name)
+    if "getaddrinfo" in _originals:
+        socket.getaddrinfo = _originals.pop("getaddrinfo")[1]
+    for name, value in zip(("NO_PROXY", "no_proxy"), _originals.pop("no_proxy", ())):
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
+def network_attempts():
+    """每个测试结束时查一遍它有没有试过联网。故意去试的测试（tests/test_no_network.py）拿到这张单子，核对完自己清掉。"""
+    _attempts.clear()
+    yield _attempts
+    if _attempts:
+        tried = "、".join(dict.fromkeys(_attempts))
+        _attempts.clear()
+        pytest.fail(f"这个测试试图联网（{tried}），被断网保护拦下了：给它换上替身。说明在 tests/conftest.py「断网保护」。",
+                    pytrace=False)
+
+
+# ---------------------------------------------------------------- 合成行情 ----
 
 
 def make_frame(closes, opens=None, highs=None, lows=None, factor=None, start="2024-01-02", **flags) -> pd.DataFrame:
