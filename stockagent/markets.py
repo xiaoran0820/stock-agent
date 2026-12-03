@@ -88,6 +88,9 @@ def _cn_exchange(code: str) -> str:
 _RE_CN_PREFIX = re.compile(r"^(SH|SZ|BJ)(\d{6})$")
 _RE_CN_SUFFIX = re.compile(r"^(\d{6})\.(SH|SS|SZ|BJ)$")
 _RE_HK_PREFIX = re.compile(r"^HK(\d{1,5}|[A-Z]{2,8})$")
+# "HK" 后面跟字母的写法只认这几个恒生系列指数（恒生指数、国企指数、红筹指数、恒生科技指数）：
+# HKIT（纳斯达克）、HKXCY 这类不带后缀的美股代码也是 HK 开头。别的港股指数用 XXX.HK 的写法。
+_HK_PREFIX_INDEXES = {"HSI", "HSCEI", "HSCCI", "HSTECH"}
 _RE_HK_SUFFIX = re.compile(r"^(\d{1,5}|[A-Z]{2,8})\.HK$")
 _RE_US_TICKER = re.compile(r"^[A-Z][A-Z0-9]{0,6}([.\-][A-Z]{1,2})?$")
 
@@ -115,7 +118,11 @@ def parse_symbol(text: str) -> Symbol:
     m = _RE_CN_SUFFIX.match(s)
     if m:
         return Symbol(m.group(1), "SH" if m.group(2) == "SS" else m.group(2))
-    m = _RE_HK_SUFFIX.match(s) or _RE_HK_PREFIX.match(s)
+    m = _RE_HK_SUFFIX.match(s)
+    if not m:
+        m = _RE_HK_PREFIX.match(s)
+        if m and not m.group(1).isdigit() and m.group(1) not in _HK_PREFIX_INDEXES:
+            m = None                                   # 交给美股
     if m:
         body = m.group(1)
         return Symbol(body.zfill(5) if body.isdigit() else body, "HK")
