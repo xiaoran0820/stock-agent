@@ -105,6 +105,14 @@ def _prepare(spec: BacktestSpec, warmup: int) -> _Prepared:
         hist = ds.get_history(sym, start, end, warmup_days=warmup)
     except DataError as exc:
         raise BacktestError(str(exc)) from None
+    # 只用定下来的日 K，和策略信号、选股的技术条件一个规矩（ds.complete_bars）：今天这根还没定下来
+    # （交易时段、午休，或者刚收盘、收盘价和成交量还在更新）就不算，回测截至上一个交易日收盘。
+    # 以前盘中跑回测会把这一根算进去：终点按现价算，收盘前再跑数就变了；和信号页同一时刻说的状态对不上；
+    # 按收盘价成交时，还可能多出一笔到收盘就不成立的成交。
+    kept, dropped = ds.complete_bars(hist.df, sym.market)
+    last_final = kept["date"].iloc[-1].date() if dropped and len(kept) else None
+    if last_final is not None:                      # 除权除息也截到这一天，和 get_history 按 end 截的结果一样
+        hist = replace(hist, df=kept, events=[e for e in hist.events if e["date"] <= last_final.isoformat()])
     df = hist.df
     idx = np.flatnonzero((df["date"] >= np.datetime64(start)).to_numpy())
     if len(idx) == 0:
@@ -132,6 +140,9 @@ def _prepare(spec: BacktestSpec, warmup: int) -> _Prepared:
         rules = replace(rules, has_price_limit=False)
 
     notes: list[str] = []
+    if last_final is not None:
+        notes.append(f"今天的日 K 还没定下来（交易时段，或者刚收盘、收盘价和成交量还在更新），不算；"
+                     f"回测截至 {last_final} 收盘，今天这根定下来以后再跑才会算进去。")
     capital_auto = spec.initial_capital is None
     if capital_auto:
         one_lot = float(df["raw_close"].iloc[i0:i1 + 1].max()) * rules.lot_size

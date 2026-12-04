@@ -176,6 +176,46 @@ def test_unfinished_bar_is_left_out_during_trading(market, monkeypatch):
     assert after["intraday"] is False and after["as_of"] == last.isoformat()
 
 
+def test_backtests_leave_the_unfinished_bar_out_too(market, monkeypatch):
+    """回测和信号一个规矩：今天这根日 K 没定下来就不算，结果里写明截至哪天收盘。
+
+    2026-12-04 盘中看到的：信号说"截至 12-03 收盘"，同一时刻回测页的区间到 12-04，终点按现价算，没有任何提示。"""
+    df = frame(start="2023-05-01")
+    last, before = df["date"].iloc[-1].date(), df["date"].iloc[-2].date()
+    market["frames"]["600000.SH"] = df
+    real = service.complete_bars
+    spec = runner.BacktestSpec("600000", "ma_cross", start=last - timedelta(days=365 * 3), end=last)
+
+    def at(hour, minute):
+        now = datetime(last.year, last.month, last.day, hour, minute, tzinfo=CN_TZ)
+        monkeypatch.setattr(service, "complete_bars", lambda d, m, now_=None: real(d, m, now))
+
+    at(10, 30)                                                              # 上午还在交易
+    page = runner.run_backtest(spec)
+    assert page["period"]["end"] == before.isoformat() and page["series"]["dates"][-1] == before.isoformat()
+    assert page["notes"][0] == (f"今天的日 K 还没定下来（交易时段，或者刚收盘、收盘价和成交量还在更新），不算；"
+                                f"回测截至 {before} 收盘，今天这根定下来以后再跑才会算进去。")
+    sig = signals.for_symbol("600000", "ma_cross")                          # 同一时刻的信号：同一段行情、同一个结果
+    assert sig["period"]["end"] == page["period"]["end"] and sum("还没定下来" in n for n in sig["notes"]) == 1
+    assert sig["strategies"][0]["backtest"]["total_return_pct"] == page["metrics"]["total_return_pct"]
+    whole = runner.run_backtest(runner.BacktestSpec("600000", "ma_cross", start=spec.start, end=before))
+    assert whole["metrics"] == page["metrics"] and not any("还没定下来" in n for n in whole["notes"])
+    close = runner.run_backtest(runner.BacktestSpec("600000", "ma_cross", start=spec.start, end=last, execution="close"))
+    assert close["period"]["end"] == before.isoformat()                     # 按收盘价成交也一样，不拿没走完的这根成交
+    assert all(f["date"] <= before.isoformat() for f in close["fills"])
+    grid = runner.optimize("600000", "ma_cross", {"fast": [5, 10]}, common={"start": spec.start, "end": last})
+    assert any("还没定下来" in n for n in grid["notes"])
+    both = runner.compare(["600000"], [{"strategy": "ma_cross"}, {"strategy": "buy_hold"}], {"start": spec.start, "end": last})
+    assert both["period"]["end"] == before.isoformat() and len(both["rows"]) == 2
+    assert all(any("还没定下来" in n for n in row["notes"]) for row in both["rows"])
+
+    at(15, 20)                                                              # 收盘了，盘后交易还在加成交量：仍然不算
+    assert runner.run_backtest(spec)["period"]["end"] == before.isoformat()
+    at(16, 0)                                                               # 定下来以后：算进去，不再提示
+    done = runner.run_backtest(spec)
+    assert done["period"]["end"] == last.isoformat() and not any("还没定下来" in n for n in done["notes"])
+
+
 # ---------------------------------------------------------- 预热 ----
 
 def test_short_history_does_not_make_up_a_state(market):

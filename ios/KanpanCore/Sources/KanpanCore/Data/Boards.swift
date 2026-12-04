@@ -175,18 +175,4 @@ extension DataService {
             return members
         }
     }
-
-    /// 去掉今天还没定下来的那根日 K，返回 (行情, 是否去掉了)。
-    ///
-    /// 腾讯的日线在交易时段（以及午间休市、开盘前的集合竞价）会带上当天这根，拿它算信号，盘中会来回跳；
-    /// 收盘以后也要再过一段才定下来（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，见 MarketHours.dayBarFinal）。
-    /// 不识别节假日：节假日没有当天这根，自然也不会去掉什么。
-    public func completeBars(_ h: History, market: String) -> (History, Bool) {
-        let now = clock()
-        let today = Day.today(now, Markets.timeZone(market))
-        if let last = h.dates.last, let day = Day(iso: last), !(day < today), !MarketHours.isDayBarFinal(market, now: now) {
-            return (h.subset(Array(0..<(h.count - 1))), true)
-        }
-        return (h, false)
-    }
 }
