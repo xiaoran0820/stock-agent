@@ -547,18 +547,28 @@ def _load_pool(u: Universe, watchlist: list[dict] | None) -> _Pool:
     snap = ds.get_board(u.market, u.board, UNIVERSES["a_all"].min_total if u.market == "CN" else u.min_total)
     rows, notes = snap.rows, []
     size = snap.total
+    # 翻页时漏掉的股票，要说清是哪一份名单里的。快照漏的是全部 A 股（或港股主板）里的，不一定在这个池里：
+    # 整池就是快照的，照实说；按板块分出来的说不准，写"可能有"；指数池逐只对过成分股，一只不缺就和它无关，
+    # 不提（盘中选沪深300 时出过"股票池里有 1 只没有取到"，其实 300 只都在），缺了才提一句可能的原因。
+    # 指数池自己的名单漏了，另说一条。
     if u.index:
         members = ds.get_index_members(u.index, u.min_total)
         by_symbol = {r["symbol"]: r for r in rows}
-        rows = [by_symbol[s] for s in members if s in by_symbol]
-        lost = len(members) - len(rows)
+        rows = [by_symbol[s] for s in members.symbols if s in by_symbol]
+        lost = len(members.symbols) - len(rows)
+        if members.missing:
+            notes.append(f"翻页期间排名有变动，成分股名单里有 {members.missing} 只没有取到")
         if lost:
             notes.append(f"成分股里有 {lost} 只在全部 A 股的快照里没有找到，没有参加筛选")
-        size = len(members)
+            if snap.missing:
+                notes.append(f"翻页期间排名有变动，全部 A 股里有 {snap.missing} 只没有取到，缺的成分股可能就在其中")
+        size = len(members.symbols)
     elif u.segment:
         rows = [r for r in rows if r.get("board") == u.segment]
         size = len(rows)
-    if snap.missing:
+        if snap.missing:
+            notes.append(f"翻页期间排名有变动，全部 A 股里有 {snap.missing} 只没有取到，其中可能有{u.segment}的股票")
+    elif snap.missing:
         notes.append(f"翻页期间排名有变动，股票池里有 {snap.missing} 只没有取到")
     return _Pool(rows, size, snap.fetched_at, snap.intraday, notes)
 

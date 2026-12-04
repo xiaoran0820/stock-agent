@@ -1183,6 +1183,8 @@ def synthetic_boards() -> tuple[list, list, dict[str, list]]:
                "sz399006": [r for r in by_cap if r["stock_type"] == "GP-A-CYB"][:100],
                "sh000688": [r for r in by_cap if r["stock_type"] == "GP-A-KCB"][:50]}
     indexes = {code: sorted((basic(r) for r in rows), key=_sort_key("zxj")) for code, rows in members.items()}
+    # 成分股名单翻页时也会漏：中证500 的第二页里又出现了第一页的一只，被挤掉的那只两遍都取不到，名单少 1 只
+    indexes["sh000905"][260] = dict(indexes["sh000905"][40])
     # 翻页期间排名变动：后面的页里又出现了前面的股票（数也变了），被挤掉的就没取到；再加几行坏数据
     for at, src in ((1000, 150), (2500, 1800), (3900, 3000)):
         dup = dict(cn[src])

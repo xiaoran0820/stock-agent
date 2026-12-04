@@ -16,6 +16,14 @@ public struct Board {
     public let missing: Int
 }
 
+/// 一个指数的成分股名单。对应 Python 版 data/service.py 的 Members。
+public struct IndexMembers {
+    /// 统一代码
+    public let symbols: [String]
+    /// 翻页期间排名变动、名单里漏掉的只数（接口说的总只数 − 取到的）
+    public let missing: Int
+}
+
 /// 按腾讯代码索引、保持第一次出现的位置的原始行（Python 的 dict：同一个键后来的值覆盖前面的，位置不变）。
 struct RankRows {
     private(set) var codes: [String] = []
@@ -153,13 +161,16 @@ extension DataService {
         }
     }
 
-    /// A 股指数的成分股（统一代码）。排行榜按指数取只有基本字段，所以只拿名单，数据从全部 A 股的快照里对。
-    public func indexMembers(_ board: String, minTotal: Int = 1) async throws -> [String] {
+    /// A 股指数的成分股名单。排行榜按指数取只有基本字段，所以只拿名单，数据从全部 A 股的快照里对。
+    ///
+    /// 名单翻页时也可能漏一两只（容许范围和整池一样）：漏了的只数带在结果里，选股据此说明；这样的名单只留 10 分钟。
+    public func indexMembers(_ board: String, minTotal: Int = 1) async throws -> IndexMembers {
         let key = "members|\(board)"
         return try await locks.with(key) {
-            if let hit = self.cache.get(key) as? [String] { return hit }
+            if let hit = self.cache.get(key) as? IndexMembers { return hit }
             let (raw, _, missing) = try await self.loadBoard("CN", board, "price", minTotal: minTotal)
-            let members = raw.codes.compactMap { try? Symbol.fromTencent($0).canonical }
+            let members = IndexMembers(symbols: raw.codes.compactMap { try? Symbol.fromTencent($0).canonical },
+                                       missing: missing)
             self.cache.set(key, members, ttl: missing == 0 ? Self.membersTTL : 600)
             return members
         }

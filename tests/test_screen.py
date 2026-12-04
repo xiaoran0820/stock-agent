@@ -14,7 +14,7 @@ import pytest
 from stockagent import screen
 from stockagent.data import http, service, tencent
 from stockagent.data.http import DataError
-from stockagent.data.service import Board, History
+from stockagent.data.service import Board, History, Members
 from stockagent.markets import parse_symbol
 
 from .conftest import make_frame
@@ -195,8 +195,26 @@ def test_index_members_come_from_the_index_board(monkeypatch):
     sample = {**SAMPLES["index"], "data": {**SAMPLES["index"]["data"], "total": 6}}
     monkeypatch.setattr(http, "get_json", lambda url, params=None, **kw: sample)
     members = service.get_index_members("sh000016")
-    assert len(members) == 6 and all(re.fullmatch(r"\d{6}\.(SH|SZ)", m) for m in members)
+    assert len(members.symbols) == 6 and members.missing == 0
+    assert all(re.fullmatch(r"\d{6}\.(SH|SZ)", m) for m in members.symbols)
     assert seen[0]["board_code"] == "sh000016" and seen[0]["sort_type"] == "price"
+
+
+def test_an_index_list_that_lost_a_row_says_how_many(monkeypatch):
+    """成分股名单翻页时也可能漏（容许范围和整池一样）：漏了几只要带出来给选股说明，这样的名单只留 10 分钟。"""
+    rows = _cn_rows(450)
+    rows[300] = rows[10]                    # 第二页里又出现了第一页的股票；被挤掉的那只两遍都没取到
+    get_json, calls = _fake_board(rows)
+    monkeypatch.setattr(http, "get_json", get_json)
+    members = service.get_index_members("sh000905")
+    assert len(members.symbols) == 449 and members.missing == 1 and "600300.SH" not in members.symbols
+    assert len(calls) == 6                                                  # 少了就整份再取一遍
+    assert service._cache._data[("members", "sh000905")][0] - time.time() <= 600
+    service._cache.clear()
+    get_json, _ = _fake_board(_cn_rows(450))
+    monkeypatch.setattr(http, "get_json", get_json)
+    assert service.get_index_members("sh000905").missing == 0
+    assert service._cache._data[("members", "sh000905")][0] - time.time() > 600      # 全的名单留半天
 
 
 def test_ttl_follows_the_trading_session(monkeypatch):
@@ -230,14 +248,14 @@ def row(code: str, name: str = "", **kw) -> dict:
 @pytest.fixture
 def pool(monkeypatch):
     """把股票池、指数成分、批量行情换成手工构造的。返回 set(rows, members=None, quotes=None)。"""
-    state = {"rows": [], "members": None, "quotes": {}, "quote_calls": []}
+    state = {"rows": [], "members": None, "quotes": {}, "quote_calls": [], "missing": 0, "members_missing": 0}
 
     def get_board(market, board, min_total=1):
         rows = [r for r in state["rows"] if r["market"] == market]
-        return Board(market, board, rows, len(rows), time.time(), False)
+        return Board(market, board, rows, len(rows) + state["missing"], time.time(), False, state["missing"])
 
     def get_index_members(board, min_total=1):
-        return list(state["members"])
+        return Members(list(state["members"]), state["members_missing"])
 
     def get_quotes(symbols):
         state["quote_calls"].append(list(symbols))
@@ -256,8 +274,9 @@ def pool(monkeypatch):
     monkeypatch.setattr(screen.ds, "get_index_members", get_index_members)
     monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)
 
-    def setup(rows, members=None, quotes=None):
-        state.update(rows=rows, members=members, quotes=quotes or {})
+    def setup(rows, members=None, quotes=None, missing=0, members_missing=0):
+        """missing：快照翻页时漏掉的只数；members_missing：成分股名单翻页时漏掉的只数。"""
+        state.update(rows=rows, members=members, quotes=quotes or {}, missing=missing, members_missing=members_missing)
         return state
     return setup
 
@@ -386,6 +405,36 @@ def test_index_and_segment_pools(pool):
     assert r["benchmarks"]["CN"]["symbol"] == "000300.SH" and r["as_of"] == "2026-12-03T15:00:01+08:00"
     assert picked(run("star", conditions=[{"field": "price", "op": ">", "value": 0}])) == ["科创"]
     assert picked(run("chinext", conditions=[{"field": "price", "op": ">", "value": 0}])) == ["创业"]
+
+
+def test_rows_lost_while_paging_are_reported_against_the_right_list(pool):
+    """翻页时漏掉的股票，提示要说清是哪一份名单里的。
+
+    2026-12-04 盘中选沪深300，结果里写着"翻页期间排名有变动，股票池里有 1 只没有取到"，其实 300 只成分股都在：
+    漏的是全部 A 股快照里的一只，不在这个池里。"""
+    rows = [row("600001", "成分A"), row("600002", "成分B"), row("600003", "非成分"),
+            row("688001", "科创", board="科创板"), row("300001", "创业", board="创业板")]
+    anything = [{"field": "price", "op": ">", "value": 0}]
+
+    def about_paging(universe):
+        r = run(universe, conditions=anything)
+        return [n for n in r["notes"] if "翻页期间" in n or "没有找到" in n], r["universe"]["size"]
+
+    pool(rows, members=["600001.SH", "600002.SH"], missing=2)                  # 快照漏了 2 只
+    assert about_paging("a_all") == (["翻页期间排名有变动，股票池里有 2 只没有取到"], 7)     # 整池就是快照：照实说
+    assert about_paging("star") == (["翻页期间排名有变动，全部 A 股里有 2 只没有取到，其中可能有科创板的股票"], 1)
+    assert about_paging("chinext")[0] == ["翻页期间排名有变动，全部 A 股里有 2 只没有取到，其中可能有创业板的股票"]
+    assert about_paging("hs300") == ([], 2)                                   # 成分股一只不缺：和这个池无关，不提
+
+    pool(rows, members=["600001.SH", "600002.SH", "600099.SH"], missing=2)     # 有一只成分股没在快照里：可能就是漏的
+    assert about_paging("hs300") == (["成分股里有 1 只在全部 A 股的快照里没有找到，没有参加筛选",
+                                      "翻页期间排名有变动，全部 A 股里有 2 只没有取到，缺的成分股可能就在其中"], 3)
+
+    pool(rows, members=["600001.SH", "600002.SH"], members_missing=1)          # 快照是全的，成分股名单自己漏了 1 只
+    assert about_paging("hs300") == (["翻页期间排名有变动，成分股名单里有 1 只没有取到"], 2)
+
+    pool(rows, members=["600001.SH", "600002.SH"])                             # 都是全的：什么都不说
+    assert [about_paging(u)[0] for u in ("a_all", "star", "chinext", "hs300")] == [[], [], [], []]
 
 
 def test_hk_pool_has_no_n_day_changes(pool):
