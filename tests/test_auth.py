@@ -45,13 +45,29 @@ def test_outside_names_that_look_local_are_refused(make, address):
 
 
 @pytest.mark.parametrize("address", [
-    "http://localhost:8000", "http://127.0.0.1:8000", "http://127.0.0.2:8000", "http://[::1]:8000",
-    "http://kanpan.localhost:8000",
+    "http://localhost:8000", "http://127.0.0.1:8000", "http://127.0.0.2:8000", "http://kanpan.localhost:8000",
 ])
 def test_real_local_addresses_still_work(make, address):
     client = make(address=address)
     assert client.get("/api/conversations").status_code == 200
     assert client.get("/api/status").json()["authenticated"] is True
+
+
+# IPv6 的地址用 Host 请求头给，不当成测试客户端的地址：旧版 starlette（旧 iPhone 打包那套依赖里的 0.50，CI 的
+# ios-dependencies 任务用它）的测试客户端自己解析不了 http://[::1]:8000，请求还没到服务端就报 ValueError。
+# 服务端看的本来就是 Host 这个头；下面那条"不是本机的 IPv6 被拒"同时说明这个头确实送到了。
+@pytest.mark.parametrize("host", ["[::1]:8000", "[::1]"])
+def test_the_ipv6_local_address_still_works(make, host):
+    client = make()
+    assert client.get("/api/conversations", headers={"Host": host}).status_code == 200
+    assert client.get("/api/status", headers={"Host": host}).json()["authenticated"] is True
+
+
+def test_an_ipv6_address_that_is_not_this_machine_is_refused(make):
+    client = make()
+    resp = client.get("/api/conversations", headers={"Host": "[2001:db8::1]:8000"})
+    assert resp.status_code == 403 and "本机地址" in resp.json()["error"]
+    assert client.get("/api/status", headers={"Host": "[2001:db8::1]:8000"}).json()["authenticated"] is False
 
 
 def test_changing_the_password_signs_out_old_sessions(make):
