@@ -158,4 +158,4 @@ Python 那边还在改（strategy 会话在做第 3~6 步和修 bug），所以�
 | 回测只用定下来的日 K | `04b96a6` | `completeBars` 挪到 `BacktestData` 的扩展上（回测拿到的是这个协议），`Runner.prepare` 去掉今天没定下来的那根并加一条提示。素材的盘中那一组（`open`）加了 `backtest` 场景，对应 `ScreenParityTests.testOpenBacktests` |
 
 - `ios/fixtures.py` 的 `normalize_run`（和 `ScreenParityTests.normalize`）认的记录类型加了对比、寻优：它们的结果也带随机编号，放进选股那组素材时要换成占位。
-- `swift test` 202 个全过，`./run.sh test` 684 个全过，`ios/fixtures.py check` 跑两次一致。没重新编译 App，没装到模拟器。
+- `swift test` 202 个全过，`./run.sh test` 684 个全过，`ios/fixtures.py check` 跑两次一致。App 重新编译通过（`xcodebuild`，给模拟器用的 Release 版）；没装到模拟器，没在 App 里看。
