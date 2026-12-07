@@ -16,10 +16,11 @@ from .. import __version__
 from .. import indicators as ind
 from .. import screen as screen_mod
 from ..aiprofile import MAX_KEY, MAX_MODEL, MAX_URL, ProfileError, ProfileStore, build_profile, presets_public
-from ..backtest import rl, runner
-from ..backtest import signals as signals_mod
-from ..backtest.expr import DOC as EXPR_DOC
-from ..backtest.strategies import list_strategies
+from ..backtest import rl
+from .quant import runner
+from .quant import signals as signals_mod
+from .quant.expr import DOC as EXPR_DOC
+from .quant.strategies import list_strategies
 from ..brain import Brain, agent_status, create_brain
 from ..brain.wire import WireError, check_connection, list_models
 from ..chat import ChatError, ChatService
