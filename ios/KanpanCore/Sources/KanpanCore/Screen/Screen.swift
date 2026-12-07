@@ -424,19 +424,33 @@ public enum Screen {
         var rows = snap.rows
         var notes: [String] = []
         var size = snap.total
+        // 翻页时漏掉的股票，要说清是哪一份名单里的。快照漏的是全部 A 股（或港股主板）里的，不一定在这个池里：
+        // 整池就是快照的，照实说；按板块分出来的说不准，写「可能有」；指数池逐只对过成分股，一只不缺就和它无关，
+        // 不提（盘中选沪深300 时出过「股票池里有 1 只没有取到」，其实 300 只都在），缺了才提一句可能的原因。
+        // 指数池自己的名单漏了，另说一条。
         if !u.index.isEmpty {
             let members = try await data.indexMembers(u.index, minTotal: u.minTotal)
             var bySymbol: [String: JSONObject] = [:]
             for r in rows { bySymbol[r["symbol"]?.stringValue ?? ""] = r }
-            rows = members.compactMap { bySymbol[$0] }
-            let lost = members.count - rows.count
-            if lost > 0 { notes.append("成分股里有 \(lost) 只在全部 A 股的快照里没有找到，没有参加筛选") }
-            size = members.count
+            rows = members.symbols.compactMap { bySymbol[$0] }
+            let lost = members.symbols.count - rows.count
+            if members.missing > 0 { notes.append("翻页期间排名有变动，成分股名单里有 \(members.missing) 只没有取到") }
+            if lost > 0 {
+                notes.append("成分股里有 \(lost) 只在全部 A 股的快照里没有找到，没有参加筛选")
+                if snap.missing > 0 {
+                    notes.append("翻页期间排名有变动，全部 A 股里有 \(snap.missing) 只没有取到，缺的成分股可能就在其中")
+                }
+            }
+            size = members.symbols.count
         } else if !u.segment.isEmpty {
             rows = rows.filter { $0["board"]?.stringValue == u.segment }
             size = rows.count
+            if snap.missing > 0 {
+                notes.append("翻页期间排名有变动，全部 A 股里有 \(snap.missing) 只没有取到，其中可能有\(u.segment)的股票")
+            }
+        } else if snap.missing > 0 {
+            notes.append("翻页期间排名有变动，股票池里有 \(snap.missing) 只没有取到")
         }
-        if snap.missing > 0 { notes.append("翻页期间排名有变动，股票池里有 \(snap.missing) 只没有取到") }
         return Pool(rows: rows, size: size, fetchedAt: snap.fetchedAt, intraday: snap.intraday, notes: notes)
     }
 

@@ -16,7 +16,7 @@ from stockagent.backtest.signals import signal_strategies
 from stockagent.brain.fake import FakeBrain
 from stockagent.brain.prompts import AGENT_DESCRIPTION, SYSTEM_PROMPT
 from stockagent.data import service
-from stockagent.data.service import Board, History
+from stockagent.data.service import Board, History, Members
 from stockagent.markets import parse_symbol
 from stockagent.store import Store
 from stockagent.tools import ToolContext
@@ -60,7 +60,7 @@ def board(monkeypatch):
                 if str(s) in BENCH else {"symbol": str(s), "error": "没有行情"} for s in symbols]
 
     def get_index_members(index, min_total=1):          # 沪深300 这类指数池的成分股（演示模式选的就是沪深300）
-        return [r["symbol"] for r in rows if r["market"] == "CN"]
+        return Members([r["symbol"] for r in rows if r["market"] == "CN"])
 
     monkeypatch.setattr(screen.ds, "get_board", get_board)
     monkeypatch.setattr(screen.ds, "get_quotes", get_quotes)

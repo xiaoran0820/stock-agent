@@ -1183,6 +1183,8 @@ def synthetic_boards() -> tuple[list, list, dict[str, list]]:
                "sz399006": [r for r in by_cap if r["stock_type"] == "GP-A-CYB"][:100],
                "sh000688": [r for r in by_cap if r["stock_type"] == "GP-A-KCB"][:50]}
     indexes = {code: sorted((basic(r) for r in rows), key=_sort_key("zxj")) for code, rows in members.items()}
+    # 成分股名单翻页时也会漏：中证500 的第二页里又出现了第一页的一只，被挤掉的那只两遍都取不到，名单少 1 只
+    indexes["sh000905"][260] = dict(indexes["sh000905"][40])
     # 翻页期间排名变动：后面的页里又出现了前面的股票（数也变了），被挤掉的就没取到；再加几行坏数据
     for at, src in ((1000, 150), (2500, 1800), (3900, 3000)):
         dup = dict(cn[src])
@@ -1543,6 +1545,17 @@ SCREEN_SCENARIOS: dict[str, dict[str, list[tuple]]] = {
                               tech="close > ma(close, 20)")],
         "signals": [_signals("/api/signals", symbol="600519", strategy="ma_cross"),
                     _signals("/api/signals/watchlist", strategy="ma_cross")],
+        # 回测和信号一个规矩：今天这根日 K 没定下来就不算，结果里写明截至哪天收盘（单次、按收盘价成交、对比、寻优、
+        # 强化学习都走同一个准备步骤）；自己把结束日期填成今天（这一组的今天是 2026-12-01）也一样，填到前一天就没有这条提示
+        "backtest": [("POST", "/api/backtest", {"symbol": "600519", "strategy": "ma_cross"}),
+                     ("POST", "/api/backtest", {"symbol": "600519", "strategy": "ma_trend", "execution": "close",
+                                                "start": "2026-01-05", "end": "2026-12-01"}),
+                     ("POST", "/api/backtest", {"symbol": "600519", "strategy": "buy_hold", "start": "2026-01-05",
+                                                "end": "2026-11-30"}),
+                     ("POST", "/api/backtest/compare", {"symbols": ["600519"], "variants": [
+                         {"strategy": "ma_cross"}, {"strategy": "buy_hold"}]}),
+                     ("POST", "/api/backtest/optimize", {"symbol": "600519", "strategy": "ma_cross",
+                                                         "grid": {"fast": [5, 10], "slow": [20, 30]}})],
     },
     # 开盘前：自选股多数成交量还是 0
     "preopen": {
@@ -1639,11 +1652,11 @@ def screen_faults(world: ScreenWorld, name: str, stage1: dict[str, dict]) -> tup
     return {k: {"key": k, **v} for k, v in out.items()}, None
 
 
-RUN_TYPES = {"screen", "screen_track", "backtest"}
+RUN_TYPES = {"screen", "screen_track", "backtest", "compare", "optimize"}
 
 
 def normalize_run(value):
-    """选股、信号结果里随真实时间变的：取数时间、耗时；存下的记录（选股结果、跟踪、回测、记录列表的一项）的编号
+    """选股、信号结果里随真实时间变的：取数时间、耗时；存下的记录（选股结果、跟踪、回测、对比、寻优、记录列表的一项）的编号
     （随机的）和存的时间，助手工具返回的 run_id。Swift 测试做同样的替换。"""
     if isinstance(value, dict):
         record = value.get("type") in RUN_TYPES or ("created_at" in value and "universe" in value)

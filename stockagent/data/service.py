@@ -21,7 +21,7 @@ from .http import DataError
 __all__ = ["DataError", "History", "resolve", "search", "get_quotes", "get_quote", "get_history",
            "get_stock_news", "get_market_news", "get_announcements", "read_article",
            "get_overview", "get_minute", "resample", "complete_bars", "warm_up", "Board", "get_board",
-           "get_index_members"]
+           "Members", "get_index_members"]
 
 OVERVIEW_INDEXES = {
     "CN": ["000001.SH", "399001.SZ", "399006.SZ", "000300.SH", "000688.SH", "899050.BJ"],
@@ -448,6 +448,13 @@ class Board:
     missing: int = 0             # 翻页期间排名变动漏掉的只数
 
 
+@dataclass
+class Members:
+    """一个指数的成分股名单。"""
+    symbols: list[str]           # 统一代码
+    missing: int = 0             # 翻页期间排名变动、名单里漏掉的只数（接口说的总只数 − 取到的）
+
+
 def _rank_ttl(market: str) -> float:
     """数据还在变（交易时段、刚收盘还没定下来）时大约 1 分钟（港股一整池要翻 100 多页，放宽到 3 分钟）；
     休市时缓存到下一段开盘，最多半小时。"""
@@ -519,19 +526,22 @@ def get_board(market: str, board: str, min_total: int = 1) -> Board:
         return snap
 
 
-def get_index_members(board: str, min_total: int = 1) -> list[str]:
-    """A 股指数的成分股（统一代码）。排行榜按指数取只有基本字段，所以只拿名单，数据从全部 A 股的快照里对。"""
+def get_index_members(board: str, min_total: int = 1) -> Members:
+    """A 股指数的成分股名单。排行榜按指数取只有基本字段，所以只拿名单，数据从全部 A 股的快照里对。
+
+    名单翻页时也可能漏一两只（容许范围和整池一样）：漏了的只数带在结果里，选股据此说明；这样的名单只留 10 分钟。"""
     key = ("members", board)
     with _cache.lock(key):
         hit = _cache.get(key)
         if hit is not None:
             return hit
         raw, total, missing = _load_board("CN", board, "price", min_total)
-        members = []
+        symbols = []
         for code in raw:
             try:
-                members.append(from_tencent(code).canonical)
+                symbols.append(from_tencent(code).canonical)
             except SymbolError:
                 continue
+        members = Members(symbols, missing)
         _cache.set(key, members, MEMBERS_TTL if not missing else 600)
         return members

@@ -149,3 +149,13 @@ Python 那边还在改（strategy 会话在做第 3~6 步和修 bug），所以�
 - 联网对照只在收盘后做了一次：盘中和午休的"还会变"提示（R8）只靠合成素材核对；港股池、科创板和 ETF 的真实行情、事后跟踪的除权和复权修正没有联网核对过。
 - 没在模拟器、真机上跑；网页只在浏览器面板里配 Swift 版的服务看过，没在 App 的 WKWebView 里看。
 - 第 5 节"已知的分歧"三条没有改，留着。
+
+**之后的改动（2026-12-04 下午，leader）**：在真实的交易时段里发现的两处，Python 和 Swift 在同一个提交里一起改。
+
+| 项 | 提交 | 说明 |
+|---|---|---|
+| 翻页时漏掉的股票，提示说清是哪一份名单里的 | `e668ec5` | `Screen.loadPool` 和 Python 的 `_load_pool` 一样分三种说法；`DataService.indexMembers` 返回 `IndexMembers`（名单 + 漏掉的只数）。素材里中证500 的名单加了一只漏掉的 |
+| 回测只用定下来的日 K | `04b96a6` | `completeBars` 挪到 `BacktestData` 的扩展上（回测拿到的是这个协议），`Runner.prepare` 去掉今天没定下来的那根并加一条提示。素材的盘中那一组（`open`）加了 `backtest` 场景，对应 `ScreenParityTests.testOpenBacktests` |
+
+- `ios/fixtures.py` 的 `normalize_run`（和 `ScreenParityTests.normalize`）认的记录类型加了对比、寻优：它们的结果也带随机编号，放进选股那组素材时要换成占位。
+- `swift test` 202 个全过，`./run.sh test` 684 个全过，`ios/fixtures.py check` 跑两次一致。App 重新编译通过（`xcodebuild`，给模拟器用的 Release 版）；没装到模拟器，没在 App 里看。

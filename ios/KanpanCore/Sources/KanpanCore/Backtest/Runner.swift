@@ -17,6 +17,23 @@ public protocol BacktestData: AnyObject {
 
 extension DataService: BacktestData {}
 
+extension BacktestData {
+    /// 去掉今天还没定下来的那根日 K，返回 (行情, 是否去掉了)。对应 Python 版 data/service.py 的 complete_bars。
+    ///
+    /// 腾讯的日线在交易时段（以及午间休市、开盘前的集合竞价）会带上当天这根，拿它算信号，盘中会来回跳；
+    /// 收盘以后也要再过一段才定下来（港股的收市竞价、A 股的盘后固定价格交易、数据源更新，见 MarketHours.dayBarFinal）。
+    /// 不识别节假日：节假日没有当天这根，自然也不会去掉什么。
+    /// 信号、选股的技术条件、回测都用它，所以放在回测数据的协议上（只要一个时钟）。
+    public func completeBars(_ h: History, market: String) -> (History, Bool) {
+        let now = clock()
+        let today = Day.today(now, Markets.timeZone(market))
+        if let last = h.dates.last, let day = Day(iso: last), !(day < today), !MarketHours.isDayBarFinal(market, now: now) {
+            return (h.subset(Array(0..<(h.count - 1))), true)
+        }
+        return (h, false)
+    }
+}
+
 /// 一次回测的参数。数值类字段保留请求里的原样（Python 版在用到时才转换、报错），所以是 JSON。
 public struct BacktestSpec {
     public var symbol: String
@@ -131,11 +148,22 @@ public enum Runner {
         if execution != "next_open" && execution != "close" {
             throw BacktestError("execution 只能是 next_open（次日开盘成交）或 close（当日收盘成交）")
         }
-        let hist: History
+        var hist: History
         do {
             hist = try await data.history(sym, start: start, end: end, warmupDays: warmup)
         } catch let error as DataError {
             throw BacktestError(error.message)
+        }
+        // 只用定下来的日 K，和策略信号、选股的技术条件一个规矩（completeBars）：今天这根还没定下来
+        // （交易时段、午休，或者刚收盘、收盘价和成交量还在更新）就不算，回测截至上一个交易日收盘。
+        // 以前盘中跑回测会把这一根算进去：终点按现价算，收盘前再跑数就变了；和信号页同一时刻说的状态对不上；
+        // 按收盘价成交时，还可能多出一笔到收盘就不成立的成交。
+        let (kept, dropped) = data.completeBars(hist, market: sym.market)
+        var lastFinal: String?
+        if dropped, let last = kept.dates.last {         // 除权除息也截到这一天，和 history 按 end 截的结果一样
+            lastFinal = last
+            hist = kept
+            hist.events = hist.events.filter { Py.str($0["date"] ?? .null) <= last }
         }
         guard let i0 = hist.dates.firstIndex(where: { $0 >= start.iso }) else {
             throw BacktestError("\(sym.canonical) 在 \(start.iso) 之后没有行情数据")
@@ -160,6 +188,10 @@ public enum Runner {
         if sym.kind == "index" { rules = rules.with(hasPriceLimit: false) }
 
         var notes: [String] = []
+        if let last = lastFinal {
+            notes.append("今天的日 K 还没定下来（交易时段，或者刚收盘、收盘价和成交量还在更新），不算；"
+                         + "回测截至 \(last) 收盘，今天这根定下来以后再跑才会算进去。")
+        }
         let capitalAuto = spec.initialCapital.isNull
         let capital: Double
         if capitalAuto {

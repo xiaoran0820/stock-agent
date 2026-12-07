@@ -29,9 +29,9 @@ final class ScreenParityTests: XCTestCase {
         return ["now": info["now"] ?? .null, "responses": .array(responses)]
     }
 
-    static let runTypes: Set<String> = ["screen", "screen_track", "backtest"]
+    static let runTypes: Set<String> = ["screen", "screen_track", "backtest", "compare", "optimize"]
 
-    /// 和 ios/fixtures.py 的 normalize_run 一样：取数时间、耗时随真实时间变；存下的记录（选股结果、跟踪、回测、
+    /// 和 ios/fixtures.py 的 normalize_run 一样：取数时间、耗时随真实时间变；存下的记录（选股结果、跟踪、回测、对比、寻优、
     /// 记录列表的一项）的编号是随机的、存的时间是当时的，助手工具返回的 run_id 也是：都换成固定的占位
     static func normalize(_ value: JSON) -> JSON {
         switch value {
@@ -94,6 +94,8 @@ final class ScreenParityTests: XCTestCase {
     func testOpenScreen() async throws { try await run("open", "screen") }
     func testOpenWatchlistTech() async throws { try await run("open", "watchlist") }
     func testOpenSignals() async throws { try await run("open", "signals") }
+    /// 回测和信号一个规矩：今天这根日 K 没定下来就不算（单次、按收盘价成交、对比、寻优）
+    func testOpenBacktests() async throws { try await run("open", "backtest") }
     func testPreopenScreen() async throws { try await run("preopen", "screen") }
     func testPreopenSignals() async throws { try await run("preopen", "signals") }
     // 选股记录：存、列表、单条、跟踪（同一天，不可比）、删除
@@ -170,7 +172,8 @@ final class ScreenParityTests: XCTestCase {
         let covered: Set<String> = [
             "closed/meta", "closed/index_pools", "closed/all_a", "closed/segments", "closed/hk", "closed/watchlist",
             "closed/body_errors", "closed/request_errors", "closed/signals", "closed/signals_errors",
-            "closed/signals_watchlist", "open/screen", "open/watchlist", "open/signals", "preopen/screen", "preopen/signals",
+            "closed/signals_watchlist", "open/screen", "open/watchlist", "open/signals", "open/backtest",
+            "preopen/screen", "preopen/signals",
             "faults_a/pools", "faults_b/pools", "faults_b/signals", "closed/runs", "lunch/screen", "lunch/watchlist",
             "rules/star", "rules/etf",
         ]
