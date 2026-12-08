@@ -32,6 +32,7 @@ from ...markets import MARKET_TZ, SymbolError, day_bar_final
 from . import bars as bars_mod
 from . import formula as fm
 from . import library as lib
+from . import orderflow as of
 from .library import ChartError
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ MOVING_OPS = {"moving_up", "moving_down", "moving_up_pct", "moving_down_pct"}
 FREQUENCIES = {"once": "只提醒一次", "once_per_bar": "每根 K 线最多一次", "once_per_bar_close": "K 线收盘时（每根一次）",
                "every": "每次满足（最多每分钟一次）"}
 OPERANDS = {"price": "价格", "value": "数值", "drawing": "画的线", "indicator": "指标", "formula": "公式",
-            "change_pct": "涨跌幅（%）", "volume": "成交量", "volume_ratio": "量比"}
+            "change_pct": "涨跌幅（%）", "volume": "成交量", "volume_ratio": "量比", "footprint": "足迹图连续失衡（段数）"}
 LINE_KINDS = {"trendline", "ray", "extended", "hline", "hray", "channel", "rect", "fib"}
 MAX_CONDITIONS = 5
 CHECK_SECONDS = 30
@@ -82,6 +83,14 @@ def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
         return {"kind": kind, "value": _num(raw.get("value"), f"{what}的数值")}
     if kind == "volume_ratio":
         return {"kind": kind, "n": _int(raw.get("n", 5), "量比的天数", 1, 250)}
+    if kind == "footprint":
+        side = raw.get("side") or "buy"
+        if side not in ("buy", "sell"):
+            raise ChartError("足迹图的失衡要选主动买（buy）或主动卖（sell）")
+        ratio = _num(raw.get("ratio", of.RATIO_DEFAULT), "失衡倍数")
+        if not 1.01 <= ratio <= 100:
+            raise ChartError("失衡倍数要在 1.01 到 100 之间")
+        return {"kind": kind, "side": side, "ratio": ratio, "run": _int(raw.get("run", of.RUN_DEFAULT), "连续格数", 1, 20)}
     if kind == "drawing":
         did = raw.get("id")
         if not isinstance(did, str) or not did or len(did) > 40:
@@ -184,6 +193,9 @@ def describe_operand(o: dict) -> str:
         return "画的线" + (f"（第 {o['line'] + 1} 条）" if o.get("line") else "")
     if k == "volume_ratio":
         return f"量比（{o['n']} 根）"
+    if k == "footprint":
+        side = "主动买" if o["side"] == "buy" else "主动卖"
+        return f"足迹图{side}连续失衡（{o['ratio']:g} 倍、连续 {o['run']} 格，段数）"
     return OPERANDS[k]
 
 
@@ -319,6 +331,7 @@ class Frame:
     forming: bool
     quote: dict | None = None
     dates: list[str] = field(default_factory=list)
+    sym: object = None                  # 订单流（Delta、CVD、足迹图）要用
 
 
 class Feed:
@@ -378,7 +391,7 @@ class Feed:
             forming = bool(len(df)) and live and bars_mod.period_forming(df["date"].iloc[-1].date(), period,
                                                                        sym.market, now)
         df = df.iloc[-SERIES_BARS - 300:].reset_index(drop=True)
-        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period))
+        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym)
 
     def _minute_frame(self, sym, period: str, now: datetime, live: bool) -> Frame:
         key = (sym.canonical, period)
@@ -394,7 +407,7 @@ class Feed:
         forming = b.forming
         if forming and not live:
             df, forming = df.iloc[:-1].reset_index(drop=True), False
-        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period))
+        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym)
 
 
 # ------------------------------------------------------------------ 判断 ----
@@ -419,7 +432,14 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None) 
         v = df["volume"].to_numpy(dtype=float)
         return lib.div(v, lib.ref(lib.sma(v, o["n"]), 1))
     if k == "indicator":
-        return lib.compute(o["id"], o["params"], df, {"period": fr.period})["outputs"][o["output"]]
+        ctx = {"period": fr.period}
+        if o["id"] in ("cvd", "delta") and fr.sym is not None:
+            ctx["orderflow"] = lambda mode: of.delta_series(df, fr.sym, fr.period, mode)
+        return lib.compute(o["id"], o["params"], df, ctx)["outputs"][o["output"]]
+    if k == "footprint":
+        if fr.sym is None:
+            raise ChartError("足迹图的条件要知道是哪只股票")
+        return of.stacked_series(df, fr.sym, fr.period, o["side"], o["ratio"], o["run"])
     if k == "formula":
         lines = fm.run(o["code"], df, o.get("params"))
         return next(x["values"] for x in lines if x["name"] == o["output"])

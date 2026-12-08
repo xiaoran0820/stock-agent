@@ -30,7 +30,8 @@ import pandas as pd
 
 from .library import ChartError, rma, true_range
 
-TIME_TYPES = ("candles", "hollow", "bars", "line", "line_markers", "step", "area", "baseline", "columns", "heikin_ashi")
+TIME_TYPES = ("candles", "hollow", "bars", "line", "line_markers", "step", "area", "baseline", "columns", "heikin_ashi",
+              "footprint")
 BRICK_TYPES = ("renko", "kagi", "point_figure", "line_break", "range")
 
 TYPES = (
@@ -40,6 +41,7 @@ TYPES = (
     ("heikin_ashi", "平均 K 线", "按时间"),
     ("renko", "砖形图", "不按时间"), ("kagi", "卡吉图", "不按时间"), ("point_figure", "点数图", "不按时间"),
     ("line_break", "新价线", "不按时间"), ("range", "范围线", "不按时间"),
+    ("footprint", "成交量足迹图", "订单流"),
 )
 
 MAX_BRICKS = 20000          # 换算出来最多多少根

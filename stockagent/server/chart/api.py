@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import Body, HTTPException, Query
+from fastapi import Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
 from ...data import service as ds
@@ -21,6 +21,7 @@ from . import charttypes as ct
 from . import extras
 from . import formula as fm
 from . import library as lib
+from . import orderflow as of
 from . import series
 from .library import ChartError
 from .store import KINDS, MAX_DRAWINGS, UNDO_STEPS, ChartStore, StaleError
@@ -28,6 +29,17 @@ from .store import KINDS, MAX_DRAWINGS, UNDO_STEPS, ChartStore, StaleError
 LAYOUT_KEY = "layout"
 TOOL_ROWS = 60               # 助手读指标时最多给最近多少根
 TOOL_INDICATORS = 8
+
+PY_DOC = ("用 Python 写指标：代码里有两个现成的变量——bars（这张图的 K 线，pandas 表，列是 date、open、high、low、close、"
+          "volume，最前面多给一段预热）和 params（你填的参数，dict）。把要画的线赋给 result：一个序列（pandas Series、"
+          "numpy 数组、列表，长度和 bars 一样）是一条线，dict 或 DataFrame 是每项一条。可选 style = {线名: 'line' / "
+          "'dash' / 'dots' / 'step' / 'hist' / 'hidden'}、colors = {线名: 'c1'~'c6' 或 '#rrggbb'}。"
+          "代码在运行环境的工作进程里跑（要先在「设置 → 运行环境」里打开），一次最多 30 秒。"
+          "代码以你的用户身份和权限运行，没有沙箱：它能读写你能读写的文件、能联网。只运行你信任的代码。")
+PY_EXAMPLE = ("n = int(params.get('n', 20))\n"
+              "mid = bars.close.rolling(n).mean()\n"
+              "result = {'中线': mid, '离均差': bars.close - mid}\n"
+              "style = {'离均差': 'hist'}\n")
 
 DISCLAIMER = ("图表里的指标、画线、警报和条件扫描都是按写明的规则算的，只是看盘和提醒的工具，"
               "不是推荐，也不预测涨跌；这里没有任何下单的能力。")
@@ -57,6 +69,11 @@ def meta() -> dict:
                    "line_kinds": sorted(al.LINE_KINDS), "max_conditions": al.MAX_CONDITIONS,
                    "check_seconds": al.CHECK_SECONDS},
         "formula": {"doc": fm.DOC, "max_len": fm.MAX_LEN, "max_outputs": fm.MAX_OUTPUTS},
+        "python": {"doc": PY_DOC, "example": PY_EXAMPLE, "styles": list(series.PY_STYLES), "max_len": series.PY_MAX},
+        "orderflow": {"clusters": of.CLUSTERS, "footprint_periods": list(of.FOOTPRINT_PERIODS),
+                      "has_trades": of.provider() is not None, "has_book": of.book_provider() is not None,
+                      "sample_note": of.SAMPLE_NOTE, "no_trades": of.NO_TRADES, "heatmap_cn_hk": of.HEATMAP_CN_HK,
+                      "max_footprint_bars": of.MAX_FOOTPRINT_BARS, "ratio": of.RATIO_DEFAULT, "run": of.RUN_DEFAULT},
         "export": {"formats": list(extras.EXPORT_FORMATS), "note": extras.PARQUET_NOTE},
         "markers": {"kinds": list(extras.MARKER_KINDS),
                     "strategies": [{"id": n, "name": strat.STRATEGIES[n].title}
@@ -115,6 +132,10 @@ def _check_template(store: ChartStore, payload: dict) -> dict:
 def _check_formula(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise ChartError("公式要是一个对象")
+    placement = payload.get("placement") if payload.get("placement") in ("price", "pane") else "pane"
+    if payload.get("lang") == "python":
+        return {"lang": "python", "code": series.check_python(payload.get("code")),
+                "params": series.check_py_params(payload.get("params") or {}), "outputs": [], "placement": placement}
     comp = fm.compile_formula(payload.get("code"), payload.get("params"))
     placement = payload.get("placement") if payload.get("placement") in ("price", "pane") else "pane"
     return {"code": payload.get("code"), "params": comp.params, "outputs": comp.outputs, "placement": placement}
@@ -239,9 +260,46 @@ def register(deps):
     def chart_meta():
         return meta()
 
+    def runtime():
+        return getattr(app.state, "runtime", None)
+
+    def python_gate(request: Request, payload: dict) -> bool:
+        """请求里有 Python 指标时，和运行环境自己的接口一个门槛（只认本机、核对来源、带口令，见 docs/tx-runtime-notes.md）。"""
+        try:
+            entries = series.parse_indicators(payload.get("indicators"), store)
+        except ChartError:
+            return False
+        if not series.has_python(entries):
+            return False
+        rt = runtime()
+        if rt is None:
+            raise HTTPException(409, "运行环境模块没起来，跑不了 Python 指标（「模块」里看原因）")
+        rt.check(request)
+        return True
+
+    def py_run(code: str, df, params: dict):
+        rt = runtime()
+        if rt is None:
+            raise ChartError("运行环境模块没起来，跑不了 Python 指标")
+        why = rt.why_not()
+        if why:
+            raise ChartError(why)
+        bars_df = df[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
+        try:
+            res = rt.run(code, {"bars": bars_df, "params": dict(params)}, returns=("result", "style", "colors"),
+                         timeout=30, label="chart.indicator")
+        except rt.Problem as exc:
+            raise ChartError(str(exc)) from None
+        if not res.ok:
+            err = res.error or {}
+            raise ChartError((err.get("text") or f"Python 指标没跑完（{res.status}）")[:2000])
+        v = res.values or {}
+        return series.python_lines(v.get("result"), v.get("style"), v.get("colors"), len(bars_df))
+
     @app.post("/api/chart/series")
-    def chart_series(payload: dict = Body(...)):
-        return _guard(series.build, payload, store)
+    def chart_series(request: Request, payload: dict = Body(...)):
+        py = py_run if python_gate(request, payload) else None
+        return _guard(series.build, payload, store, None, py)
 
     # ------------------------------------------------------------ 画线 ----
     @app.get("/api/chart/drawings")
@@ -378,8 +436,9 @@ def register(deps):
         return _guard(extras.compare, payload)
 
     @app.post("/api/chart/export")
-    def export(payload: dict = Body(...), format: str = Query("csv", max_length=8)):  # noqa: A002
-        got = _guard(extras.export, payload, format, store)
+    def export(request: Request, payload: dict = Body(...), format: str = Query("csv", max_length=8)):  # noqa: A002
+        py = py_run if python_gate(request, payload) else None
+        got = _guard(extras.export, payload, format, store, None, py)
         if isinstance(got, Response):
             return got
         name, body, media = got
@@ -413,5 +472,26 @@ def register(deps):
     @app.post("/api/chart/profile")
     def profile(payload: dict = Body(...)):
         return _guard(extras.profile, payload)
+
+    # ------------------------------------------------------------ 订单流：热力图、盘口梯 ----
+    @app.get("/api/chart/heatmap")
+    def heatmap(symbol: str = Query(..., max_length=20), period: str = Query("day", max_length=10),
+                count: int | None = Query(None, ge=10, le=4000), sample: bool = Query(False),
+                until: str | None = Query(None, max_length=16)):
+        def work():
+            b = bars_mod.load(symbol, period, count, "qfq", until=until, with_name=False)
+            view = b.shown.reset_index(drop=True)
+            return {"symbol": b.sym.canonical, "period": period, "keys": bars_mod.frame_dates(view, period),
+                    "t": bars_mod.chart_times(view, period), **of.heatmap(b.sym, period, view, sample)}
+        return _guard(work)
+
+    @app.get("/api/chart/dom")
+    def dom(symbol: str = Query(..., max_length=20)):
+        def work():
+            book = extras.orderbook(symbol)
+            if not book.get("levels"):
+                return {**book, "rows": [], "max": 0}
+            return {**book, **of.ladder(book)}
+        return _guard(work)
 
     return {"features": ["chart"], "tools": _tools(store, engine, watchlist), "close": store.close}

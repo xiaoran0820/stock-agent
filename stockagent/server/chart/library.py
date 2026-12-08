@@ -762,6 +762,40 @@ def _vp_visible(df, p, ctx):
     return {"profile": volume_profile(df, start, end, p["rows"], p["va"])}
 
 
+def _is_minute(period) -> bool:
+    period = str(period or "")
+    return period.endswith("m") and period[:-1].isdigit()
+
+
+def _of_delta(df, p, ctx):
+    """每根的 Delta 和来历。图表、警报算的时候由 ctx["orderflow"] 给（逐笔 / 小周期推算，见 orderflow.py）；
+    没有的时候只能用这根自己的涨跌估。"""
+    from . import orderflow                 # 晚一点 import：orderflow 要用这里的 ChartError
+    fn = ctx.get("orderflow")
+    if fn is not None:
+        return fn(p["mode"])
+    n = len(df)
+    if p["mode"] == "ticks":
+        return _nan(n), _nan(n)
+    c = _np(df["close"])
+    d = orderflow.polarity(df["open"], c, df["volume"], ref(c, 1))
+    return d, np.where(np.isnan(d), np.nan, float(orderflow.EST_BAR))
+
+
+def _delta(df, p, ctx):
+    d, est = _of_delta(df, p, ctx)
+    return {"delta": d, "est": est}
+
+
+def _cvd(df, p, ctx):
+    from . import orderflow
+    d, est = _of_delta(df, p, ctx)
+    reset = p["reset"]
+    if reset == "auto":
+        reset = "session" if _is_minute(ctx.get("period")) else "none"
+    return {"cvd": orderflow.cvd(d, df, ctx.get("period") or "day", reset), "est": est}
+
+
 # ------------------------------------------------------------------ 目录 ----
 
 def P(key, label, default, kind="int", lo=1, hi=MAX_PERIOD, step=None, choices=()):
@@ -977,18 +1011,32 @@ INDICATORS: tuple[Indicator, ...] = (
               (Output("profile", "分布", "profile"),), _vp_fixed,
               "和可见范围的那个一样算，范围固定是最近 N 根；要指定起止日期，用左边画线工具里的「成交量分布」框一段。",
               "最近一段里哪些价位成交多。", needs_volume=True, profile=True),
+    Indicator("delta", "成交量差（Delta）", "Delta", "订单流", "pane",
+              (P("mode", "数据", "auto", "choice", choices=(("auto", "自动（没有逐笔时推算）"), ("ticks", "只用逐笔"))),),
+              (Output("delta", "Delta", style="hist"), Output("est", "推算", style="hidden")),
+              _delta, "照 Talyx：Delta = 主动买量 − 主动卖量（A 股是外盘 − 内盘）。自动模式下，没有逐笔成交的那些 K 线用"
+              "更小周期的 K 线推算（每根小 K 线收涨记 +成交量、收跌记 −成交量、平盘和上一根的收盘比），小周期也没有就用"
+              "这根 K 线自己的涨跌估；推算出来的那几根画得淡一些。只用逐笔：没有逐笔的就空着。",
+              "每根 K 线里主动买比主动卖多多少。", needs_volume=True),
+    Indicator("cvd", "累计成交量差（CVD）", "CVD", "订单流", "pane",
+              (P("mode", "数据", "auto", "choice", choices=(("auto", "自动（没有逐笔时推算）"), ("ticks", "只用逐笔"))),
+               P("reset", "归零", "auto", "choice",
+                 choices=(("auto", "自动（分钟线每天归零）"), ("session", "每天归零"), ("none", "不归零")))),
+              (Output("cvd", "CVD", width=2), Output("est", "推算", style="hidden")),
+              _cvd, "照 Talyx：把每根的 Delta（算法见 Delta）一根根加起来；按天归零时每个交易日从 0 起。"
+              "没有 Delta 的那根空着，累计数照旧往下接。累加的起点不同数值就不同，要看的是走向。",
+              "主动买卖差的累计。", needs_volume=True),
 )
 
 BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 
 # Talyx 内置而这里没做的，和原因（给 notes 和 /api/chart/meta 用）
 NOT_DONE = (
-    ("累计成交量差（CVD）、Delta", "要逐笔成交和主动买卖方向，公开接口没有；分时成交分布在「盘口」里，是按分钟涨跌估的。"),
     ("资金费率、未平仓合约量、期现基差", "是加密货币衍生品的数据，这里没有这类品种。"),
-    ("交易时段成交量分布", "要分钟 K 线；等行情模块把分钟 K 线接进数据层以后再加。"),
+    ("交易时段成交量分布", "分钟 K 线有了，还没做：每个交易日一个分布，要另写画法。"),
 )
 
-CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量")
+CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流")
 
 
 def catalog() -> list[dict]:
@@ -1037,7 +1085,7 @@ def warmup(ind_id: str, params: dict) -> int:
         return 0
     nums = [v for k, v in params.items() if isinstance(v, int) and not isinstance(v, bool) and k not in ("rows",)]
     biggest = max(nums or [0])
-    if ind_id in ("vp_fixed", "vp_visible", "ad", "obv", "vwap", "pivots"):
+    if ind_id in ("vp_fixed", "vp_visible", "ad", "obv", "vwap", "pivots", "cvd", "delta"):
         return 0 if ind_id != "pivots" else 260
     return int(min(1000, biggest * 3 + 10))
 

@@ -61,7 +61,7 @@ def compare(req: dict, now: datetime | None = None) -> dict:
 
 # ------------------------------------------------------------------ 导出 ----
 
-def export(req: dict, fmt: str, store=None, now: datetime | None = None) -> tuple[str, bytes, str]:
+def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=None) -> tuple[str, bytes, str]:
     """定下来的 K 线 + 指标列。返回 (文件名, 内容, 类型)。"""
     if fmt not in EXPORT_FORMATS:
         raise ChartError("只能导出 CSV 或 JSON（" + PARQUET_NOTE + "）")
@@ -71,7 +71,9 @@ def export(req: dict, fmt: str, store=None, now: datetime | None = None) -> tupl
     cols: dict[str, list] = {"date": bars_mod.frame_dates(table, b.period)}
     for k in ("open", "high", "low", "close", "volume"):
         cols[k] = series_mod._clean(table[k], 4 if k != "volume" else 0)
-    ctx = {"period": b.period}
+    ctx = {"period": b.period, "python": python}
+    if any(e["type"] == "builtin" and e["spec"].id in series_mod.ORDERFLOW_IDS for e in entries):
+        _, ctx["orderflow"] = series_mod.orderflow_ctx(b, b.period, False, now, df)
     for e in entries:
         res = series_mod.compute_indicator(e, df, shown_from, ctx)
         if res.get("error") or "outputs" not in res:
