@@ -48,6 +48,9 @@ SOURCES: tuple[Source, ...] = (
     Source("tencent_mkline", "腾讯分钟 K 线", "腾讯财经", (("ifzq.gtimg.cn", "/appstock/app/kline/mkline"),),
            ("A 股 5 / 15 / 30 / 60 分钟 K 线",),
            "没有公开文档；一次最多 320 根（2026-12-08 实测），港股、美股回 param error。"),
+    Source("tencent_detail", "腾讯分笔成交", "腾讯财经", (("stock.gtimg.cn", "/data/index.php"),),
+           ("A 股分笔成交的录制（订单流、足迹图）",),
+           "没有公开文档；每页 70 笔、按页取全天，只有当天（休市时是最近一个交易日）；港股、美股不给（2026-12-08 实测）。"),
     Source("tencent_rank", "腾讯排行榜和板块", "腾讯财经", (("proxy.finance.qq.com", "/cgi/cgi-bin/rank"),),
            ("全部 A 股、港股主板快照（选股、涨跌家数）", "涨幅榜 / 跌幅榜 / 成交额榜", "行业、概念、地域板块和热力图"),
            "没有公开文档；A 股一页最多 200 只、港股 20 只，创业板板块一页超过 50 只报错（规矩写在 data/tencent.py 的 rank_page）。"),
@@ -83,7 +86,7 @@ SOURCES: tuple[Source, ...] = (
     Source("wscn", "华尔街见闻财经日历", "华尔街见闻", (("api-one-wscn.awtmt.com", ""),),
            ("事件日历：宏观数据和央行",), "没有公开文档；几天的数据一次要几秒。"),
     Source("binance", "Binance 公开行情", "Binance", (("data-api.binance.vision", ""),),
-           ("加密货币行情和 K 线",),
+           ("加密货币行情和 K 线", "加密货币成交、盘口的录制（订单流）"),
            "官方文档里的行情专用地址，不要密钥、没有账户接口；按权重限流（每分钟 6000），全部交易对的 24 小时行情一次算 80。"),
 )
 

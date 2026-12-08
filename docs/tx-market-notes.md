@@ -1,6 +1,7 @@
 # 行情模块（tx-market）笔记
 
-终端版改造里"行情"这一块：市场总览、事件日历、多个自选表、公式选股、分钟 K 线、加密货币、数据源页。
+终端版改造里"行情"这一块：市场总览、事件日历、多个自选表、公式选股、分钟 K 线、加密货币、数据源页，
+以及给图表用的订单流数据（分笔和成交的录制、按 K 线聚合、盘口，方案 8.7）。
 后端在 `stockagent/server/market/`（路由 `/api/market/…`，模块 id `market`，features 报 `market`），
 新数据源在 `stockagent/data/`，自己的库是 `<数据目录>/market.db`。测试是 `tests/test_market2_*.py`，
 录下来的真实返回在 `tests/market2_samples/`（2026-12-08 晚上录的，北京时间）。
@@ -30,7 +31,9 @@
 | `frontend/board/MapView.tsx` | 热力图是"按板块分组、面积按市值或成交额、颜色按涨跌"的方块图（squarified treemap）；网页里会照这个算法自己写 |
 | `frontend/board/sourceHealth.ts` | 数据源每一行的状态怎么叫、出问题的固定排在最前 |
 
-没照搬的：Talyx 的 MT5、实盘相关的都没做（它自己也不下真实订单）；它要密钥的数据源（付费行情）这里都没有。
+没照搬的：实盘下单相关的都没做（Talyx 自己也不下真实订单）。原来还写着"MT5 和要密钥的数据源没做"，
+方案 8.7（2026-12-08 晚）改成照 Talyx 做：MT5、IB Gateway、富途 OpenD 只当数据源，要密钥的（Tushare Pro、Alpaca、
+Sharadar、Databento）做成可登记的，进度见第 9 节。
 
 ## 2. 每个来源为什么选它（2026-12-08 实测）
 
@@ -98,13 +101,94 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 - 成交量：A 股手换成股（科创板本来是股，`tencent._volume_mult`），港股由累计量相减。
 - 网页接口 `GET /api/market/minute-bars?symbol=&period=&count=&final_only=` 返回 `columns` + `bars`（二维数组）。
 
-## 5. 公式的安全
+## 5. 订单流（给图表：足迹图、CVD、Delta、流动性热力图、盘口梯）
+
+代码在 `stockagent/server/market/orderflow.py`，取数的函数在 `data/tencent.py` 末尾（`detail_*`、`order_book`）和
+`data/crypto.py` 末尾（`agg_trades`、`depth`），测试 `tests/test_market2_orderflow.py`。录到的存在 `<数据目录>/orderflow.db`。
+
+### 5.1 能录什么
+
+| | A 股（含 ETF） | 加密货币（对 USDT 的交易对） | 港股、美股、指数 |
+|---|---|---|---|
+| 成交 | 腾讯分笔：交易所行情里每 3 秒左右一笔（这几秒的成交合在一起），带外盘 B / 内盘 S / 中性 M；不是逐笔委托、逐笔成交 | 币安归集成交（按编号连续，`m=true` 是主动卖） | 没有公开数据，录不了（接口回 400，说明原因） |
+| 历史 | 接口只给当天（休市时是最近一个交易日）；软件没开着的交易日补不回来 | 重启后最多往回补 30 分钟 | |
+| 盘口快照 | 不录（和 Talyx 一样） | 每分钟一次，前 50 档（开始录时可以选不录） | |
+| 实时盘口 | 五档（腾讯行情，几秒一更新） | 币安深度，5 / 10 / 20 / 50 / 100 档 | |
+
+录制要用户点了才开始（`POST /api/market/recordings`），能停、能删；服务重启后没停的接着录。同时最多 10 只 A 股、
+5 个加密货币交易对。A 股在工作日 9:15~15:35 每 30 秒看一次有没有新的一页（每页 70 笔），其余时间每 10 分钟看一次目录；
+第一次录一只会把当天从第 0 页补全（茅台一天 62 页，每次最多取 20 页，中间隔 2 秒）。加密货币每 3 秒按编号接着取，
+落后时一次最多 5 页（每页 1000 笔），隔 2 秒再取。出错按 30 秒（加密货币 3 秒）× 2 的 n 次方退避，最多 5 分钟。
+
+### 5.2 按 K 线聚合：`GET /api/market/orderflow/bars`
+
+参数：`symbol`（`600519.SH` 或 `BTCUSDT`）、`period`（A 股 1 / 5 / 15 / 30 / 60 / 1440，加密货币 1 / 5 / 15 / 30 / 60 / 240 / 1440，
+单位分钟，1440 是日）、`count`（1~2000，默认 200）、`end`（unix 秒，只要结束时刻不晚于它的）、`step`（价位步长）、
+`levels`（要不要按价位的分布，默认不要）。
+
+```text
+{symbol, market: "CN" | "CRYPTO", period, unit: "股" | "BTC"…, timezone: "Asia/Shanghai" | "UTC",
+ step, min_step, source, recording: "running" | "stopped" | null, segments: [[开始毫秒, 结束毫秒], …], notes: [...],
+ bars: [{start, end, ts, open_time（只有加密货币）, buy, sell, neutral, delta, volume, trades, coverage, poc,
+         levels（levels=true 时）, after_hours（只有 A 股当天最后一根，有盘后分笔时）}]}
+```
+
+- `buy` / `sell` / `neutral`：主动买、主动卖、中性的量（A 股是股，加密货币是基础币；加密货币没有中性，总是 0）。
+  页面上 A 股写"外盘 / 内盘"。`delta = buy − sell`（不算中性），`volume = buy + sell + neutral`。
+- `trades`：A 股是分笔条数（每条是 3 秒左右的合计），加密货币是币安的归集成交笔数。
+- `coverage`：`full` 这根整段都录到了；`partial` 只录到一部分（刚开始录、录到一半停了、当前这根）；一点没录到的根不返回。
+  没录到的历史段要推算 Delta 的话（方案 8.7 说的"用更小周期的 K 线推算并标明"）由图表那边做，这里只给录到的。
+- `poc`：这根里量最大的价位（并列取高的），没有成交是 `null`。`levels`：`[[价位, 主动买, 主动卖, 中性], …]`，价位从高到低，
+  价位是这一格的下沿（`floor(价 / step) × step`）。
+- 时刻：A 股和 `/api/market/minute-bars`（腾讯的分钟 K 线）一个算法，`ts` 对得上，可以按 `ts` 把足迹挂到蜡烛上：
+  每分钟是 `[hh:mm, hh:mm+1)`，结束时刻写 hh:mm+1；1 分钟的开盘集合竞价单独一根（`start` = `end` = 9:30，腾讯的 1 分钟 K 线也是），
+  5 分钟以上算进第一根；11:30:00 和午休里的算上午最后一根；15:00:xx 算 15:00 那根。
+  15:00 以后的分笔（科创板的盘后固定价格交易等）不在分钟 K 线里，当天的成交量也不算它们，所以这里也不算进各根，
+  放在当天最后一根的 `after_hours: {buy, sell, neutral, volume, trades}` 里。
+  加密货币按 UTC 对齐（和币安 K 线一样，`[开始, 结束)`），`open_time` 是开始的毫秒（对得上币安 K 线的第一列），`ts` 是结束的 unix 秒。
+- 价位步长：A 股默认 0.01 元（ETF 0.001），`min_step` 同；加密货币按"开始录时价格的万分之一往下取 10 的整数次幂"一格记
+  （BTC 4.75 万美元时 1 美元，ETH 3000 美元时 0.1），`min_step` 就是它，默认步长是现价的 0.05% 往上取 1 / 2 / 2.5 / 5 × 10ⁿ
+  （BTC 是 25 美元）。给的 `step` 不是 `min_step` 的整数倍时按最近的整数倍算，`notes` 第一条说明。
+- 核对（2026-12-08，茅台全天 4284 笔分笔）：1 分钟 241 根里 240 根和腾讯的分钟 K 线一股不差，另一根差 1 手；
+  全天合计 4,033,500 股，和行情里当天的成交量一样。腾讯自己的 1 分钟、5 分钟、30 分钟 K 线合计也互相差 1 手。
+
+### 5.3 盘口
+
+- 实时：`GET /api/market/orderbook?symbol=&limit=`。A 股总是五档：`{symbol, market: "CN", levels: 5, bids: [{price, volume}],
+  asks, unit: "股", price, prev_close, outer, inner, outer_pct, source, at, note}`（`outer` / `inner` 是当天外盘、内盘的累计量）；
+  加密货币 `limit` 取 5 / 10 / 20 / 50 / 100（默认 20）：`{symbol, market: "CRYPTO", levels, bids, asks, unit, source, at, note}`。
+  bids 从高到低，asks 从低到高。A 股五档和 tx-chart 自己的 `/api/chart/orderbook` 是同一份行情，字段一样，用哪个都行。
+- 录下来的（只有加密货币，给流动性热力图）：`GET /api/market/orderflow/books?symbol=&count=&end=`（`count` 1~1440，默认 60）：
+  `{symbol, levels: 50, every: 60, count, items: [{ts, bids: [[价, 量], …], asks}], notes}`，旧的在前；A 股回 400。
+
+### 5.4 录制的管理
+
+- `GET /api/market/recordings`：`{items, file_bytes（orderflow.db 连同 -wal 的实际大小）, file, limits, notes}`。
+  每项：`symbol, market, name, book, running, started_at, stopped_at, last_ok_at, last_error, rows, bytes（估算）,
+  segments（最近 20 段）, covered_seconds, state, state_label, errors, what`；A 股另有 `days, first_day, last_day`，
+  加密货币另有 `trades, books, first_minute, last_minute`。`state`：`running` 正在录、`starting` 刚开始、
+  `waiting` 休市中（A 股）、`failing` 出错了正在重试（`errors` 里是哪件事、什么错）、`stopped` 已停。
+- `POST /api/market/recordings {symbol, book, name}`：开始（已有的接着录）。`POST /api/market/recordings/{symbol}/stop`：停，数据留着。
+  `DELETE /api/market/recordings/{symbol}`：停掉并删掉这只的全部数据，再 `VACUUM` 把空间还回去。三个都返回和 GET 一样的结构。
+- 占多大地方（2026-12-08 实测）：茅台一天 4284 笔，约 200 KB；BTC 一分钟两三千笔，按 1 美元一格约 120 行，
+  一天约 10 MB，盘口快照每天约 3 MB。
+
+### 5.5 实测（2026-12-08 晚，收盘以后）
+
+- 腾讯分笔：茅台的目录 62 页，第 0 页 70 笔（外盘 30、内盘 26、中性 14），第 40 页从序号 2800 起；最后一页到 15:14:35。
+  量的单位是手，科创板（688981）也是手（和行情、日 K 里科创板是股不一样），所以按每页"成交额 ÷（价 × 量）"判断 100 还是 1；
+  港股回空串。新浪的 `CN_TransListV2` 也能用（新的在前，量是股，UP / DOWN / EQUAL），没用。
+- 用真接口跑过一次录制（临时目录）：茅台补全当天 4284 笔、48 根 5 分钟都是 `full`；BTC 录了一分钟多，
+  中间碰到一次币安读超时，按退避重试后接上，编号没断。
+- 币安权重：归集成交 4、深度（≤100 档）5；一个交易对正常录每分钟约 85，上限 6000。
+
+## 6. 公式的安全
 
 自己写的词法（只认数、字段名、函数名、`+ - * / ( ) ,`、比较符、`and or not && || !`）和 Pratt 语法分析，
 求值走自己的树，不用 `eval`，也不经过 Python 的 `ast`；长度 500 字符、200 个节点、嵌套 40 层封顶；
 `__import__`、属性访问、下标、引号一律在词法阶段就被拒。缺数据按三值逻辑（"不知道"），最后是"不知道"的按不符合，并说明几只。
 
-## 6. 局限和没做的
+## 7. 局限和没做的
 
 - 港股没有热力图（没找到不要密钥、能用的港股行业分类）；美股热力图没有行业分组，按个股画。
 - 美股没有全市场排行榜，涨跌分布和榜单只在标普 500 成分股里（名单是 `backtest/rl_universe.json` 里 2026-11-30 读的）。
@@ -118,7 +202,7 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 - 公式选股的记录没有事后跟踪（原来的选股记录有）。
 - `sources.py` 测数据源时，`eastmoney_article`（要给具体文章）和 `sina_history`（只有离线研究工具用）不在线测。
 
-## 7. 验证记录
+## 8. 验证记录
 
 - 2026-12-08 晚：新接口逐个用间隔 1.5 秒的真实请求试过（东方财富三张表、按代码筛、一页 500 条翻 12 页；纳斯达克某天和周六、
   单只；华尔街见闻 3 天；币安全量 24 小时行情；腾讯港股跌幅榜、概念板块第二页、板块成分股第二页），都正常，没有碰到限流。
@@ -131,10 +215,11 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
   1190 个通过，1 个失败：`tests/test_ios_fixtures.py`（选股、强化学习接口在 pydantic 1 下的报错文字和状态码不一样，
   和行情模块无关；这个测试只在 Apple 芯片的 Mac 上跑，CI 的 ios-dependencies 任务在 Linux 上会跳过它）。行情模块的测试全过。
 
-## 8. 还没做的（2026-12-08 晚，额度用完时停下）
+## 9. 还没做的
 
 - **前端一页都还没有**：看板（总览 / 事件 / 自选表 / 公式选股 / 数据源）、`web/css/market2.css`、`registry.js` 里的那一行。
   已定的做法、实测到的坑和写了一半的两个文件放在共享笔记目录的 `tx-market-frontend-wip/` 里（没放进仓库：
   写了一半的页面会引用还不存在的文件，`tests/test_web_assets.py` 会失败）。
 - 所以也还没有在浏览器里按 1440 / 1024 / 390、深浅两套点过，没有截图。
-- 方案 8.7 给 tx-market 的订单流数据、可登记的数据源（含要密钥的）不在这次的任务里，没做。
+- 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（Yahoo、贵金属、CoinGecko，要密钥的四家，
+  MT5 / IB Gateway / 富途 OpenD）、美股热力图按行业分组还在做。

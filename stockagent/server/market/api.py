@@ -1,6 +1,7 @@
 """行情模块的路由：/api/market/…（挂法见 server/registry.py 开头的说明）。
 
-市场总览、事件日历、多个自选表、公式选股、分钟 K 线、加密货币、数据源。全部只读行情，没有任何交易能力。
+市场总览、事件日历、多个自选表、公式选股、分钟 K 线、加密货币、数据源，订单流（录制、按 K 线聚合、盘口）。
+全部只读行情，没有任何交易能力。
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from ...markets import MARKET_TZ, SymbolError
 from ..app import list_field, opt_list_field
 from . import events as events_mod
 from . import formula as formula_mod
+from . import orderflow
 from . import overview as ov
 from . import sources as sources_mod
 from .db import MAX_ITEMS, MarketDB
@@ -47,6 +49,13 @@ def guard(fn, *args, **kwargs):
 
 
 # ------------------------------------------------------------ 请求体 ----
+
+class RecordBody(BaseModel):
+    symbol: str = Field(..., max_length=20)
+    book: bool = True                       # 加密货币：要不要每分钟存一次盘口
+    name: str = Field("", max_length=40)
+
+
 
 class NameBody(BaseModel):
     name: str = Field(max_length=60)
@@ -417,10 +426,54 @@ def register(deps):
     def sources_test(source_id: str):
         return guard(sources_mod.test, source_id[:40])
 
+    # ---------------------------------------------------------- 订单流 ----
+    of_db = orderflow.OrderflowDB(deps.settings.data_dir / "orderflow.db")
+    recorder = orderflow.Recorder(of_db)
+    app.state.market["recorder"] = recorder
+    if deps.live:                       # 录制自己开一个线程（要 1~3 秒一轮，和共用的定时线程分开，免得互相拖）
+        recorder.start_thread()
+
+    @app.get("/api/market/orderbook")
+    def orderbook(symbol: str = Query(..., max_length=20), limit: int = Query(20)):
+        return guard(orderflow.live_book, symbol, limit)
+
+    @app.get("/api/market/orderflow/bars")
+    def orderflow_bars(symbol: str = Query(..., max_length=20), period: int = Query(1),
+                       count: int = Query(200, ge=1, le=orderflow.MAX_BARS), end: Optional[int] = Query(None, ge=0),
+                       step: Optional[float] = Query(None, gt=0), levels: bool = False):
+        return guard(orderflow.bars, recorder, symbol, period, count, end, step, levels)
+
+    @app.get("/api/market/orderflow/books")
+    def orderflow_books(symbol: str = Query(..., max_length=20), count: int = Query(60, ge=1, le=orderflow.MAX_BOOKS),
+                        end: Optional[int] = Query(None, ge=0)):
+        return guard(orderflow.books, recorder, symbol, count, end)
+
+    @app.get("/api/market/recordings")
+    def recordings():
+        return recorder.status()
+
+    @app.post("/api/market/recordings")
+    def recordings_start(body: RecordBody):
+        guard(recorder.start, body.symbol, body.book, body.name.strip())
+        return recorder.status()
+
+    @app.post("/api/market/recordings/{symbol}/stop")
+    def recordings_stop(symbol: str):
+        guard(recorder.stop, symbol[:20])
+        return recorder.status()
+
+    @app.delete("/api/market/recordings/{symbol}")
+    def recordings_delete(symbol: str):
+        return guard(recorder.delete, symbol[:20])
+
     def close() -> None:
         try:
             save_health(force=True)
         finally:
-            db.close()
+            try:
+                recorder.close()
+                of_db.close()
+            finally:
+                db.close()
 
     return {"features": ["market"], "tools": _tools(wl), "close": close}

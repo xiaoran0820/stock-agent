@@ -743,3 +743,115 @@ def five_day_minutes(sym: Symbol) -> list[dict]:
     if days and not any(d["points"] for d in out):
         raise _api_error("tencent_kline", "腾讯五日分时的字段变了，一个点都解析不出来")
     return out
+
+
+# ============================================================ 分笔成交、五档盘口（2026-12-08 晚，订单流用）====
+# 腾讯网页版"分笔成交明细"的接口，没有公开文档，下面是 2026-12-08 实测的规矩：
+# - stock.gtimg.cn/data/index.php?appn=detail&action=timeline&c=sh600519
+#   -> v_detail_time_sh600519=[20261208,"09:25:00~09:33:24|09:33:27~09:36:54|…"]：当天（休市时是最近一个交易日）
+#   一共几页、每页的起止时刻（贵州茅台那天 62 页，最后一页到 15:14:35）；
+# - …&action=data&c=sh600519&p=页号 -> v_detail_data_sh600519=[页号,"序号/时刻/价/比上一笔/量/额/方向|…"]：
+#   每页 70 笔，序号从 0 连续（第 40 页从 2800 起），页号超出回空串；
+# - 方向：B 外盘（主动买）、S 内盘（主动卖）、M 中性（分不出来）；
+# - 量的单位是手：主板、创业板（000001：11066 × 12.16 × 100 = 成交额），科创板在这里也是手（688981：2253 × 128 × 100 ≈ 成交额），
+#   和日 K、行情里科创板是股不一样。所以按每页的"成交额 ÷（价 × 量）"判断是 100 还是 1，不按代码猜；
+# - 这是交易所行情里每 3 秒左右一笔的分笔（快照之间的成交合在一起），不是逐笔委托、逐笔成交；
+# - 只有 A 股（含 ETF）：港股回空串，美股不支持。
+DETAIL_URL = "https://stock.gtimg.cn/data/index.php"
+DETAIL_PAGE = 70
+DETAIL_SIDES = {"B": "buy", "S": "sell", "M": "neutral"}
+_DETAIL_RE = re.compile(r'=\s*\[\s*(\d+)\s*,\s*"(.*)"\s*\]', re.S)
+
+
+def _detail_code(sym: Symbol) -> str:
+    if sym.market != "CN":
+        raise DataError("分笔成交只有 A 股（腾讯的接口不给港股、美股）")
+    return sym.tencent
+
+
+def parse_detail_timeline(body: str) -> dict:
+    """分笔的目录 -> {"day": "YYYY-MM-DD", "pages": [("09:25:00", "09:33:24"), …]}。没有数据时 day 为 None。"""
+    m = _DETAIL_RE.search(body or "")
+    if not m:
+        return {"day": None, "pages": []}
+    raw = m.group(1)
+    day = f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}" if len(raw) == 8 else None
+    pages = []
+    for part in m.group(2).split("|"):
+        a, _, b = part.partition("~")
+        if a and b:
+            pages.append((a, b))
+    return {"day": day, "pages": pages}
+
+
+def parse_detail_page(body: str) -> dict:
+    """分笔的一页 -> {"page", "rows": [{seq, time, price, volume（股）, amount（元）, side}], "lot": 100 或 1}。空页 rows 为 []。"""
+    m = _DETAIL_RE.search(body or "")
+    if not m:
+        return {"page": None, "rows": [], "lot": None}
+    raw = []
+    for part in m.group(2).split("|"):
+        f = part.split("/")
+        if len(f) < 7:
+            continue
+        try:
+            raw.append((int(f[0]), f[1], float(f[2]), float(f[4]), float(f[5]), DETAIL_SIDES.get(f[6], "neutral")))
+        except ValueError:
+            continue
+    ratios = sorted(amt / (price * vol) for _, _, price, vol, amt, _ in raw if price > 0 and vol > 0 and amt > 0)
+    lot = None
+    if ratios:
+        mid = ratios[len(ratios) // 2]
+        lot = 100 if mid > 10 else 1
+    rows = [{"seq": seq, "time": t, "price": price, "volume": vol * (lot or 1), "amount": amt, "side": side}
+            for seq, t, price, vol, amt, side in raw]
+    return {"page": int(m.group(1)), "rows": rows, "lot": lot}
+
+
+def detail_timeline(sym: Symbol) -> dict:
+    code = _detail_code(sym)
+    resp = http.get(DETAIL_URL, params={"appn": "detail", "action": "timeline", "c": code})
+    return parse_detail_timeline(resp.text)
+
+
+def detail_page(sym: Symbol, page: int) -> dict:
+    code = _detail_code(sym)
+    resp = http.get(DETAIL_URL, params={"appn": "detail", "action": "data", "c": code, "p": str(int(page))})
+    out = parse_detail_page(resp.text)
+    if out["rows"] and out["page"] != int(page):
+        raise _api_error("tencent_detail", f"分笔第 {page} 页回来的页号是 {out['page']}，接口可能改了")
+    return out
+
+
+def parse_order_book(body: str, sym: Symbol) -> dict:
+    """行情串（qt.gtimg.cn）里的五档：第 9~18 项买一到买五（价、量），第 19~28 项卖一到卖五；第 7、8 项外盘、内盘。量换成股。"""
+    f = body.split("~")
+    if len(f) < 30:
+        raise _api_error("tencent_quote", "行情里没有五档盘口")
+    mult = _volume_mult(sym)
+
+    def num(i):
+        try:
+            v = float(f[i])
+        except (ValueError, IndexError):
+            return None
+        return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+    bids = [{"price": num(9 + 2 * k), "volume": (num(10 + 2 * k) or 0.0) * mult} for k in range(5)]
+    asks = [{"price": num(19 + 2 * k), "volume": (num(20 + 2 * k) or 0.0) * mult} for k in range(5)]
+    outer, inner = num(7), num(8)
+    return {"bids": [b for b in bids if b["price"]], "asks": [a for a in asks if a["price"]],
+            "outer": outer * mult if outer is not None else None, "inner": inner * mult if inner is not None else None,
+            "price": num(3), "prev_close": num(4)}
+
+
+def order_book(sym: Symbol) -> dict:
+    """A 股五档（行情快照，几秒一更新）。"""
+    if sym.market != "CN":
+        raise DataError("五档盘口只有 A 股：港股、美股的买卖盘腾讯的免费行情里没有")
+    resp = http.get(QUOTE_URL + sym.tencent, encoding="gbk")
+    text = resp.text
+    start, end = text.find('"'), text.rfind('"')
+    if start < 0 or end <= start:
+        raise _api_error("tencent_quote", "行情里没有这只股票")
+    return parse_order_book(text[start + 1:end], sym)

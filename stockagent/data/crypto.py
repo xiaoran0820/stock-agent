@@ -119,3 +119,63 @@ def klines(symbol: str, interval: str = "1d", limit: int = 300) -> list[list]:
     limit = max(1, min(int(limit), 1000))
     return parse_klines(http.get_json(f"{BASE}/klines", params={"symbol": s, "interval": interval, "limit": limit},
                                       timeout=10))
+
+
+# ------------------------------------------------------------ 成交、深度（2026-12-08 晚，订单流用）----
+# 2026-12-08 实测（看响应头 x-mbx-used-weight-1m）：aggTrades 每次 4（不管 limit），depth limit ≤ 100 每次 5，
+# 单个交易对的 exchangeInfo 20。aggTrades 按编号连续（a），给 fromId 就从那一笔接着往后，一次最多 1000 笔；
+# 比特币那时每秒约 22 笔（1000 笔约 45 秒）。m = true 表示买方是挂单方，也就是这笔是主动卖。
+AGG_MAX = 1000
+DEPTH_LIMITS = (5, 10, 20, 50, 100)
+
+
+def parse_agg_trades(data) -> list[dict]:
+    """归集成交 -> [{id, price, qty, time（毫秒）, side: buy 主动买 / sell 主动卖}]，按编号从小到大。"""
+    if not isinstance(data, list):
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise _error(f"币安成交返回错误：{str(msg)[:80] or '格式不对'}")
+    out = []
+    for r in data:
+        try:
+            out.append({"id": int(r["a"]), "price": float(r["p"]), "qty": float(r["q"]), "time": int(r["T"]),
+                        "side": "sell" if r["m"] else "buy"})
+        except (KeyError, TypeError, ValueError):
+            continue
+    if data and not out:
+        raise _error("币安成交一笔都解析不出来，字段可能变了")
+    out.sort(key=lambda t: t["id"])
+    return out
+
+
+def agg_trades(symbol: str, from_id: int | None = None, limit: int = AGG_MAX) -> list[dict]:
+    s = check_symbol(symbol)
+    params = {"symbol": s, "limit": max(1, min(int(limit), AGG_MAX))}
+    if from_id is not None:
+        params["fromId"] = int(from_id)
+    return parse_agg_trades(http.get_json(f"{BASE}/aggTrades", params=params, timeout=10))
+
+
+def parse_depth(data) -> dict:
+    """深度 -> {last_update_id, bids: [[价, 量]]（从高到低）, asks: [[价, 量]]（从低到高）}。"""
+    if not isinstance(data, dict) or "bids" not in data or "asks" not in data:
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise _error(f"币安深度返回错误：{str(msg)[:80] or '格式不对'}")
+
+    def side(rows):
+        out = []
+        for r in rows:
+            try:
+                p, q = float(r[0]), float(r[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if p > 0 and q >= 0:
+                out.append([p, q])
+        return out
+    return {"last_update_id": data.get("lastUpdateId"), "bids": side(data["bids"]), "asks": side(data["asks"])}
+
+
+def depth(symbol: str, limit: int = 20) -> dict:
+    s = check_symbol(symbol)
+    if limit not in DEPTH_LIMITS:
+        raise ValueError(f"深度只能取 {'、'.join(map(str, DEPTH_LIMITS))} 档")
+    return parse_depth(http.get_json(f"{BASE}/depth", params={"symbol": s, "limit": limit}, timeout=10))

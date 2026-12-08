@@ -29,6 +29,7 @@ PROBES = {
     "tencent_kline": lambda: tencent.corporate_actions(parse_symbol("600519.SH"), date.today() - timedelta(days=5)),
     "tencent_fqkline": _probe_fqkline,
     "tencent_mkline": lambda: tencent.minute_kline(parse_symbol("000001.SH"), 5, 5),
+    "tencent_detail": lambda: tencent.detail_timeline(parse_symbol("600519.SH"))["day"] or _empty("没有返回分笔的目录"),
     "tencent_rank": lambda: tencent.rank_list("CN", "aStock", "priceRatio", "down", 0, 1),
     "tencent_search": lambda: tencent.search("600519", 1),
     "tencent_news": lambda: tencent.stock_news(parse_symbol("600519.SH"), 1),
