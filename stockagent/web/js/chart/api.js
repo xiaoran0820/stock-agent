@@ -7,6 +7,9 @@
 import { ApiError, request } from "../api.js";
 
 const TOKEN_HEADER = "X-Runtime-Token";
+
+/** 行情模块能录分笔的：只有 A 股（港股、美股没有公开的分笔，见 docs/tx-market-notes.md 5.1）。 */
+export const recordable = (symbol) => /\.(SH|SZ|BJ)$/i.test(symbol || "");
 let tokenPromise = null;
 
 function runtimeToken() {
@@ -81,6 +84,8 @@ export const chartApi = {
   undoDrawings: (symbol, layer) => drawingsPost("/api/chart/drawings/undo", { symbol, layer }),
   redoDrawings: (symbol, layer) => drawingsPost("/api/chart/drawings/redo", { symbol, layer }),
 
+  /** 行情模块录的 A 股分笔，按 K 线聚合好的（字段见 docs/tx-market-notes.md 5.2）。 */
+  recordedFlow: (params) => request("GET", `/api/market/orderflow/bars?${qs(params)}`),
   alerts: () => request("GET", "/api/chart/alerts"),
   createAlert: (body) => request("POST", "/api/chart/alerts", body),
   updateAlert: (id, body) => request("PUT", `/api/chart/alerts/${encodeURIComponent(id)}`, body),

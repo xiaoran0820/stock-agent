@@ -113,7 +113,8 @@ export function footprintLayer(get) {
         }
       }
       let maxVol = 0, maxAbs = 0;
-      for (const [, buy, sell] of b.levels) { maxVol = Math.max(maxVol, buy + sell); maxAbs = Math.max(maxAbs, Math.abs(buy - sell)); }
+      // 每格 [价, 主动买, 主动卖, 失衡标记, 中性量（A 股分笔里分不出买卖的，有才带）]：中性量只算进成交量分布
+      for (const [, buy, sell, , neutral = 0] of b.levels) { maxVol = Math.max(maxVol, buy + sell + neutral); maxAbs = Math.max(maxAbs, Math.abs(buy - sell)); }
       // 价值区：格子左边一条细线
       if (b.val !== null && b.vah !== null) {
         const y1 = g.y(b.vah + step), y2 = g.y(b.val);
@@ -122,21 +123,21 @@ export function footprintLayer(get) {
           ctx.fillRect(left + candleW + 0.5, Math.min(y1, y2), 1, Math.abs(y2 - y1));
         }
       }
-      for (const [price, buy, sell, flags] of b.levels) {
+      for (const [price, buy, sell, flags, neutral = 0] of b.levels) {
         const yTop = g.y(price + step), yBot = g.y(price);
         if (yTop === null || yBot === null) continue;
         const top = Math.min(yTop, yBot) + 0.5, h = Math.max(1, Math.abs(yBot - yTop) - 1);
         if (top > g.height || top + h < 0) continue;
         const delta = buy - sell;
         if (cluster === "volume" || cluster === "delta_profile") {
-          const width = cluster === "volume" ? ((buy + sell) / (maxVol || 1)) * (full - candleW - 2)
+          const width = cluster === "volume" ? ((buy + sell + neutral) / (maxVol || 1)) * (full - candleW - 2)
             : (Math.abs(delta) / (maxAbs || 1)) * (full - candleW - 2);
           ctx.fillStyle = alpha(cluster === "volume" ? t.series[0] : (delta >= 0 ? t.up : t.down), price === b.poc ? 0.75 : 0.42);
           ctx.fillRect(left + candleW + 2, top, Math.max(1, width), h);
           if (showNums) {
             ctx.fillStyle = t.ink;
             ctx.textAlign = "left";
-            ctx.fillText(fmtQty(cluster === "volume" ? buy + sell : delta), left + candleW + 5, top + h / 2);
+            ctx.fillText(fmtQty(cluster === "volume" ? buy + sell + neutral : delta), left + candleW + 5, top + h / 2);
           }
         } else if (cluster === "delta") {
           const k = Math.abs(delta) / (maxAbs || 1);

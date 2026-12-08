@@ -14,7 +14,7 @@
 import { zoomControls } from "../cards.js";
 import { alpha, levelLines, tokens, ZOOM } from "../charts.js";
 import { dirClass, fadeIn, fill, fmtBig, fmtPct, fmtPrice, h, icon, isNum } from "../ui.js";
-import { chartApi, hasPython } from "./api.js";
+import { chartApi, hasPython, recordable } from "./api.js";
 import { colorOf, Drawings } from "./drawings.js";
 import { FP, footprintLayer, heatColumns, heatmapLayer, kagiLayer, Layer, pnfLayer, profileLayer } from "./layers.js";
 
@@ -41,6 +41,17 @@ export function normalizeSpec(s) {
   out.footprint = { ...d.footprint, ...(out.footprint || {}) };
   out.chart_options = out.chart_options && typeof out.chart_options === "object" ? out.chart_options : {};
   return out;
+}
+
+// 行情模块录的分笔：周期换成它的分钟数；只有 A 股有（港股、美股没有公开的分笔）
+const MARKET_PERIOD = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, day: 1440 };
+
+/** 回放停在的那根，换成行情模块要的 end（unix 秒，北京时间）。 */
+function untilSeconds(until, period) {
+  if (!until) return undefined;
+  const iso = period === "day" ? `${until.slice(0, 10)}T15:00:00+08:00` : `${until.replace(" ", "T").slice(0, 16)}:00+08:00`;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? Math.floor(t / 1000) : undefined;
 }
 
 /** 不小于 want 的"好看"的步长：同后端 orderflow.nice_step（Talyx 的取法）。 */
@@ -284,6 +295,27 @@ export class ChartCell {
              orderflow: { sample: s.sample }, visible: this.visibleDates() };
   }
 
+  /** 足迹图、Delta、CVD 要用 A 股分笔时，先到行情模块取录下来的（按 K 线聚合好的），随请求带给图表后端：
+   *  模块之间不互相 import（server/registry.py），所以由页面转一手。没开行情模块、不是 A 股、没录过、取不到时不带，
+   *  后端照旧推算 Delta，足迹图退回蜡烛并说明原因。 */
+  async withRecorded(body) {
+    const p = MARKET_PERIOD[body.period];
+    const fp = body.chart_type === "footprint";
+    const wants = fp || (body.indicators || []).some((x) => x.id === "cvd" || x.id === "delta");
+    if (!wants || !p || !recordable(body.symbol) || body.orderflow?.sample || !this.host.app.has("market")) return body;
+    const q = { symbol: body.symbol, period: p, count: Math.min(2000, body.count || 500), end: untilSeconds(body.until, body.period) };
+    if (fp) {
+      q.levels = "true";
+      if (body.footprint?.step) q.step = body.footprint.step;
+    }
+    try {
+      const recorded = await chartApi.recordedFlow(q);
+      return { ...body, orderflow: { ...(body.orderflow || {}), recorded } };
+    } catch (e) {
+      return body;            // 行情模块回错（比如这只录不了）：照没有分笔的画，原因由后端写在图下
+    }
+  }
+
   visibleDates() {
     if (!this.chart || !this.bars || this.bricks) return undefined;
     const r = this.chart.timeScale().getVisibleLogicalRange();
@@ -315,7 +347,7 @@ export class ChartCell {
 
   /** 取图。有 Python 指标而运行环境跑不了（没开、口令领不到）时，先把别的画出来，那几个指标在图例上说原因。 */
   async fetchSeries() {
-    const body = this.requestBody();
+    const body = await this.withRecorded(this.requestBody());
     const fm = this.host.formulaMap;
     if (!hasPython(body.indicators, fm)) return chartApi.series(body, false);
     try {
@@ -592,8 +624,10 @@ export class ChartCell {
     const notes = [...(this.data?.notes || []), ...this.extraNotes];
     const fp = this.data?.footprint;
     if (fp && fp.available && !fp.sample && fp.note) notes.push(fp.note);
-    if (fp && !fp.available && this.data.chart_type === "footprint" && fp.reason) notes.push(`足迹图：${fp.reason}`);
-    fill(this.noteEl, notes.join("；"));
+    // 足迹图拿不出来的原因后端已经放进 notes；没录到分笔时在原因后面给一个去录的链接（看板的数据源页）
+    const record = fp && !fp.available && fp.can_record && this.data.chart_type === "footprint" && this.host.app.has("market")
+      ? h("a", { class: "text-btn", href: "#/board/sources" }, "去录制") : null;
+    fill(this.noteEl, notes.join("；"), record ? " " : null, record);
     this.noteEl.hidden = !notes.length;
   }
 

@@ -27,13 +27,14 @@ CHART_TYPES = {t[0] for t in ct.TYPES}
 ORDERFLOW_IDS = ("cvd", "delta")
 
 
-def orderflow_ctx(b, period: str, sample: bool, now: datetime | None, df: pd.DataFrame | None = None) -> tuple:
+def orderflow_ctx(b, period: str, sample: bool, now: datetime | None, df: pd.DataFrame | None = None,
+                  recorded: dict | None = None) -> tuple:
     """Delta / CVD 用的数据：有逐笔（或示例）用逐笔，没有的按小周期推算。返回 (逐笔数据或 None, ctx 里的函数)。
-    Delta 一律按真实的 K 线算（平均 K 线也一样），和图表类型无关。"""
+    Delta 一律按真实的 K 线算（平均 K 线也一样），和图表类型无关。recorded：页面带来的行情模块的分笔（orderflow.from_market）。"""
     df = b.df if df is None else df
     trades = None
     if of.footprint_support(b.sym, period) is None:
-        trades = of.load_trades(b.sym, period, df, sample)
+        trades = of.load_trades(b.sym, period, df, sample, recorded)
     cache: dict = {}
 
     def get(mode: str):
@@ -41,6 +42,12 @@ def orderflow_ctx(b, period: str, sample: bool, now: datetime | None, df: pd.Dat
             cache[mode] = of.delta_series(df, b.sym, period, mode, trades=trades or {}, adjust=b.adjust, now=now)
         return cache[mode]
     return trades, get
+
+
+def recorded_of(req: dict):
+    """请求里带来的行情模块的分笔（页面从 /api/market/orderflow/bars 取的），没有就是 None。"""
+    of_req = req.get("orderflow")
+    return of_req.get("recorded") if isinstance(of_req, dict) else None
 
 
 def _clean(values, digits: int = 6) -> list:
@@ -225,7 +232,7 @@ def build(req: dict, store=None, now: datetime | None = None, python=None) -> di
     trades = None
     wants_of = any(e["type"] == "builtin" and e["spec"].id in ORDERFLOW_IDS for e in entries)
     if not bricks and (wants_of or chart_type == "footprint"):
-        trades, ctx["orderflow"] = orderflow_ctx(b, period, sample, now)
+        trades, ctx["orderflow"] = orderflow_ctx(b, period, sample, now, recorded=recorded_of(req))
     if bricks:
         opt = ct.parse_options(chart_type, req.get("chart_options"))
         shown = b.shown

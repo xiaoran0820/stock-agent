@@ -5,7 +5,7 @@
 
 import { symbolSearch } from "../cards.js";
 import { dirClass, emptyState, fill, fmtPrice, h, icon, isNum, openSheet, segmented, tabRow, toast } from "../ui.js";
-import { chartApi } from "./api.js";
+import { chartApi, recordable } from "./api.js";
 import { alertLines, LINE_KINDS, newId } from "./drawings.js";
 import { fmtQty } from "./layers.js";
 
@@ -501,7 +501,11 @@ function operandPicker(ctx, side, init) {
   const kinds = (side === "left" ? LEFT_KINDS : RIGHT_KINDS)
     .filter((k) => (k !== "drawing" || ctx.drawing) && (k !== "footprint" || ctx.footprint));
   const first = init && kinds.includes(init.kind) ? init.kind : kinds[0];
-  const kindSel = selectEl(kinds.map((k) => [k, meta.alerts.operands[k]]), first, side === "left" ? "左边是什么" : "右边是什么");
+  // 足迹图连续失衡：后台拿不到录下来的分笔时变灰，字面上说为什么（警报和扫描都在后台算）
+  const fpOff = !meta.orderflow.has_trades && init?.kind !== "footprint";
+  const kindSel = selectEl(kinds.map((k) => (k === "footprint" && fpOff
+    ? [k, `${meta.alerts.operands[k]}（暂时用不了：警报拿不到录下来的分笔）`, true]
+    : [k, meta.alerts.operands[k]])), first, side === "left" ? "左边是什么" : "右边是什么");
   const extra = h("span", { class: "ct-operand-extra" });
   const listeners = [];
   let read = () => ({ kind: kindSel.value });
@@ -1071,6 +1075,8 @@ export function orderflowSheet(view, cell) {
 /** 刚换成足迹图：没有逐笔成交时说一声（图按普通蜡烛画，免得以为坏了）。 */
 export function footprintHint(view, cell) {
   const of = view.meta.orderflow;
+  // A 股有行情模块录的分笔：录没录到、为什么退回蜡烛，取图以后写在图下，这里不先说
+  if (view.app.has("market") && recordable(cell.spec.symbol)) return;
   if (!of.has_trades && !cell.spec.sample) toast(`${of.no_trades}想先看看样子，可以在这格的菜单「订单流」里打开示例数据。`);
 }
 

@@ -73,7 +73,7 @@ def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=
         cols[k] = series_mod._clean(table[k], 4 if k != "volume" else 0)
     ctx = {"period": b.period, "python": python}
     if any(e["type"] == "builtin" and e["spec"].id in series_mod.ORDERFLOW_IDS for e in entries):
-        _, ctx["orderflow"] = series_mod.orderflow_ctx(b, b.period, False, now, df)
+        _, ctx["orderflow"] = series_mod.orderflow_ctx(b, b.period, False, now, df, series_mod.recorded_of(req))
     for e in entries:
         res = series_mod.compute_indicator(e, df, shown_from, ctx)
         if res.get("error") or "outputs" not in res:

@@ -72,6 +72,7 @@ def meta() -> dict:
         "python": {"doc": PY_DOC, "example": PY_EXAMPLE, "styles": list(series.PY_STYLES), "max_len": series.PY_MAX},
         "orderflow": {"clusters": of.CLUSTERS, "footprint_periods": list(of.FOOTPRINT_PERIODS),
                       "has_trades": of.provider() is not None, "has_book": of.book_provider() is not None,
+                      "no_alert_trades": of.NO_ALERT_TRADES,
                       "sample_note": of.SAMPLE_NOTE, "no_trades": of.NO_TRADES, "heatmap_cn_hk": of.HEATMAP_CN_HK,
                       "max_footprint_bars": of.MAX_FOOTPRINT_BARS, "ratio": of.RATIO_DEFAULT, "run": of.RUN_DEFAULT},
         "export": {"formats": list(extras.EXPORT_FORMATS), "note": extras.PARQUET_NOTE},

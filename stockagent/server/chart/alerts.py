@@ -84,6 +84,8 @@ def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
     if kind == "volume_ratio":
         return {"kind": kind, "n": _int(raw.get("n", 5), "量比的天数", 1, 250)}
     if kind == "footprint":
+        if of.provider() is None:
+            raise ChartError(of.NO_ALERT_TRADES)
         side = raw.get("side") or "buy"
         if side not in ("buy", "sell"):
             raise ChartError("足迹图的失衡要选主动买（buy）或主动卖（sell）")

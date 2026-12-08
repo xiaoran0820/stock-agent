@@ -191,6 +191,90 @@ def test_footprint_from_provider_contract(market, monkeypatch):
     assert d[at] == 200 and d[at + 1] == -350 and est[at] == of.EST_REAL and est[at - 1] == of.EST_BAR
 
 
+def _recorded(keys, **over):
+    """行情模块 /api/market/orderflow/bars?levels=true 的样子（docs/tx-market-notes.md 5.2），三根日线。"""
+    k1, k2, k3 = keys
+    bar = lambda k, buy, sell, neutral, cov, levels: {          # noqa: E731
+        "start": f"{k} 09:30", "end": f"{k} 15:00", "ts": 0, "buy": buy, "sell": sell, "neutral": neutral,
+        "delta": buy - sell, "volume": buy + sell + neutral, "trades": 9, "coverage": cov, "poc": None, "levels": levels}
+    return {"symbol": "600000.SH", "market": "CN", "period": 1440, "step": 0.01, "min_step": 0.01, "unit": "股",
+            "timezone": "Asia/Shanghai", "source": "腾讯分笔（每 3 秒左右一笔）", "recording": "running",
+            "segments": [], "notes": [],
+            "bars": [bar(k1, 300.0, 100.0, 500.0, "full", [[20.01, 200, 50, 0], [20.0, 100, 50, 500]]),
+                     bar(k2, 50.0, 400.0, 0.0, "partial", [[20.1, 50, 400, 0]]),
+                     bar(k3, 80.0, 20.0, 10.0, "full", [[20.2, 80, 20, 10]])], **over}
+
+
+def test_footprint_from_recorded_market_bars(market):
+    """页面从行情模块取来、随请求带上的分笔：按 end 对到 K 线上；中性量算进成交量和 POC、不算 Delta；只录到一部分的
+    历史 K 线按蜡烛画、Delta 按推算；不是这只、这个周期的不用；一根没录到时说怎么录；格式不对报错。"""
+    plain = {"symbol": "600000.SH", "count": 20, "chart_type": "footprint", "indicators": [{"uid": "d", "id": "delta"}]}
+    keys = series.build(plain, now=AFTER)["bars"]["d"]
+    k1, k2, k3 = keys[-4], keys[-3], keys[-2]
+    rec = _recorded((k1, k2, k3))
+    out = series.build({**plain, "footprint": {"step": 0.01}, "orderflow": {"recorded": rec}}, now=AFTER)
+    fp = out["footprint"]
+    assert fp["available"] and not fp["sample"] and "外盘" in fp["note"] and fp["step"] == 0.01
+    rows = {keys[b["i"]]: b for b in fp["bars"]}
+    assert set(rows) == {k1, k2, k3}
+    assert not rows[k1]["partial"] and rows[k2]["partial"]                # 只录到一部分的历史 K 线
+    # 20.00 那格：买 100 卖 50 中性 500，比 20.01 那格（250）大：POC 算上中性量；Delta 不算中性量
+    assert rows[k1]["poc"] == 20.0 and rows[k1]["delta"] == 200
+    assert [lv[0] for lv in rows[k1]["levels"]] == [20.0, 20.01] and [lv[4] for lv in rows[k1]["levels"]] == [500, 0]
+    assert all(len(lv) == 4 for lv in rows[k2]["levels"])                 # 这根没有中性量，不带第 5 个数
+    d = next(o for o in out["indicators"][0]["outputs"] if o["key"] == "delta")["values"]
+    est = next(o for o in out["indicators"][0]["outputs"] if o["key"] == "est")["values"]
+    assert d[keys.index(k1)] == 200 and est[keys.index(k1)] == of.EST_REAL
+    assert est[keys.index(k2)] != of.EST_REAL                             # 少算了的不拿来当真，按推算
+    assert d[keys.index(k3)] == 60 and est[keys.index(k3)] == of.EST_REAL
+    # 没给步长：有数据的那几根，高低差的中位数分 24 格左右
+    auto = series.build({**plain, "orderflow": {"recorded": rec}}, now=AFTER)
+    h, lo = auto["bars"]["h"], auto["bars"]["l"]
+    want = float(np.median([h[keys.index(k)] - lo[keys.index(k)] for k in (k1, k2, k3)])) / 24
+    assert auto["footprint"]["base_step"] == 0.01 and auto["footprint"]["step"] == of.nice_step(0.01, want) > 0.01
+    # 不是这只、这个周期的：不用
+    for other in ({**rec, "symbol": "600001.SH"}, {**rec, "period": 5}, {**rec, "market": "CRYPTO"}):
+        got = series.build({**plain, "orderflow": {"recorded": other}}, now=AFTER)["footprint"]
+        assert got == {"available": False, "reason": of.NO_TRADES, "can_sample": True}
+    # 一根也没录到：说怎么录，页面据 can_record 给去录的链接
+    empty = series.build({**plain, "orderflow": {"recorded": {**rec, "bars": []}}}, now=AFTER)
+    assert empty["footprint"]["reason"] == of.NOT_RECORDED and empty["footprint"]["can_record"]
+    assert of.NOT_RECORDED in empty["notes"]
+    # 录到的不在这一段（比如回放到更早的日子）：也是没录到
+    later = _recorded(("2026-01-05", "2026-01-06", "2026-01-07"))
+    assert series.build({**plain, "orderflow": {"recorded": later}}, now=AFTER)["footprint"]["reason"] == of.NOT_RECORDED
+    # 格式不对
+    for bad, msg in (({**rec, "bars": "x"}, "格式"), ([1, 2], "格式"),
+                     ({**rec, "bars": [{**rec["bars"][0], "levels": [[20.0, "x", 1]]}]}, "不是数字"),
+                     ({**rec, "bars": [{**rec["bars"][0], "buy": -1}]}, "不对"),
+                     ({**rec, "bars": [{**rec["bars"][0], "levels": [[20.0, 1]]}]}, "格式"),
+                     ({**rec, "bars": [rec["bars"][0]] * (of.RELAY_MAX_BARS + 1)}, "太长")):
+        with pytest.raises(ChartError, match=msg):
+            series.build({**plain, "orderflow": {"recorded": bad}}, now=AFTER)
+    # 示例数据优先（用户点了看示例）
+    smp = series.build({**plain, "footprint": {"sample": True}, "orderflow": {"recorded": rec, "sample": True}}, now=AFTER)
+    assert smp["footprint"]["sample"]
+
+
+def test_recorded_bars_reach_export_and_minutes(market):
+    """导出也用带来的分笔；分钟线按 end 的"日期 时:分"对上（和腾讯分钟 K 线一个时刻）。"""
+    import json
+
+    from stockagent.server.chart import extras
+    plain = {"symbol": "600000.SH", "count": 20, "indicators": [{"uid": "d", "id": "delta"}]}
+    keys = series.build(plain, now=AFTER)["bars"]["d"]
+    rec = _recorded((keys[-4], keys[-3], keys[-2]))
+    name, body, _ = extras.export({**plain, "orderflow": {"recorded": rec}}, "json", now=AFTER)
+    data = json.loads(body)
+    col = next(i for i, c in enumerate(data["columns"]) if c.startswith("Delta"))
+    row = next(r for r in data["rows"] if r[0] == keys[-4])
+    assert row[col] == 200
+    sym = ds.resolve("600000.SH")
+    got = of.from_market({**rec, "period": 5, "bars": [{**rec["bars"][0], "end": "2025-02-28 09:35"}]}, sym, "5m")
+    assert list(got["bars"]) == ["2025-02-28 09:35"] and got["recorded"]
+    assert of.from_market({**rec, "period": 5}, sym, "1m") is None
+
+
 def test_heatmap_and_ladder(market):
     sym = ds.resolve("600000.SH")
     assert of.heatmap(sym, "day", market, False)["reason"] == of.HEATMAP_CN_HK
@@ -207,8 +291,13 @@ def test_heatmap_and_ladder(market):
 
 
 def test_alert_conditions_on_orderflow(market, monkeypatch):
-    c = al.check_condition({"left": {"kind": "footprint", "side": "buy", "run": 2}, "op": "greater",
-                            "right": {"kind": "value", "value": 0}})
+    cond = {"left": {"kind": "footprint", "side": "buy", "run": 2}, "op": "greater", "right": {"kind": "value", "value": 0}}
+    # 警报在后台算，拿不到行情模块录的分笔（模块之间没有给后台用的取数接口）：这个条件建不了，说清原因
+    with pytest.raises(ChartError, match="拿不到行情模块录的分笔"):
+        al.check_condition(cond)
+    held: dict = {"bars": []}
+    monkeypatch.setattr(ds, "get_orderflow_bars", lambda *a: {"step": 0.01, "bars": held["bars"]}, raising=False)
+    c = al.check_condition(cond)
     assert c["left"] == {"kind": "footprint", "side": "buy", "ratio": 3.0, "run": 2}
     assert al.describe(c).startswith("足迹图主动买连续失衡")
     with pytest.raises(ChartError):
@@ -217,11 +306,10 @@ def test_alert_conditions_on_orderflow(market, monkeypatch):
     sym = ds.resolve("600000.SH")
     df = market[["date", "open", "high", "low", "close", "volume"]].tail(3).reset_index(drop=True)
     fr = al.Frame(df, "day", False, None, df["date"].dt.strftime("%Y-%m-%d").tolist(), sym)
-    with pytest.raises(ChartError, match="逐笔"):
+    with pytest.raises(ChartError, match="没有录下来的分笔"):
         al.operand_series(c["left"], fr)
     key = fr.dates[-1]
-    monkeypatch.setattr(ds, "get_orderflow_bars", lambda *a: {"step": 0.01, "bars": [
-        {"date": key, "buy": 1, "sell": 1, "levels": LEVELS}]}, raising=False)
+    held["bars"] = [{"date": key, "buy": 1, "sell": 1, "levels": LEVELS}]
     s = al.operand_series(c["left"], fr)
     assert np.isnan(s[0]) and s[-1] == 1                  # 10.01~10.03 一段
     ok, details, _ = al.evaluate([c], fr)

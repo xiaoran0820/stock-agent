@@ -363,7 +363,7 @@ export default class ChartView {
   async exportData(fmt) {
     const cell = this.active;
     if (!cell || !cell.spec.symbol) return;
-    const body = { ...cell.requestBody() };
+    const body = await cell.withRecorded({ ...cell.requestBody() });
     delete body.visible;
     try {
       const { blob, filename } = await chartApi.exportFile(body, fmt, hasPython(cell.spec.indicators, this.formulaMap));
