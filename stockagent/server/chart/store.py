@@ -330,8 +330,8 @@ class ChartStore:
 
     @staticmethod
     def _alert(row: dict) -> dict:
-        return {"id": row["id"], "status": row["status"], "created_at": row["created_at"],
-                "updated_at": row["updated_at"], **json.loads(row["payload"]), "state": json.loads(row["state"])}
+        return {**json.loads(row["payload"]), "id": row["id"], "status": row["status"], "created_at": row["created_at"],
+                "updated_at": row["updated_at"], "state": json.loads(row["state"])}
 
     def add_alert(self, payload: dict) -> dict:
         n = self._one("SELECT COUNT(*) AS n FROM alerts")["n"]
