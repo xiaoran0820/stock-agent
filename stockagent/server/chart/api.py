@@ -328,7 +328,10 @@ def register(deps):
             raise ChartError(str(exc)) from None
         if not res.ok:
             err = res.error or {}
-            raise ChartError((err.get("text") or f"Python 指标没跑完（{res.status}）")[:2000])
+            text = (err.get("text") or f"Python 指标没跑完（{res.status}）")[:2000]
+            if err.get("ename") == "ModuleNotFoundError":                 # docs/tx-runtime-notes.md 9.2
+                text += "\n缺的包可以在「运行环境 → 装包」里装，装上以后这里直接 import 得到。"
+            raise ChartError(text)
         v = res.values or {}
         return series.python_lines(v.get("result"), v.get("style"), v.get("colors"), len(bars_df))
 

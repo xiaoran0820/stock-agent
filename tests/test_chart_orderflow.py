@@ -542,6 +542,10 @@ def test_python_indicator_end_to_end_through_runtime(tmp_path, market):
         assert vals == pytest.approx(market["close"].rolling(5).mean().iloc[-20:].round(6).tolist())
         bad = c.post("/api/chart/series", headers=hdr, json={**body, "indicators": [{"uid": "q", "python": "result = 1/0"}]})
         assert "ZeroDivisionError" in bad.json()["indicators"][0]["error"]
+        miss = c.post("/api/chart/series", headers=hdr, json={**body, "indicators": [
+            {"uid": "m", "python": "import kanpan_no_such_package\nresult = bars.close"}]})
+        err = miss.json()["indicators"][0]["error"]
+        assert "ModuleNotFoundError" in err and "运行环境 → 装包" in err             # 说清去哪里装
         f = c.post("/api/chart/formulas", json={"name": "py", "lang": "python", "code": "result = bars.close"}).json()
         assert f["lang"] == "python"
         assert c.post("/api/chart/formulas", json={"name": "坏", "lang": "python", "code": "x = ("}).status_code == 400
