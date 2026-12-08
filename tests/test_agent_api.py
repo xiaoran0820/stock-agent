@@ -131,6 +131,61 @@ def test_run_by_name_for_the_assistant(client):
                                                                 ("get_evidence", "assistant", True)]
 
 
+# ------------------------------------------- 方案 8.10：不问用户的那条路只有只读的 ----
+
+def test_unguarded_path_only_has_read_only_module_tools(client):
+    """真实的应用起起来以后，注册表里所有模块的工具过一遍：没有把关的那条路（tools.assistant_tools / find_tool /
+    execute：助手模块起不来时的 TurnHooks、Managed Agents、导出的定义）上只有标签正好是 read 的，别的按名字也调不到。"""
+    registry = client.app.state.modules
+    module = [e for e in catalog.entries(registry) if e.source != "shared"]
+    risky = [e for e in module if e.effects != ["read"]]
+    assert "runtime_run_python" in {e.name for e in risky}          # 有会跑代码的模块工具，这条测试才有意义
+    offered = [t.name for t in tools.assistant_tools()]
+    assert offered[:16] == [t.name for t in tools.TOOLS]              # 共用的 16 个照旧
+    assert set(offered[16:]) == {e.name for e in module if e.effects == ["read"]}
+    ctx = tools.ToolContext(Store(":memory:"))
+    for e in risky:
+        assert tools.find_tool(e.name) is None, e.name
+        out = tools.execute(e.name, {"code": "open('/tmp/x', 'w')"}, ctx)
+        assert out.is_error and out.data["error"] == f"没有名为 {e.name} 的工具", e.name
+    assert all(tools.read_only(d.get("effects")) for d in tools.module_tool_definitions())
+    assert not {e.name for e in risky} & {d["name"] for d in tools.agent_tool_definitions()}
+    # 会先问用户的那条路（助手模块用的工具目录）照样找得到；给人看的标题也照样有
+    entry = catalog.find(registry, "runtime_run_python")
+    assert entry is not None and "code" in entry.effects
+    assert tools.describe_call("runtime_run_python", {}) == entry.title
+
+
+@pytest.mark.parametrize("effects,offered", [(["read"], True), (None, False), ("read", False), ([], False),
+                                             (["read", "code"], False), (["read", "bogus"], False),
+                                             (["write"], False), (["funds"], False)])
+def test_only_exactly_read_counts_as_read_only(monkeypatch, effects, offered):
+    spec = {"name": "demo_tool", "title": "演示", "handler": lambda args: {"ran": True}}
+    if effects is not None:
+        spec["effects"] = effects
+    monkeypatch.setattr(tools, "_extra_provider", lambda: [tools.module_tool(spec)])
+    monkeypatch.setattr(tools, "_call_observer", None)
+    assert ("demo_tool" in [t.name for t in tools.assistant_tools()]) is offered
+    out = tools.execute("demo_tool", {}, tools.ToolContext(Store(":memory:")))
+    assert (not out.is_error and out.data == {"ran": True}) is offered
+    assert tools.describe_call("demo_tool", {}) == "演示"
+
+
+def test_exported_definitions_only_take_read_only_module_tools(monkeypatch):
+    import sys
+    import types
+
+    from stockagent.server import registry as registry_mod
+    api = types.ModuleType("fake_module_pkg.api")
+    api.TOOLS = [{"name": "fake_read", "effects": ["read"]}, {"name": "fake_code", "effects": ["read", "code"]},
+                 {"name": "fake_unlabeled"}]
+    monkeypatch.setitem(sys.modules, "fake_module_pkg", types.ModuleType("fake_module_pkg"))
+    monkeypatch.setitem(sys.modules, "fake_module_pkg.api", api)
+    monkeypatch.setattr(registry_mod, "MODULES", [("fake", "演示", "fake_module_pkg")])
+    assert [d["name"] for d in tools.module_tool_definitions()] == ["fake_read"]
+    assert [d["name"] for d in tools.agent_tool_definitions()][16:] == ["fake_read"]
+
+
 def test_module_tools_bring_their_undo_hooks():
     class State:
         id, ok = "demo", True

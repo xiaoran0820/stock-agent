@@ -190,6 +190,18 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
   （`shared` / `module:<id>`）、`saves_result`、`undoable`、`mcp`（`open` / `approval` / `closed`）。
 - `GET /api/calls` 还收 `origin`、`tool` 两个筛选，返回另有 `retention_days`，每条另有 `args`（前 300 字）。
 
+### 方案 8.10：不问用户的那条路只给只读的（2026-12-09 凌晨）
+
+`tools.assistant_tools()` / `find_tool()` / `execute()` 不问用户（助手模块没装上或起不来时的 TurnHooks、
+`brain/managed.py`、演示大脑、导出的定义都走它），以前不看标签，模型报出名字就能调到 `runtime_run_python` 这类工具。
+现在 `tools.Tool` 多一个可选字段 `effects`（`module_tool(spec)` 带上模块报的标签），这条路只认归一后
+（`catalog.clean_effects`）正好是 `["read"]` 的模块工具：既不告诉模型，按名字调回"没有名为 … 的工具"；
+`module_tool_definitions()`（导出的定义）也一样。共用的 16 个照旧。会先问用户的那条路（助手模块用 `catalog.entries`、
+MCP 的批准）不受影响。`describe_call` 的标题照查全部模块工具（只是给人看的文字）。
+测试在 `tests/test_agent_api.py`：真实的应用起起来，注册表里所有模块的工具过一遍。
+tx-agent 名下的 `tests/test_brain_direct.py::test_module_tools_are_offered_too` 造的工具没带标签，会挂，
+已经请它加上 `effects=("read",)`。
+
 ## 第二部分续：股票池的形态统计（2026-12-08 晚，方案 5.6）
 
 单只股票的挑剔档到不了 30 笔（茅台保守 5 笔、腾讯保守 4 笔），所以同样的规则在股票所在的股票池里逐只统计、合成一条证据。

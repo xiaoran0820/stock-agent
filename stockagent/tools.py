@@ -56,6 +56,8 @@ class Tool:
     description: str
     input_schema: dict
     handler: Callable[[dict, ToolContext], ToolResult]
+    effects: tuple[str, ...] | None = None      # 模块工具报的副作用标签（server/agent_api/catalog.py 的 EFFECTS）；
+                                                # 共用的 16 个不填，它们的标签在 catalog.LEGACY_EFFECTS
 
 
 def _now() -> str:
@@ -780,8 +782,20 @@ TOOL_MAP = {t.name: t for t in TOOLS}
 # ---- 功能模块的工具（终端版改造）--------------------------------------------
 # 各功能模块在 server/<模块>/api.py 里报自己的工具（server/registry.py），工具目录（server/agent_api）用
 # set_extra_tools() 把它们装到这里。TOOLS 和 SYSTEM_PROMPT 是和 iPhone 版共用的那一份（ios/shared_data.py 导出），
-# 不往里加；电脑版的助手用 assistant_tools() 拿全部工具，用 execute() 调用。
+# 不往里加。
+#
+# 这里的 assistant_tools() / find_tool() / execute() 是不问用户的那条路（助手模块没装上或起不来时的 TurnHooks、
+# Managed Agents 的 brain/managed.py、演示大脑、导出的定义都走它），所以模块工具只认标签正好是 ["read"] 的
+# （方案 8.10）：会改东西、删东西、跑代码、往外发的，在这条路上既不告诉模型，按名字调也调不到，只能经过会先问用户的
+# 助手模块（server/agent，用 agent_api 的工具目录）或 MCP 的批准。共用的 16 个照旧（update_watchlist 一直是不问就改）。
 _extra_provider: Callable[[], list[Tool]] | None = None
+
+
+def read_only(effects) -> bool:
+    """标签是不是正好只有 read。没标、不是列表、有认不出的都不算（归一用工具目录的 clean_effects：
+    副作用标签全项目只有 catalog.EFFECTS 这一套）。"""
+    from .server.agent_api.catalog import clean_effects       # catalog 导入了这个文件，放在函数里免得成环
+    return clean_effects(effects) == ["read"]
 
 
 def set_extra_tools(provider: Callable[[], list[Tool]] | None) -> None:
@@ -790,7 +804,8 @@ def set_extra_tools(provider: Callable[[], list[Tool]] | None) -> None:
     _extra_provider = provider
 
 
-def extra_tools() -> list[Tool]:
+def _module_tools() -> list[Tool]:
+    """各功能模块报的全部工具，不论标签。只给 describe_call 取标题用（给人看的）；告诉模型、执行都走 extra_tools()。"""
     if _extra_provider is None:
         return []
     try:
@@ -800,8 +815,13 @@ def extra_tools() -> list[Tool]:
     return [t for t in items if t.name not in TOOL_MAP]
 
 
+def extra_tools() -> list[Tool]:
+    """这条路上给得出的模块工具：只有只读的（见上面的说明）。"""
+    return [t for t in _module_tools() if read_only(t.effects)]
+
+
 def assistant_tools() -> list[Tool]:
-    """电脑版助手的全部工具：共用的 TOOLS 加上各功能模块的。"""
+    """不问用户的那条路上的全部工具：共用的 TOOLS 加上各功能模块只读的那些。"""
     return TOOLS + extra_tools()
 
 
@@ -821,13 +841,15 @@ def module_tool(spec: dict) -> Tool:
             raise ToolError(str(exc)) from None
         return ToolResult(data if isinstance(data, dict) else {"result": data})
 
+    raw = spec.get("effects")
     return Tool(spec["name"], spec.get("title") or spec["name"], spec.get("description") or "",
-                spec.get("input_schema") or {"type": "object"}, run)
+                spec.get("input_schema") or {"type": "object"}, run,
+                tuple(str(x) for x in raw) if isinstance(raw, (list, tuple)) else None)
 
 
 def module_tool_definitions() -> list[dict]:
-    """不起服务时（导出 Managed Agents 的定义）各功能模块的工具：取模块 api.py 里静态的 TOOLS 表。
-    没有这张表、或者导入出错的模块跳过（以服务里注册表装上的为准）。"""
+    """不起服务时（导出 Managed Agents 的定义）各功能模块的工具：取模块 api.py 里静态的 TOOLS 表，只要只读的
+    （Managed Agents 调工具走 execute()，不问用户，见上面的说明）。没有这张表、或者导入出错的模块跳过。"""
     import importlib
 
     from .server.registry import MODULES
@@ -839,14 +861,15 @@ def module_tool_definitions() -> list[dict]:
         except Exception:  # noqa: BLE001
             continue
         for spec in getattr(mod, "TOOLS", None) or []:
-            if spec.get("name") and spec["name"] not in TOOL_MAP:
+            if spec.get("name") and spec["name"] not in TOOL_MAP and read_only(spec.get("effects")):
                 out.append(spec)
     return out
 
 
 def describe_call(name: str, args: dict) -> str:
-    """把一次工具调用写成一行人话（网页上显示"正在做什么"）。"""
-    tool = find_tool(name)
+    """把一次工具调用写成一行人话（网页上显示"正在做什么"）。经助手模块批准后调用的模块工具也要有标题，
+    所以这里查全部模块工具（只是给人看的文字）。"""
+    tool = find_tool(name) or next((t for t in _module_tools() if t.name == name), None)
     title = tool.title if tool else name
     a = args if isinstance(args, dict) else {}
     detail = ""
