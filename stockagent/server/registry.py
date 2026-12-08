@@ -49,6 +49,8 @@ from typing import Any, Callable
 log = logging.getLogger(__name__)
 
 # (id, 名字, 包路径)。顺序就是 /api/modules 里的顺序。
+# 运行环境要一直排最后：它启动时把用户从文件装的模块装回来，那一刻自带模块的接口都得已经挂上，
+# "新模块的 id 撞没撞已有接口"才查得全（docs/tx-runtime-notes.md 第 7 节）。加模块时加在它前面，测试钉着。
 MODULES: list[tuple[str, str, str]] = [
     ("pa", "价格行为", "stockagent.server.pa"),
     ("agent_api", "工具接口", "stockagent.server.agent_api"),

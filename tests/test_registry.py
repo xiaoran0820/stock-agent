@@ -373,3 +373,9 @@ def test_desktop_self_check_names_modules_that_did_not_load(monkeypatch):
     monkeypatch.setattr(desktop.urllib.request, "urlopen",
                         lambda url, timeout=10: io.BytesIO(json.dumps(view).encode("utf-8")))
     assert desktop._module_problems("http://127.0.0.1:1/") == ["chart：没有装上", "market：启动出错：RuntimeError: 库打不开"]
+
+
+def test_runtime_stays_last_in_the_module_list():
+    """运行环境要排在 MODULES 最后：它启动时把用户从文件装的模块装回来，那一刻自带模块的接口都得已经挂上，
+    "新模块的 id 撞没撞已有接口"才查得全（docs/tx-runtime-notes.md 第 7 节）。往 MODULES 里加模块时加在它前面。"""
+    assert registry.MODULES[-1][0] == "runtime"
