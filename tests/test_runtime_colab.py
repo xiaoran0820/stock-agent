@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import sqlite3
 import subprocess
 import sys
 import zipfile
@@ -294,6 +295,35 @@ FAKE = {
 }
 ENV = {"ANTHROPIC_API_KEY": "sk-ant-ENVFAKE000111222333", "OPENAI_API_KEY": "sk-ENVFAKE333444555666",
        "TUSHARE_TOKEN": "ENVFAKEtushare000111", "DINGTALK_WEBHOOK": "https://example.com/hook?token=ENVFAKE999"}
+# 助手模块的通知渠道存在 agent.db 的 notify_channels 表，密钥在 secrets 列（JSON）；用量价格也在 agent.db，不是密钥
+FAKE_DB = {
+    "telegram": "123456789:AAFAKEtelegramTok000111222333444",
+    "discord": "https://discord.com/api/webhooks/123456789012345678/FAKEdiscordTokABC000111222",
+    "feishu": "https://open.feishu.cn/open-apis/bot/v2/hook/FAKE0000-1111-2222-feishuHook",
+    "feishu_sign": "FAKEfeishuSign000111",
+    "pushplus": "fakepushplus000111222333444555ab",
+}
+DISCORD_TOKEN = "FAKEdiscordTokABC000111222"                       # webhook 网址最后那段：只抄这一段也要认得出
+NOT_SECRET = "PRICE-NOT-A-SECRET-0001"                             # 别的列里像密钥的值不算
+
+
+def _store_fake_agent_db(data: Path) -> None:
+    con = sqlite3.connect(data / "agent.db")
+    try:
+        con.executescript(
+            "CREATE TABLE notify_channels (id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL,"
+            " secrets TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at REAL NOT NULL, updated_at REAL NOT NULL);"
+            "CREATE TABLE usage_prices (model TEXT, prices TEXT);")
+        rows = [("c1", "telegram", {"chat_id": "12345", "api_base": "https://api.telegram.org"}, {"bot_token": FAKE_DB["telegram"]}),
+                ("c2", "discord", {}, {"webhook": FAKE_DB["discord"]}),
+                ("c3", "feishu", {}, {"webhook": FAKE_DB["feishu"], "sign_secret": FAKE_DB["feishu_sign"]}),
+                ("c4", "pushplus", {"api_base": "https://www.pushplus.plus"}, {"token": FAKE_DB["pushplus"]})]
+        con.executemany("INSERT INTO notify_channels VALUES (?,?,?,?,?,1,0,0)",
+                        [(cid, kind, kind, json.dumps(config), json.dumps(sec)) for cid, kind, config, sec in rows])
+        con.execute("INSERT INTO usage_prices VALUES (?, ?)", ("claude-x", json.dumps({"input": "15", "key": NOT_SECRET})))
+        con.commit()
+    finally:
+        con.close()
 
 
 def _store_fake_secrets(data: Path, monkeypatch) -> None:
@@ -306,6 +336,7 @@ def _store_fake_secrets(data: Path, monkeypatch) -> None:
                                                    "auth": "password"}), encoding="utf-8")
     for name, value in ENV.items():
         monkeypatch.setenv(name, value)
+    _store_fake_agent_db(data)
 
 
 def _everything(col: Colab, job_id: str) -> list[bytes]:
@@ -322,12 +353,15 @@ def _everything(col: Colab, job_id: str) -> list[bytes]:
 def test_exports_carry_no_secrets(tmp_path, monkeypatch):
     col = make_colab(tmp_path)
     _store_fake_secrets(tmp_path / "data", monkeypatch)
-    assert {FAKE["ai"], FAKE["webhook"], FAKE["datasource"], FAKE["password"]} <= col.known_secrets()
-    assert "password" not in col.known_secrets()                  # 设置值 "password" 不当成密钥
+    known = col.known_secrets()
+    assert {FAKE["ai"], FAKE["webhook"], FAKE["datasource"], FAKE["password"]} <= known
+    assert "password" not in known                                # 设置值 "password" 不当成密钥
+    assert set(FAKE_DB.values()) | {DISCORD_TOKEN, "FAKEtok123456789"} <= known      # 库里的、网址里的令牌
+    assert NOT_SECRET not in known and "https://api.telegram.org" not in known     # secrets 列以外的不看
     (col.files_dir / "prices.csv").write_bytes(PRICES)
     nb = normalize({"cells": [{"cell_type": "code", "source": "print(open('prices.csv').read()[:20])"}]})
     jobs = [col.export_job(toy_job())["job_id"], col.export_notebook("abcdef123456", nb, "看看", ["prices.csv"])["job_id"]]
-    secrets = [v.encode() for v in list(FAKE.values()) + list(ENV.values())]
+    secrets = [v.encode() for v in list(FAKE.values()) + list(ENV.values()) + list(FAKE_DB.values())]
     for job_id in jobs:
         for blob in _everything(col, job_id):
             assert not any(s in blob for s in secrets)
@@ -340,6 +374,11 @@ def test_a_stored_secret_typed_into_the_export_is_refused(tmp_path, monkeypatch)
     with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥") as err:
         col.export_notebook("abcdef123456", nb, "带了密钥", [])
     assert FAKE["ai"] not in str(err.value)                        # 说明里不复述密钥
+    for typed in (FAKE_DB["telegram"], DISCORD_TOKEN, FAKE_DB["feishu_sign"]):      # 助手存的通知渠道密钥也认得出
+        cell = normalize({"cells": [{"cell_type": "code", "source": f"send('{typed}', 'hi')"}]})
+        with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥") as err:
+            col.export_notebook("abcdef123456", cell, "带了通知渠道的密钥", [])
+        assert typed not in str(err.value)
     with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥"):
         col.export_job(toy_job(params={"segments": 4, "alpha": 0.3, "token": FAKE["datasource"]}))
     (col.files_dir / "conf.txt").write_text(f"hook={FAKE['webhook']}\n", encoding="utf-8")
@@ -503,6 +542,25 @@ def test_the_page_routes_export_download_and_import(client, tmp_path):
     assert junk.status_code == 409 and "这不是压缩包" in junk.json()["error"]
     assert client.get(f"/api/runtime/colab/{job_id}/files/..%2Fexport.json").status_code == 404
     assert client.delete(f"/api/runtime/colab/{job_id}").json() == {"ok": True}
+    assert client.get("/api/runtime/colab").json()["exports"] == []
+
+
+def test_notify_channels_saved_by_the_assistant_block_an_export(client):
+    """照助手模块自己的接口存通知渠道（存进 agent.db），导出时认得出那几样密钥：表名、列名改了这条会挂。"""
+    assert client.post("/api/runtime/settings", json={"enabled": True}).json()["enabled"] is True
+    channels = [("telegram", {"bot_token": FAKE_DB["telegram"], "chat_id": "12345"}),
+                ("discord", {"webhook": FAKE_DB["discord"]}),
+                ("feishu", {"webhook": FAKE_DB["feishu"], "sign_secret": FAKE_DB["feishu_sign"]}),
+                ("pushplus", {"token": FAKE_DB["pushplus"]})]
+    for kind, values in channels:
+        resp = client.post("/api/agent/notify/channels", json={"kind": kind, "name": f"{kind} 测试", "values": values})
+        assert resp.status_code == 200, resp.text
+    for typed in (FAKE_DB["telegram"], DISCORD_TOKEN, FAKE_DB["feishu_sign"], FAKE_DB["pushplus"]):
+        cells = [{"cell_type": "code", "source": f"send('{typed}', '收盘了')"}]
+        nb_id = client.post("/api/runtime/notebooks", json={"name": "发通知", "notebook": {"cells": cells}}).json()["id"]
+        resp = client.post(f"/api/runtime/notebooks/{nb_id}/colab", json={"files": []})
+        assert resp.status_code == 409 and "存在看盘助手里的密钥" in resp.json()["error"], resp.text
+        assert typed not in resp.text
     assert client.get("/api/runtime/colab").json()["exports"] == []
 
 

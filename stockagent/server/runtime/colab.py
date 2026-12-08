@@ -31,6 +31,7 @@ import os
 import re
 import secrets
 import shutil
+import sqlite3
 import stat
 import sys
 import threading
@@ -38,6 +39,7 @@ import time
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
 
 from . import colab_helper as helper
 from .notebooks import NotFound, dumps
@@ -147,7 +149,45 @@ def _walk_secrets(obj, found: set, hint: bool = False, depth: int = 0) -> None:
         for v in obj:
             _walk_secrets(v, found, hint, depth + 1)
     elif isinstance(obj, str) and hint and _secretish(obj.strip()):
-        found.add(obj.strip())
+        _add_secret(obj.strip(), found)
+
+
+def _add_secret(value: str, found: set) -> None:
+    """记下一个密钥。webhook 这类网址里真正要紧的是最后一段路径和查询参数里的令牌：只抄了那一段也要认得出，所以另记一份。"""
+    found.add(value)
+    if not value.lower().startswith(("http://", "https://")):
+        return
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return
+    pieces = [parts.path.rstrip("/").rsplit("/", 1)[-1]] + [v for _, v in parse_qsl(parts.query)]
+    found.update(p for p in pieces if _secretish(p))
+
+
+def _db_secrets(path: Path, found: set) -> None:
+    """数据目录里的 SQLite 库：名叫 secrets 的列（存的是 JSON）里的值都当密钥。助手模块的通知渠道这样存（agent.db 的
+    notify_channels 表：Telegram 机器人令牌、PushPlus token、飞书和 Discord 的 webhook、飞书签名密钥，tx-agent 12-09 说的）；
+    别的列（地址、chat_id、用量价格这些）不看。只读打开，锁着、坏了、不是库就跳过。"""
+    try:
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    except (sqlite3.Error, ValueError, OSError):
+        return
+    try:
+        tables = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()]
+        for table in tables[:200]:
+            quoted = '"' + str(table).replace('"', '""') + '"'
+            if "secrets" not in {r[1] for r in con.execute(f"PRAGMA table_info({quoted})").fetchall()}:
+                continue
+            for (raw,) in con.execute(f"SELECT secrets FROM {quoted} LIMIT 2000").fetchall():
+                try:
+                    _walk_secrets(json.loads(raw) if isinstance(raw, (str, bytes)) else raw, found, hint=True)
+                except (ValueError, TypeError):
+                    continue
+    except sqlite3.Error:
+        pass
+    finally:
+        con.close()
 
 
 def _secretish(value: str) -> bool:
@@ -236,8 +276,8 @@ class Colab:
     # ------------------------------------------------------------ 查密钥 ----
 
     def known_secrets(self) -> set[str]:
-        """看盘助手自己存的密钥：数据目录里（和下一层目录里）JSON 设置文件中名字像密钥的值。不含运行环境自己的目录
-        （那里是用户的笔记本和数据）。只拿来比对，不打印、不记录。"""
+        """看盘助手自己存的密钥：数据目录里（和下一层目录里）JSON 设置文件中名字像密钥的值，加上数据目录里 SQLite 库的
+        secrets 列（`_db_secrets`）。不含运行环境自己的目录（那里是用户的笔记本和数据）。只拿来比对，不打印、不记录。"""
         found: set[str] = set()
         paths = list(self.settings_dir.glob("*.json")) + [
             p for p in self.settings_dir.glob("*/*.json") if p.parent.name != "runtime"]
@@ -248,6 +288,8 @@ class Colab:
                 _walk_secrets(json.loads(path.read_text(encoding="utf-8")), found)
             except (OSError, ValueError, UnicodeDecodeError):
                 continue
+        for path in sorted(self.settings_dir.glob("*.db"))[:20]:
+            _db_secrets(path, found)
         return found
 
     def _refuse_secrets(self, parts: list[tuple[str, bytes]]) -> None:
