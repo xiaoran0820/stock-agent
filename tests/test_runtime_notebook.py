@@ -337,10 +337,13 @@ def test_missed_events_give_a_snapshot(client):
 def test_long_poll_returns_when_something_happens(client):
     nb_id = make_notebook(client)
     feed = Feed(client, nb_id)
-    threading.Timer(0.5, lambda: run_cell(client, nb_id, "c1", "1")).start()
+    later = threading.Timer(0.5, lambda: run_cell(client, nb_id, "c1", "1"))
+    later.start()
     started = time.monotonic()
     events = feed.pull(wait=10)
-    assert events and time.monotonic() - started < 5
+    took = time.monotonic() - started
+    later.join(10)          # 事件可能在那个请求返回之前就到了：等它走完再收拾，不然收拾时它还在发请求，偶尔报线程异常
+    assert events and took < 5
 
 
 def test_switching_off_stops_kernels_and_deleting_drops_them(client):
@@ -371,14 +374,19 @@ def test_switching_off_stops_kernels_and_deleting_drops_them(client):
 def test_assistant_tools_for_notebooks(client):
     tools = {t["name"]: t for t in client.app.state.modules.tools() if t["name"].startswith("runtime_")}
     assert set(tools) == {"runtime_run_python", "runtime_notebooks", "runtime_notebook_read",
-                          "runtime_notebook_edit", "runtime_notebook_run"}
-    assert tools["runtime_notebooks"]["effects"] == ["read"]
+                          "runtime_notebook_edit", "runtime_notebook_run", "runtime_packages"}
+    assert tools["runtime_notebooks"]["effects"] == ["read"] and tools["runtime_packages"]["effects"] == ["read"]
+    pkgs = tools["runtime_packages"]["handler"]({})                    # 只读：看得到自带的包，装不了
+    assert any(b.lower().startswith("numpy==") for b in pkgs["bundled"]) and pkgs["installed"] == []
     assert set(tools["runtime_notebook_run"]["effects"]) == {"code", "write", "delete", "external"}
     nb_id = make_notebook(client, "助手用的")
     assert tools["runtime_notebooks"]["handler"]({})["notebooks"][0]["name"] == "助手用的"
     first = tools["runtime_notebook_read"]["handler"]({"notebook": nb_id})["cells"][0]["id"]
     edit = tools["runtime_notebook_edit"]["handler"]({"notebook": nb_id, "cell": first, "source": "n = 5\nprint(n * 'ab')"})
     assert edit["cell"] == first
+    code_for = tools["runtime_notebook_run"]["code_for"]                # 批准卡片要看要跑的源码
+    assert code_for({"notebook": nb_id, "cell": first}) == "n = 5\nprint(n * 'ab')"
+    assert code_for({"notebook": nb_id, "cell": "nope"}) == "" and code_for({"notebook": "nope"}) == ""
     added = tools["runtime_notebook_edit"]["handler"]({"notebook": nb_id, "after": first, "source": "n + 1"})["cell"]
     out = tools["runtime_notebook_run"]["handler"]({"notebook": nb_id, "cell": first})
     assert out["status"] == "ok" and out["outputs"] == ["ababababab\n"]

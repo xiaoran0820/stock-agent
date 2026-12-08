@@ -43,7 +43,7 @@ class RuntimeService:
         self.gate = Gate(self.root)
         self.no_network = no_network
         self.use_spare = spare
-        self.site_dirs = lambda: []             # 装包（packages.py）接上以后换成它的：装过的包在哪
+        self.site_dirs = lambda: []             # 装包（packages.py）接上以后换成它的：装过的包在哪（api.register 里换）
         self.switch_hooks: list = []            # 开关变了以后调用 hook(enabled)：内核、模块各自收拾
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(MAX_PARALLEL)
@@ -223,6 +223,24 @@ class RuntimeService:
                     proc, self._spare = self._spare, None
                 if proc is not None:
                     proc.kill()
+
+    def drop_spare(self) -> None:
+        """装包、卸包以后：备用进程是之前起的，扔掉，下次用时再起新的。"""
+        with self._lock:
+            proc, self._spare = self._spare, None
+        if proc is not None:
+            proc.kill()
+
+    def stale_sessions(self, since: float) -> list["Session"]:
+        """since（time.time()）以前起的、进程还活着的会话：装包以后要重启才用得上新装的包。"""
+        with self._lock:
+            sessions = list(self._sessions)
+        out = []
+        for s in sessions:
+            proc = s.proc
+            if proc is not None and proc.alive and s.started is not None and s.started < since:
+                out.append(s)
+        return out
 
     # 会话 --------------------------------------------------------------------
     def session(self, label: str = "", *, preload_q: bool = False) -> "Session":

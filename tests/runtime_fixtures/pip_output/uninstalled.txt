@@ -1,0 +1,3 @@
+Found existing installation: kanpan_demo_a 1.0
+Uninstalling kanpan_demo_a-1.0:
+  Successfully uninstalled kanpan_demo_a-1.0

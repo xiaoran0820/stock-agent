@@ -1,6 +1,6 @@
-// 运行环境页（#/runtime）：笔记本、设置（装包、模块随后加）。后端是 server/runtime，接口表在 docs/tx-runtime-notes.md 第 8 节。
+// 运行环境页（#/runtime）：笔记本、装包、设置（模块随后加）。后端是 server/runtime，接口表在 docs/tx-runtime-notes.md 第 8 节。
 //
-// 地址：#/runtime（笔记本列表）、#/runtime/nb/<id>（打开一个笔记本）、#/runtime/settings（开关）。
+// 地址：#/runtime（笔记本列表）、#/runtime/nb/<id>（打开一个笔记本）、#/runtime/packages（装包）、#/runtime/settings（开关）。
 // 默认关着：没打开时"笔记本"这一栏就是开关本身——说清代码以你的身份运行、没有沙箱，给一个「打开运行环境」。
 // 开关只能在运行服务的这台电脑上改；别的设备要用，得在这台电脑上打开「允许别的设备使用」（它们照样要登录）。
 
@@ -8,8 +8,10 @@ import { emptyState, errorBox, fill, fmtAgo, h, icon, openMenu, openSheet, pageH
 import { download, rt } from "./api.js";
 import { colabSection, importColabResult } from "./colab.js";
 import { NotebookEditor } from "./notebook.js";
+import { PackagesPanel } from "./packages.js";
 
-const TABS = [["notebooks", "笔记本"], ["settings", "设置"]];
+const TABS = [["notebooks", "笔记本"], ["packages", "装包"], ["settings", "设置"]];
+const SUB_TABS = new Set(["packages", "settings"]);     // 地址就是 #/runtime/<它>
 const KERNEL_BRIEF = { starting: "内核启动中", idle: "内核空闲", busy: "正在跑", restarting: "重启中", dead: "内核退出了" };
 
 export default class RuntimeView {
@@ -30,6 +32,7 @@ export default class RuntimeView {
     this.zipInput = h("input", { type: "file", accept: ".zip,application/zip", hidden: true,
       onChange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importColabResult(this, f, this.colabSlot); } });
     this.colabSlot = h("div", { class: "rt-colab-slot" });   // 导回的进度和不收的原因（重画列表时留着）
+    this.packages = new PackagesPanel(this);
     this.el.append(this.fileInput, this.zipInput);
   }
 
@@ -37,22 +40,25 @@ export default class RuntimeView {
   async show(arg) {
     const seq = (this.seq += 1);
     const a = arg || "";
-    const tab = a === "settings" ? "settings" : "notebooks";
+    const tab = SUB_TABS.has(a) ? a : "notebooks";
     this.tab = tab;
     this.tabs.set(tab);
     if (tab === "notebooks") this.nbHash = a.startsWith("nb/") ? `#/runtime/${a}` : "#/runtime";
     if (!a.startsWith("nb/") && this.editor) this.editor.pause();
+    if (tab !== "packages") this.packages.stop();
     if (!this.status) fill(this.body, skeleton("rows"));
     if (!(await this.refreshStatus()) || seq !== this.seq) return;
     if (tab === "settings") { this.renderSettings(); return; }
     const block = this.blockedState();
     if (block) { fill(this.body, block); return; }
+    if (tab === "packages") { fill(this.body, this.packages.el); this.packages.show(); return; }
     if (a.startsWith("nb/")) { this.openNotebook(a.slice(3), seq); return; }
     this.renderList(seq);
   }
 
   hide() {
     if (this.editor) this.editor.pause();
+    this.packages.stop();
   }
 
   context() {
@@ -74,7 +80,7 @@ export default class RuntimeView {
   }
 
   currentArg() {
-    if (this.tab === "settings") return "settings";
+    if (SUB_TABS.has(this.tab)) return this.tab;
     return this.nbHash.replace(/^#\/runtime\/?/, "") || null;
   }
 
@@ -177,7 +183,7 @@ export default class RuntimeView {
     const rows = this.notebooks.map((nb) => {
       const k = kernels.get(nb.id);
       const state = k && k.state !== "none" ? k.state : "";
-      const more = h("button", { class: "icon-btn", type: "button", "aria-label": `${nb.name}的操作`, "aria-haspopup": "menu",
+      const more = h("button", { class: "icon-btn", type: "button", "aria-label": `「${nb.name}」的操作`, "aria-haspopup": "menu",
         onClick: () => openMenu(more, [
           { label: "改名…", onClick: () => this.renameDialog(nb) },
           { label: "下载 .ipynb", onClick: () => this.downloadFile(nb) },

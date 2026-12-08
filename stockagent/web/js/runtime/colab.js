@@ -122,7 +122,7 @@ export function colabSection(view, exports) {
     const status = got
       ? h("span", { class: "rt-colab-state is-back" }, `导回了 · ${fmtAgo(seconds(got.imported))}`)
       : h("span", { class: "rt-colab-state" }, "等结果");
-    const more = h("button", { class: "icon-btn", type: "button", "aria-label": `${exp.title}的操作`, "aria-haspopup": "menu",
+    const more = h("button", { class: "icon-btn", type: "button", "aria-label": `「${exp.title}」的操作`, "aria-haspopup": "menu",
       onClick: () => openMenu(more, [
         ...exp.files.map((f) => ({ label: `下载${f.what}`, onClick: () => fetchFile(exp.job_id, f) })),
         { separator: true },

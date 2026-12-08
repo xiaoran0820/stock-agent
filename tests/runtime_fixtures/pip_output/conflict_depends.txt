@@ -1,0 +1,14 @@
+Looking in links: /tmp/kanpan-pip/wheels
+Processing /tmp/kanpan-pip/wheels/kanpan_demo_b-1.0-py3-none-any.whl
+INFO: pip is looking at multiple versions of kanpan-demo-b to determine which version is compatible with other requirements. This could take a while.
+ERROR: Cannot install kanpan-demo-b==1.0 because these package versions have conflicting dependencies.
+
+The conflict is caused by:
+    kanpan-demo-b 1.0 depends on numpy<1
+    The user requested (constraint) numpy==2.5.5
+
+To fix this you could try to:
+1. loosen the range of package versions you've specified
+2. remove package versions to allow pip to attempt to solve the dependency conflict
+
+ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts

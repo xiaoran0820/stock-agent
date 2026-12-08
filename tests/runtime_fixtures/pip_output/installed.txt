@@ -1,0 +1,4 @@
+Looking in links: /tmp/kanpan-pip/wheels
+Processing /tmp/kanpan-pip/wheels/kanpan_demo_a-1.0-py3-none-any.whl
+Installing collected packages: kanpan_demo_a
+Successfully installed kanpan_demo_a-1.0

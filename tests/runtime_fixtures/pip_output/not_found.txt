@@ -1,0 +1,3 @@
+Looking in links: /tmp/kanpan-pip/wheels
+ERROR: Could not find a version that satisfies the requirement kanpan_no_such_pkg (from versions: none)
+ERROR: No matching distribution found for kanpan_no_such_pkg

@@ -264,3 +264,41 @@ button.rt-var-name { padding: 0; border: 0; background: none; text-align: left; 
 .rt-colab-state { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
 .rt-colab-state.is-back { color: var(--text-2); }
 .rt-colab-summary { flex-basis: 100%; }
+
+/* ---- 装包（js/runtime/packages.js）----
+   沿用设置页的 .rt-set 面板；pip 的输出和笔记本的输出一样用等宽字、底色是输入框的 --field-fill（"机器说的话"）；
+   装了的包和笔记本列表同一种行（44 高、行间细线）。 */
+.rt-pk { display: grid; gap: var(--sp-4); max-width: 760px; }
+.rt-pk-form { display: flex; gap: var(--sp-2); }
+.rt-pk-input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+.rt-pk-job:empty { display: none; }
+.rt-pk-run, .rt-pk-result { display: grid; gap: var(--sp-2); }
+.rt-pk-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); font-size: var(--fs); color: var(--text); }
+.rt-pk-run-head .btn { margin-left: auto; }
+.rt-pk-log {
+  max-height: 240px; overflow: auto; margin: 0; padding: var(--sp-2) var(--sp-2h); border: 1px solid var(--line); border-radius: var(--r-xs);
+  background: var(--field-fill); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lead-code);
+  white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2);
+}
+.rt-pk-result p { font-size: var(--fs); line-height: var(--lead-note); }
+.rt-pk-result .error-box p, .rt-pk-result.error-box p { color: var(--text-2); }
+.rt-pk-result.error-box strong { font-weight: 600; }
+.rt-pk-done { padding: var(--sp-2h) var(--sp-3); border: 1px solid var(--line-2); border-radius: var(--r-sm); color: var(--text); }
+.rt-pk-conflict { padding-left: 1.3em; list-style: disc; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: var(--lead-code); color: var(--text-2); }
+.rt-pk-output > summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); }
+.rt-pk-output[open] > summary { margin-bottom: var(--sp-1h); }
+.rt-pk-restart { display: grid; gap: var(--sp-1); }
+.rt-pk-restart ul { display: grid; gap: var(--sp-1); }
+.rt-pk-restart li { display: flex; align-items: center; gap: var(--sp-2); }
+.rt-pk-row { display: flex; align-items: center; gap: var(--sp-1); border-bottom: 1px solid var(--line); }
+.rt-pk-row:last-child { border-bottom: 0; }
+.rt-pk-main { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); min-height: 44px; padding: var(--sp-2) 0; }
+.rt-pk-name { font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.rt-pk-ver { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-2); }
+.rt-pk-summary { flex-basis: 100%; }
+.rt-pk-bundled > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); cursor: pointer; }
+.rt-pk-bundled > summary > span:first-child { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; color: var(--text); }
+.rt-pk-bundled-list { margin-top: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.8; color: var(--text-2); }
+.rt-pk-where code { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+/* 触屏：字号不小于 16px（iOS 更小会在聚焦时放大整页）；高度和旁边的「装上」（触屏 .btn 是 44）一样，排成一行 */
+@media (pointer: coarse) { .rt-pk-input { font-size: 16px; height: 44px; } }

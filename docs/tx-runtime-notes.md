@@ -159,17 +159,31 @@ with rt.session(label="quant.strategy") as s:
   数据目录读环境变量 `STOCKAGENT_DATA_DIR`（工作进程里设成服务的数据目录）。
 - 格子里写 `%pip`、`!pip` 这类的，拒绝并提示"到「装包」页装"（Talyx 也这样）。
 
-## 6. 装包
+## 6. 装包（`stockagent/server/runtime/packages.py`，页面 `stockagent/web/js/runtime/packages.js`）
 
-- 单独的环境：`<data_dir>/runtime/pyenv`，第一次装时用软件自己的解释器 `python -m venv` 建（只在从源码运行时）。
-  里面放一个 `.pth` 指向软件自带的 site-packages，pip 就把软件自带的包当成"已经装了"，不重复下载。
-- 装：`<pyenv>/python -m pip install --constraint <软件自带的版本表> <包…>`。版本表是 `importlib.metadata` 列出的
-  软件自带的每一个包 `名字==版本`，所以**软件自带的版本不会被改**；要改的话 pip 解不出来，报错里写明是哪个包和哪个版本冲突
-  （从 pip 的"The conflict is caused by"那几行里摘出来）。要联网、要运行 pip，**只有用户点了才做**；装的过程看得到、能停。
-- 工作进程把 `<pyenv>` 的 site-packages 加在 `sys.path` 最后。装完以后**正在跑的内核要重启才用得上**，页面列出哪些要重启。
-- 用户要的包记在 `<data_dir>/runtime/requirements.txt`。卸载只卸 `<pyenv>` 里的，软件自带的不让卸。
-- 测试里不真装：跑 pip、建环境的那一步可以换成替身（和 Talyx 的 `packages.py` 一样，把执行命令的函数做成参数）。
-- 安装包版（PyInstaller）：没有 pip，也没有能建环境的解释器，**做不了**，页面上写明。
+- 单独的环境 `<data_dir>/runtime/pyenv`：第一次装时用软件自己的解释器 `python -m venv` 建（只在从源码运行时）。
+  里面放 `_kanpan_bundled.pth`，指向软件自带的包所在的文件夹（`importlib.metadata` 的 `locate_file("")`），pip 就把软件自带的包
+  当成"已经装了"，不重复下载。`.pth` 在 Python 3.13 起按 UTF-8 读、以前按系统编码读，写的时候照着来（路径里有中文时要紧）。
+- 装：`<pyenv 的 python> -m pip install --disable-pip-version-check --no-input --progress-bar off --no-warn-script-location
+  --constraint <pyenv>/kanpan-constraints.txt -- <包…>`。版本表 = 软件自带的每个包 `名字==版本`（pip 自己除外），每次装前重写，
+  所以**软件自带的版本不会被改**。冲突时从 pip 的"The conflict is caused by"那几行摘出是哪个包要哪个版本、软件自带的是哪个版本，
+  再按用户写没写版本号给下一步：写了版本号的，去掉再试；没写的，pip 已经试过找得到的版本，这个包装不进软件，可以放到 Colab 上跑；
+  直接点名要自带包的别的版本的，去掉版本号就是用自带的。找不到包、连不上、要编译没编成、磁盘满、没权限也各有一句。
+- 包名只收 `名字[extras]版本条件` 的写法（一次最多 20 个，每个不超过 100 字），不收网址、文件路径、pip 的选项；名字前面有 `--`，
+  不会被当成选项。卸载只写名字。
+- pip 的环境：去掉像密钥的环境变量和 `PYTHONPATH`、`PIP_TARGET` / `PREFIX` / `ROOT` / `REQUIREMENT` / `CONSTRAINT` / `EDITABLE`
+  这些会改"装到哪里、装什么"的，加 `PIP_USER=0`、`PYTHONUTF8=1`；保留 `PIP_INDEX_URL` 这类（用户配的镜像）。
+- **只有用户点了才联网、跑 pip**；同一时间只做一件（装或卸）；pip 的输出原样看得到（最多留 600 行）、能停（给整个进程组发 SIGTERM，
+  3 秒后 SIGKILL；Windows 用 `taskkill /T /F`），最长 30 分钟。停下以后说"装了一半的包可能不完整，要用的话再装一遍"。
+- 装完、卸完：扔掉备用进程；正在跑的内核要重启才跟上——`GET /packages` 的 `restart` 列出是哪些笔记本，页面给「重启」按钮；
+  别处开着的 Python 列在 `other_sessions`，下次重新打开时跟上。
+- 用户要的包记在 `<data_dir>/runtime/requirements.txt`（pip 的写法，一行一个；软件自带的不记）。软件换了 Python 小版本
+  （比如 3.13 → 3.14）时环境作废：页面说明，下次装包时重建，并照记录把装过的一起装回。
+- 卸载只卸点名的那个（跟着装上的依赖留着），只卸 `<pyenv>` 里的；软件自带的不让卸。
+- 工作进程用 `--site <pyenv 的 site-packages>`（`site.addsitedir`），排在 `sys.path` 最后，软件自带的包优先。
+- 测试里不真装：执行命令的函数是参数（`Packages(runner=…)`，和 Talyx 的 `packages.py` 一样），替身照 pip 的样子输出、写文件。
+  真 pip 的输出录在 `tests/runtime_fixtures/pip_output/`（2026-12-09 在本机断网、用自己做的 wheel 录的，说明见那里的 README）。
+- 安装包版（PyInstaller）：没有 pip，也没有能建环境的解释器，**做不了**；页面只说这一句和怎么办（从源码运行，或者放到 Colab 上跑）。
 
 ## 7. 从文件装模块
 
@@ -290,6 +304,10 @@ q_problem, python, running, queued, outputs: {格子: {run, outputs, count, stat
 运行环境自己也往工具目录（`register` 返回的 `tools`）里放几样，给助手和外部 AI 用：`runtime_run_python`（一次性跑一段代码，
 `effects` 是 `code`、`write`、`delete`、`external`——跑代码什么都可能做；`code` 是方案 8.10 的标签，助手据此每次先问）、笔记本的列出 / 读 / 改一格 / 跑一格。开关关着时都返回"运行环境没有打开"。
 要不要先问用户由助手的权限档决定（tx-agent）。
+
+`runtime_notebook_run` 带 `code_for`（这次要跑的那一格存下来的源码，给批准卡片看；找不到是空字符串）。`runtime_packages`
+是只读的（`effects: ["read"]`）：软件自带的包（`名字==版本`）、用户装的、能不能装和为什么。**装包、卸包不给工具**：
+要联网、要跑别人的代码，只在「装包」页里由人点。
 
 ### 9.1 导出到 Colab、导回（方案 8.9，`stockagent/server/runtime/colab.py`、`colab_helper.py`）
 
@@ -459,3 +477,24 @@ print 和表格；自动保存后刷新输出还在；图（含指上去的图�
 
 没验到：**没有在真的 Colab 上跑过**（页面和导出的第一格都这么写）；真的 IPython 里 `post_run_cell` 记格子；真的文件选择框（面板里
 用脚本塞的文件）；pywebview 窗口里的下载；WebKit；Windows。安装包版要导出，`kanpan.spec` 得带上 `colab_helper.py`（已告诉 leader）。
+
+### 装包（第 6 节）
+
+做了：`packages.py`（环境、版本表、跑 pip、停、记录、Python 版本变了重建、读 pip 的输出说清失败原因）、`service.py` 的
+`drop_spare` / `stale_sessions`、`api.py` 的 `/packages` 四个接口和 `runtime_packages` 工具；页面「运行环境 → 装包」
+（`#/runtime/packages`）：装的地方（写法、联网的说明、没有沙箱的提醒）→ 正在装（阶段、用时、「停下」、pip 的输出跟着滚，
+往上翻看时不抢滚动；每 0.8 秒轮询只改字不换元素，「停下」不会按丢、焦点不丢）→ 结果（装上了什么、跟着装上的、自带的不用装；
+要重启的笔记本和「重启」按钮；失败的说明留到点「知道了」）→ 装了的（你装的 / 跟着装的，「卸掉…」要在弹框里再点）→ 软件自带的（折起来）。
+
+验证：`tests/test_runtime_packages.py`（12 个，替身 pip，不联网）——写法检查、读真 pip 的输出、pip 的环境里没有密钥、
+第一次装（建环境的命令、`--` 在包名前、版本表、`.pth`、记录、装了的列表）、各种失败、只做一件和停下、卸载、
+Python 版本变了重建并装回、安装包版、真的工作进程 import 装上的包、真的 `run_command` 逐行输出和停下、HTTP（门槛、
+写法不对 409、要重启的内核列出来又在重启后消失、内核里 import 得到、不能卸自带的、没在装时停 409）。
+本机真 pip（断网，`PIP_NO_INDEX` + 自己做的 wheel）：环境、`.pth`、版本表都管用，装上的包在工作进程里 import 得到、
+numpy 仍然是软件自带的那份，冲突、找不到的说明清楚，卸载能卸、自带的不让卸。浏览器面板（8070 的临时实例，pip 只能从本机
+一个每次请求慢 3 秒的 wheel 服务取）：第一次装（建环境的阶段、日志、装好、自带的 numpy 不用装）、冲突的出错块、
+笔记本里 import 装上的包得到 42、卸掉后列出要重启的笔记本、点「重启」后消失、装到一半「停下」、轮询时「停下」和焦点不变；
+1024 宽深色、浅色，375 宽（输入框和「装上」都是 44 高，没有超出屏幕）。
+
+没验到：**没从 PyPI 真的联网装过**（测试和本机都断网，只用自己做的 wheel）；Windows 上的 venv、`taskkill`、`.pth` 编码；
+安装包版只在测试里模拟了 `sys.frozen`；要编译的包（没录真的输出，测试里是照 pip 的写法手写的）；WebKit。

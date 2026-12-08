@@ -14,8 +14,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from ..app import opt_list_field
+from ..app import list_field, opt_list_field
 from . import colab as colab_mod
+from .packages import MAX_PACKAGES, Packages
 from .gate import REMOTE_SETTING, TOKEN_HEADER, Denied
 from .kernels import AI_WAIT, KernelManager
 from .notebooks import Conflict, Notebooks, NotFound, dumps, new_cell
@@ -66,6 +67,10 @@ class ColabExportBody(BaseModel):
     files: list[str] | None = opt_list_field(colab_mod.LIST_FILES_MAX)
 
 
+class PackagesBody(BaseModel):
+    packages: list[str] = list_field(MAX_PACKAGES * 2)          # 具体的条数和写法在 packages.parse_specs 里查
+
+
 def _attachment(name: str) -> dict:
     return {"Content-Disposition": f"attachment; filename=\"download\"; filename*=UTF-8''{quote(name)}",
             "Cache-Control": "no-store"}
@@ -92,7 +97,9 @@ def register(deps):
     notebooks = Notebooks(service.root)
     kernels = KernelManager(service, notebooks)
     colab = colab_mod.Colab(service.root / "colab", files_dir=service.files_dir, settings_dir=service.data_dir)
-    service.notebooks, service.kernels, service.colab = notebooks, kernels, colab
+    packages = Packages(service.root, on_change=service.drop_spare)
+    service.site_dirs = packages.site_dirs
+    service.notebooks, service.kernels, service.colab, service.packages = notebooks, kernels, colab, packages
     app = deps.app
     app.state.runtime = service
     app.add_exception_handler(Denied, _denied)
@@ -280,14 +287,49 @@ def register(deps):
                 raise RuntimeProblem("没有收到压缩包")
             return await run_in_threadpool(colab.import_result, fh)
 
+    # 装包（第 6 节）----------------------------------------------------------
+    def packages_view() -> dict:
+        out = packages.state()
+        since = packages.changed_at
+        stale = service.stale_sessions(since) if since else []
+        by_session = {id(k.session): k for k in kernels.all() if k.session is not None}
+        out["restart"] = [{"id": by_session[id(s)].nb_id, "name": by_session[id(s)].name}
+                          for s in stale if id(s) in by_session]
+        out["other_sessions"] = [s.label or "（没起名字）" for s in stale if id(s) not in by_session]
+        return out
+
+    @app.get("/api/runtime/packages")
+    def packages_state(request: Request):
+        service.check(request)
+        return packages_view()
+
+    @app.post("/api/runtime/packages/install")
+    def packages_install(request: Request, body: PackagesBody):
+        service.check(request)
+        packages.install(body.packages)
+        return packages_view()
+
+    @app.post("/api/runtime/packages/uninstall")
+    def packages_uninstall(request: Request, body: PackagesBody):
+        service.check(request)
+        packages.uninstall(body.packages)
+        return packages_view()
+
+    @app.post("/api/runtime/packages/cancel")
+    def packages_cancel(request: Request):
+        service.check(request)
+        packages.cancel()
+        return packages_view()
+
     def close() -> None:
+        packages.close()
         kernels.close()
         service.close()
 
     # 先注册的模块（研究模块）拿不到 app.state.runtime，靠这个事件登记导回的处理函数（Colab.on_import）。
     # 只在这里发一次：订阅的一方要在自己的 register 里先订阅（docs/tx-runtime-notes.md 9.1）。
     deps.events.publish("runtime.colab", {"colab": colab})
-    return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels), "close": close}
+    return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels, packages), "close": close}
 
 
 # ---------------------------------------------------------------- 工具 ----
@@ -325,7 +367,7 @@ def _cell_view(cell: dict) -> dict:
     return out
 
 
-def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager) -> list[dict]:
+def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager, packages: Packages) -> list[dict]:
     def guard(fn):
         def handler(args: dict) -> dict:
             why = service.why_not()
@@ -403,6 +445,24 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
         return {"status": info.get("status"), "execution_count": info.get("count"),
                 "outputs": [_output_text(o) for o in info.get("outputs") or []]}
 
+    def nb_code(args: dict) -> str:
+        """给助手的批准卡片看的：要跑的那一格保存下来的源码（tx-agent 要的 code_for）。找不到就是空字符串。"""
+        try:
+            nb, _ = notebooks.read(str((args or {}).get("notebook", "")))
+        except (NotFound, RuntimeProblem):
+            return ""
+        cell = next((c for c in nb["cells"] if c["id"] == str((args or {}).get("cell", ""))), None)
+        return str(cell["source"]) if cell is not None and cell["cell_type"] == "code" else ""
+
+    def pkg_list(args: dict) -> dict:
+        state = packages.state()
+        job = state["job"]
+        return {"can_install": state["can"], "why_not": state["why"], "python": state["python"],
+                "installed": [{k: d[k] for k in ("name", "version", "requested")} for d in state["installed"]],
+                "bundled": [f"{d['name']}=={d['version']}" for d in state["bundled"]],
+                "last_job": None if job is None else {k: job[k] for k in ("action", "packages", "state", "error")},
+                "note": "装、卸只能由用户在「运行环境 → 装包」里点；软件自带的包不能换版本"}
+
     nb_prop = {"notebook": {"type": "string", "description": "笔记本的 id（runtime_notebooks 列出的）"}}
     return [
         {
@@ -470,5 +530,18 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
                 **nb_prop, "cell": {"type": "string", "description": "要跑的那一格的 id"}},
                 "required": ["notebook", "cell"]},
             "handler": guard(nb_run),
+            # 参数里没有代码：批准卡片用它取出要跑的源码（docs/tx-agent-notes.md 第 6 节）。
+            # 批准和真的跑之间用户又改了这一格的话，跑的是改过的（跑的时候才读文件）。
+            "code_for": nb_code,
+        },
+        {
+            "name": "runtime_packages",
+            "title": "装了哪些 Python 包",
+            "description": (
+                "列出运行环境里能用的第三方包：软件自带的（名字==版本）和用户在「装包」里装的。写代码前用它看看有没有要用的包。"
+                "这个工具只读：装包、卸包要联网、会跑别人的代码，只能由用户在页面上点，不要替用户装，可以告诉用户去哪里装、装什么。"),
+            "effects": ["read"],
+            "input_schema": {"type": "object", "properties": {}},
+            "handler": guard(pkg_list),
         },
     ]
