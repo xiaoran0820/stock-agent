@@ -1,8 +1,10 @@
 """股票池的形态统计（终端版方案 5.6）：只读研究模块的数据仓、每只各自不重叠、样本外按同一个日期切、不偷看截止日以后、
-在后台算好再用、分析时不等。数据仓用研究模块真的 Warehouse（合成日线存在临时目录），事件订阅由测试自己挂。不联网。"""
+在后台算好再用、分析时不等。数据仓用研究模块真的 Warehouse（合成日线存在临时目录）；算的那几条由测试自己挂事件订阅，
+走应用的那条用研究模块自己的订阅（拿到的是只读外壳 WarehouseReader，面板写不了）。不联网。"""
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import date
 
@@ -20,7 +22,7 @@ from stockagent.server.pa.stance import get as get_stance
 from stockagent.server.registry import EventBus
 from stockagent.server.research.db import ResearchDB
 from stockagent.server.research.warehouse import Bars as WBars
-from stockagent.server.research.warehouse import Warehouse
+from stockagent.server.research.warehouse import Warehouse, frozen_view
 
 CODES = ["600000.SH", "600004.SH", "600009.SH", "600010.SH"]
 N = 1200
@@ -35,13 +37,17 @@ def save_stock(wh: Warehouse, code: str, seed: int, n: int = N, scale: float = 1
                  date(2010, 1, 1))
 
 
-def make_warehouse(tmp_path, codes=CODES, kind="custom") -> Warehouse:
-    wh = Warehouse(tmp_path / "research", ResearchDB(tmp_path / "research" / "research.db"))
+def fill(wh: Warehouse, codes=CODES, kind="custom") -> Warehouse:
+    """往数据仓里存合成日线和「测试池」的名单。"""
     for k, code in enumerate(codes):
         save_stock(wh, code, 20 + k)
     wh.save_pool({"id": "custom-t", "name": "测试池", "market": "CN", "kind": kind, "members": list(codes),
                   "start": "2010-01-01"})
     return wh
+
+
+def make_warehouse(tmp_path, codes=CODES, kind="custom") -> Warehouse:
+    return fill(Warehouse(tmp_path / "research", ResearchDB(tmp_path / "research" / "research.db")), codes, kind)
 
 
 @pytest.fixture()
@@ -87,6 +93,15 @@ def test_each_stock_counts_its_own_independent_trades(wh):
     assert out["detail"]["counting"] == "independent" and out["detail"]["window"]["end"] == until
     assert pool_mod.SURVIVOR_NOTE in out["detail"]["notes"] and pool_mod.CORRELATED_NOTE in out["detail"]["notes"]
     assert sum(x["sample_size"] for x in out["detail"]["top_stocks"]) <= out["sample_size"]
+
+
+def test_compute_only_reads_the_panel(wh):
+    """研究模块交过来的面板是只读视图（warehouse.frozen_view）：照样算得出来，和可写的那份算的一模一样，说明这边不往里写。"""
+    panel, until = wh.panel("custom-t"), last_day(wh)
+    plain = run(panel, until)
+    frozen = run(frozen_view(panel), until)
+    assert "error" not in frozen
+    assert json.dumps(frozen, sort_keys=True, default=str) == json.dumps(plain, sort_keys=True, default=str)
 
 
 def test_never_looks_past_the_cutoff(wh):
@@ -235,23 +250,29 @@ def test_analysis_shows_the_pool_evidence(wh):
     assert "股票池" in " ".join(ev["notes"])
 
 
-def test_routes_and_tools_use_the_pool(tmp_path, monkeypatch, wh):
-    """接口和助手工具都带上股票池的统计；分析的请求里不等它（排进后台，测试里手动跑）。"""
+def test_routes_and_tools_use_the_pool(tmp_path, monkeypatch):
+    """走真实的应用，不替换取数据仓的那一步：数据仓经研究模块自己的事件订阅拿到（只读外壳，面板写不了，照样算得出来）；
+    接口和助手工具都带上股票池的统计；分析的请求里不等它（排进后台，测试里手动跑）。"""
     from fastapi.testclient import TestClient
 
     from .pa_helpers import patch_loader
     from stockagent import tools
     from stockagent.config import Settings
     from stockagent.server.app import create_app
+    from stockagent.server.research.warehouse import WarehouseReader
     from stockagent.store import Store
 
-    save_stock(wh, CODES[0], 6)
     patch_loader(monkeypatch, {CODES[0]: frame(seed=6, n=N)})
-    monkeypatch.setattr(pool_mod, "warehouse_from", lambda events: wh)
     settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
                         environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
     with TestClient(create_app(settings), base_url="http://localhost:8000", client=("127.0.0.1", 50000),
                     headers={"X-Requested-With": "stockagent"}) as c:
+        own = c.app.state.research.warehouse                         # 研究模块自己的数据仓（临时的 data 目录下）
+        fill(own)
+        save_stock(own, CODES[0], 6)                                 # 和单只分析用的是同一份行情
+        lent = c.app.state.pa_pool_stats.source()                    # 价格行为模块经事件要到的
+        assert isinstance(lent, WarehouseReader)
+        assert not lent.panel("custom-t").close.flags.writeable
         body = {"symbol": CODES[0], "stance": "extreme"}
         r = c.post("/api/pa/analyze", json=body).json()
         assert any("正在后台算" in n for n in r["notes"])
