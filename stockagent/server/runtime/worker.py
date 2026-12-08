@@ -33,6 +33,7 @@ import io
 import linecache
 import os
 import queue
+import re
 import signal
 import sys
 import threading
@@ -320,6 +321,19 @@ def _brief(value) -> str:
     return ""
 
 
+PIP_RE = re.compile(r"^\s*[%!]\s*(pip3?|conda|mamba|micromamba|uv)\b")
+
+
+def _magic_hint(line) -> str | None:
+    """语法错误出在 IPython 的 % / ! 命令上时，换一句说得清的（拒绝 %pip 的提示取自 Talyx 的 kernel_startup.py）。"""
+    text = (line or "").lstrip()
+    if PIP_RE.match(text):
+        return "格子里不能装包：请到「运行环境 → 装包」里装，装好后重启内核"
+    if text.startswith(("%", "!")):
+        return "这里是普通的 Python，不支持 IPython 的 % 和 ! 命令"
+    return None
+
+
 def _lib_name(path: str) -> str:
     p = path.replace("\\", "/")
     if "/site-packages/" in p:
@@ -567,7 +581,12 @@ class Worker:
         """报错：行号是用户代码里的；调用栈只留用户代码那几层，库里的折成一行（做法取自 Talyx 的 kernel_startup.py）。"""
         if isinstance(exc, SyntaxError) and exc.filename in self.user_files:
             lines = [ln.rstrip("\n") for ln in traceback.format_exception_only(type(exc), exc)]
-            return {"ename": type(exc).__name__, "evalue": str(exc.msg), "line": exc.lineno,
+            evalue = str(exc.msg)
+            hint = _magic_hint(exc.text)
+            if hint:
+                lines.append(hint)
+                evalue = hint
+            return {"ename": type(exc).__name__, "evalue": evalue, "line": exc.lineno,
                     "traceback": lines, "text": "\n".join(lines)}
         frames = traceback.extract_tb(exc.__traceback__)
         shown, hidden, where, started = [], 0, [], False
