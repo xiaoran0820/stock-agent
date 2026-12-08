@@ -35,12 +35,13 @@ PA Agent 这边的做法（2026-12-08 用户让 leader 去读源码之后定的�
 | 命令面板（Ctrl/⌘+K） | 做 | 找股票、跳模块、执行操作 |
 | 人和 AI 用同一套操作；工具目录带副作用标签；外部 AI 经 MCP 接入；调用留记录；给 AI 的回答有长度上限 | 做 | 第 5.6 节 |
 | 涨跌颜色可选（绿涨红跌 / 红涨绿跌） | 做 | 默认红涨绿跌 |
-| 行情总览：指数、热力图、涨跌家数、涨跌榜、事件日历 | 第二期 | 要新的数据口径 |
-| 图表：画线、警报、回放、43 个指标、用 Python 写指标、多图联动 | 第二期 | 现有的 K 线、缩放、均线、信号保留 |
-| 量化：因子、模型、资产配置、参数扫描、滚动验证、留出期、笔记本、成果库 | 第二期 | 现有的回测、对比、寻优、强化学习保留 |
-| Bot：职责、预算、定时、群组协作；通知到手机 | 第二期 | |
-| 面板拖拽停靠、工作区保存、多窗口 | 第二期 | 这一轮是固定布局 + 可拖宽的右侧面板 |
-| 开发工具、模块市场、加密货币、MT5 | 不做 | 和"看 A 股 / 港股 / 美股"的定位不合 |
+| 行情总览：指数、热力图、涨跌家数、涨跌榜、事件日历、多个自选列表、选股公式、数据源、加密货币 | 做（追加，第 8 节） | 会话 tx-market |
+| 图表：画线、警报、回放、指标库、自己写指标、多图联动、图表类型、导出 | 做（追加，第 8 节） | 会话 tx-chart；自己写指标用公式，不跑 Python（8.6） |
+| 量化：因子、模型、资产配置、参数扫描、滚动验证、稳健性检查、留出期、成果库 | 做（追加，第 8 节） | 会话 tx-quant；笔记本见 8.6 |
+| Agent：权限档、计划模式、撤销、附件、用量和上限、Bot（职责、预算、定时、事件触发、群组）、记忆和知识库、搜索、通知到手机 | 做（追加，第 8 节） | 会话 tx-agent |
+| 面板拖拽停靠、工作区保存、模块页、设置分全局和工作区 | 做（追加，第 8 节） | 界面会话 |
+| 开发工具 | 不做 | 用户 2026-12-08 说可以不做 |
+| MT5、实盘下单、装第三方模块、跑任意 Python | 没做 | 原因见 8.6 |
 
 ### PA Agent
 
@@ -56,11 +57,11 @@ PA Agent 这边的做法（2026-12-08 用户让 leader 去读源码之后定的�
 | 完整落盘：输入、诊断、决策、证据、模型用量 | 做 | 5.5 |
 | 分析后接着追问 | 做 | 右侧助手面板带着这次分析的上下文 |
 | 等 K 线收盘再分析 | 已有 | 只用定下来的日 K（`ds.complete_bars`） |
-| 交易倾向四档（保守 … 极度激进） | 不做 | "必须给出方案"和这个项目"证据不够就不做"的边界相反 |
-| 预测下一根 K 线方向 | 第二期 | 要做就连命中率一起记，不单独给预测 |
-| 多周期（1m … 1w）、MT5 / TradingView 数据源 | 不做 | 这一轮只有日线 |
+| 交易倾向四档（保守 … 极度激进） | 做（追加，8.2） | 只调边缘情况怎么取舍，硬规则四档都一样 |
+| 预测下一根 K 线、下一段行情 | 做（追加，8.3） | 给概率，连命中率一起记 |
+| 多周期 | 做（追加，8.4） | 日 / 周 / 月先做，分钟 K 线等数据层有了再接；MT5 / TradingView 数据源没做 |
 | 演示模式（回放记录） | 做 | 打开一条历史记录就是回放 |
-| 飞书 / PushPlus 通知 | 第二期 | |
+| 飞书 / PushPlus 通知 | 做（追加） | 会话 tx-agent 的通知渠道 |
 
 ## 3. 产品边界（这一轮不变的几条）
 
@@ -70,7 +71,7 @@ PA Agent 这边的做法（2026-12-08 用户让 leader 去读源码之后定的�
   都要过 `tests/test_tools_screen_signals.py` 那种逐字检查（后端会话把新文字加进检查范围）。
 - 用到的地方都要让人看到"策略是纪律，不是预测"和项目自己的结论（35 种强化学习练法、38 个找规律的检验、
   三个自有策略的评估，没有一种稳定跑赢买入持有）。
-- **只做多**（v0）：趋势向下时不出做空计划，写明原因。
+- **做空**：港股、美股可以出做空方向的计划；A 股不出（普通账户做不了），趋势向下时写明原因（8.4）。
 - **仓位**：只按用户自己设的"单笔风险额度"机械算出上限，写明算法；助手不就个人仓位给建议。
 - 给人看的文字（题目、字段解释、局限）只在后端有一份，网页取 `/api/pa/meta`。
 - iPhone 版（Swift 后端）这一轮不搬：页面按 `/api/status` 的 `features` 决定显不显示新模块
@@ -344,7 +345,101 @@ POST /mcp                               JSON-RPC 2.0：initialize、ping、tools
 - 不读 `data/ai_api.json`，不读、不打印环境里继承来的 `ANTHROPIC_*`。
 - 联网核对时别密集取 A 股的复权日 K（会被限流成 HTTP 501）。
 
-## 7. 第二期候选（等用户排优先级）
+## 7. 还没排进来的
 
-行情总览和热力图；图表的画线、警报、回放、更多指标；因子研究、参数扫描热力图、滚动验证、留出期次数记录；
-Bot 和定时任务、手机通知；面板拖拽停靠和工作区；下一根 K 线预期连同命中率；把新模块搬到 iPhone（Swift）。
+把新模块搬到 iPhone（Swift 后端）。这一轮新模块只在 Python 后端有，页面按 `features` 决定显不显示。
+
+## 8. 2026-12-08 追加：Talyx 其余的功能、交易倾向、预测，都在这一轮做
+
+用户看了前面的分期以后说：Talyx 的功能全部放在这一轮（开发工具可以不做），PA Agent 的交易倾向和预测下一根 K 线也要做。
+所以第 2 节表里原来写"第二期 / 不做"的都改成了做。这一节是追加部分的说明和分工；前面各节没改的仍然有效。
+
+### 8.1 模块注册表（已经有了，提交 `eb5f724`）
+
+- 后端：`stockagent/server/registry.py`。每个模块在自己的包里放 `api.py`，里面的 `register(deps)` 挂路由；
+  怎么写、能返回什么、模块之间怎么打招呼（`deps.events`、`deps.scheduler`），都在那个文件开头。
+  `server/app.py` 已经在兜底路由之前调用它，**新模块不用改 `app.py`**。`GET /api/modules` 给出每个模块起没起来、为什么没起来。
+- 模块 id 和包：`pa`、`agent_api`（后端会话）、`market`（tx-market）、`chart`（tx-chart）、`research`（tx-quant）、
+  `agent`（tx-agent）、`workspace`（界面会话要存工作区、设置的话用它）。
+- 每个模块自己的数据存在 `settings.data_dir` 下自己的文件里（`<id>.db` 或 json），不改 `stockagent/store.py`。
+- 前端：界面会话先交一份"怎么加一个模块页"的约定（`stockagent/web/js/registry.js` + `docs/terminal-ui-notes.md` 里的说明：
+  怎么登记一页、怎么按需加载脚本和样式、令牌和通用组件怎么用、怎么往命令面板里加操作、怎么带着上下文打开右侧助手、
+  模块起不来时入口上怎么标）。功能会话先写后端，等这份约定提交了再写自己的页面，只在自己的目录里写，在 `registry.js` 里加一行。
+
+### 8.2 交易倾向（四档）
+
+功能说明是 leader 读了 PA Agent 的 `ai/decision_stance.py` 以后用自己的话写的；写代码的会话不打开那个仓库。
+
+- 四档：`conservative` 保守（默认）、`balanced` 均衡、`aggressive` 激进、`extreme` 极度激进。认不出的值按保守算。
+  随分析请求传（`POST /api/pa/analyze` 加 `stance`），记进记录，结果里带 `stance: {id, label, effects: [这一档改了哪几条门槛]}`。
+- 它**只调边缘情况怎么取舍**：
+  - 认哪些入场形态。保守只认确认过的（比如回踩不破 + 强收盘、放量突破且收在高位）；均衡在背景和周期位置明确时也认次一档的；
+    激进认更早、还没确认的；极度激进只要规则能算出入场、止损、止盈三个价就认。
+  - 诊断把握度的下限，一档比一档低。
+  - "交易者方程"的余量：胜率 × 盈利 对 (1 − 胜率) × 亏损。胜率用证据里自己量出来的数（程序模式不用模型估的）。
+    保守要有明显余量，激进和极度激进只要不亏。
+- **四档都一样的硬规则**：证据过不了门槛（样本、样本外、不低于对照）就不成立；超出用户设的单笔风险额度就不成立；
+  盈亏比不到 1.0 不成立；止损、止盈必须有；一致性检查必须过；和上一次的计划要连得上（不来回翻）。
+- 极度激进这一档：硬规则不过时，结论仍然是"观察 / 不做"，但照样给出一份带三个价的草案，标明卡在哪一条。别的档不给草案。
+- AI 模式：倾向变成第二阶段提示词里的一段说明（自己写，不抄），硬规则仍然由程序复核，模型说了不算。
+- 题目文字、每档的解释、改了哪些门槛，都放在 `/api/pa/meta`（`stances`），网页不另写。
+
+### 8.3 预测下一根 K 线、下一段行情
+
+功能说明同样是 leader 读了 PA Agent 的 `gui/prediction_format.py` 和决策结构里那两个字段以后写的。
+
+- 结果里加两块：
+  ```
+  next_bar:   { unpredictable: bool, direction: "up"|"down"|"flat"|null, probabilities: {up, down, flat}|null（百分数，加起来 100）,
+                reasoning: str, basis: {samples, base_rate: {up, down, flat}, conditions: [str], method: "history"|"ai"} }
+  next_phase: { unpredictable, phase: <周期位置>|null, probabilities: {<周期位置>: 百分数}|null, reasoning, basis }
+  ```
+  `unpredictable` 为真时方向和概率都是 null，界面写"看不出来"。方向 = 概率最大的那个。
+- 程序模式怎么算：在这只股票自己的历史里找"当时的状态和今天一样"的那些天（周期位置、趋势结构、最后一根的强弱、量能分档，
+  取哪几样自己定并写明），数它们下一根是阳线、阴线还是平（实体很小算平，界限写明）。只用当天以前的数据。
+  样本不到 30，或者条件概率和无条件的基准比不出差别（把判断办法写明，比如区间包含基准），就是"看不出来"。
+- AI 模式：模型给同样的结构，程序校验（加起来 100、方向和最大概率一致、"看不出来"时为空）；程序算的基准和样本数一起交给模型。
+- **命中率跟着记**：下一根日 K 定下来以后（`ds.complete_bars` 的口径），对照当时的预测，记是否命中；
+  汇总给出命中率、Brier 分数，和"永远猜基准里最多的那个"的对照放在一起。接口 `GET /api/pa/predictions/stats?symbol=`。
+  下一次分析时把上一次的预测和实际结果带上（结果里的 `previous.prediction`）。
+- 界面上这块要让人同时看到：概率、样本数、历史命中率和对照、"这是按历史数出来的频率，不是买卖依据"。
+  措辞守第 3 节：不出现"推荐 / 建议买入 / 目标价 / 必涨"。
+
+### 8.4 做空、多周期
+
+- 做空方向的计划只给港股、美股；A 股不出。证据里的形态统计（`pattern_stat`）要能按方向算。回测引擎仍然只做多，做空的证据只有形态统计。
+- 分析周期：日、周、月（现有数据接口就有）。分钟 K 线等 tx-market / tx-chart 把数据层接上以后再加，接口留 `timeframe`。
+
+### 8.5 分工（六个会话，同一个工作目录、同一个分支，文件不重叠）
+
+| 会话 | 做什么 | 文件 |
+|---|---|---|
+| 界面会话 terminal-ui | 外壳、令牌、现有各页换装、价格行为页、命令面板、前端模块约定、面板停靠、工作区、模块页、设置分层 | `stockagent/web/**` 里除各功能模块目录以外的全部；`stockagent/server/workspace/**`；`tests/test_workspace*.py`；`docs/terminal-ui-notes.md` |
+| 后端会话 terminal-server | 价格行为（含 8.2~8.4）、证据、工具目录、MCP、调用记录 | `stockagent/server/{pa,features,quant,records,agent_api,rl}/**`、`server/app.py`、`stockagent/store.py`、`stockagent/tools.py`、`stockagent/brain/{prompts,setup}.py`、`tests/` 里自己的文件和 `conftest.py`、`docs/terminal-server-notes.md` |
+| tx-market | 行情总览（A / 港 / 美 / 全球）、涨跌家数、板块热力图、涨跌榜、事件日历、多个自选列表和分组、选股公式、数据源页、加密货币、分钟 K 线 | `stockagent/server/market/**`、`stockagent/data/**`、`stockagent/markets.py`、`stockagent/screen.py`、`stockagent/web/js/market2/**`、`web/css/market2.css`、`tests/test_market2_*.py`、`docs/tx-market-notes.md` |
+| tx-chart | 新的图表模块：图表类型、指标库、公式写指标、画线、警报（后端判断 + 记录）、回放、多图联动、对比、截图和导出、撤销、模板、标记、盘口 | `stockagent/server/chart/**`、`stockagent/web/js/chart/**`、`web/css/chart.css`、`tests/test_chart_*.py`、`docs/tx-chart-notes.md` |
+| tx-quant | 本地数据仓、因子（IC、分层、换手）、模型（滚动训练）、资产配置、组合回测和报告、参数扫描热力图、滚动验证、稳健性检查、留出期登记、成果库 | `stockagent/server/research/**`、`stockagent/web/js/quant/**`、`web/css/quant.css`、`tests/test_research_*.py`、`docs/tx-quant-notes.md` |
+| tx-agent | 权限档和批准卡片、计划模式、撤销 / 从这里改 / 分叉、附件、用量账本和月度上限、Bot 和定时 / 事件触发 / 群组、个性化、记忆、知识库、联网搜索、通知渠道 | `stockagent/server/agent/**`、`stockagent/chat.py`、`stockagent/brain/{direct,wire,managed}.py`、`stockagent/aiprofile.py`、`stockagent/web/js/agent/**`、`web/css/agent.css`、`tests/test_agent_*.py`、`docs/tx-agent-notes.md` |
+| leader | 注册表、文档、核对、联调 | `stockagent/server/registry.py`、`tests/test_registry.py`、`README.md`、`CLAUDE.md`、`docs/terminal-plan.md`、`docs/REUSE_LOG.md` |
+
+第 6 节的规矩全部照旧，再加几条：
+
+- 要动别人名下的文件（比如现有的 `web/js/views/chat.js` 归界面会话，`tests/` 里已有的测试归后端会话），先发消息给文件的主人，说清要改哪几行，由对方改或者对方同意后再改。
+- 提交用 `git commit -- <自己的路径>`，不带别人的文件。每做完一小块就提交，别攒；用量是几个会话共用的，随时可能被打断。
+- 跑测试：平时跑自己的测试文件；提交前跑一遍 `./run.sh test`，失败的要是别人正在写的文件，记进自己的 notes，别去修。
+- 不加新的第三方依赖（Python 包、前端库）。确实绕不过去，先发消息给 leader 说明要哪个、为什么。
+- 可以读 TalyxTerminal 的源码学它怎么做（`gh api repos/TalyxTerminal/TalyxTerminal/contents/<路径> -H "Accept: application/vnd.github.raw"`，
+  不克隆、不下载压缩包）。读了什么、用了什么，写进自己的 notes 的"参考了 Talyx 的什么"一节，leader 汇总进 `docs/REUSE_LOG.md`。
+  它是 Apache-2.0：数值和做法可以取；整段搬代码的话在文件开头注明出处和许可证。**PA_Agent 的仓库、`/tmp/pa_*`、主目录里没提交的文件，都不打开。**
+- 起服务验证：各用各的端口和临时数据目录（`STOCKAGENT_DATA_DIR=$(mktemp -d)`），界面 8010、后端 8020、tx-market 8030、tx-chart 8040、
+  tx-quant 8050、tx-agent 8060。8000 和 37415 是用户的，别碰。
+- 定时任务、警报这类在后台取行情的，间隔别太密，A 股复权日 K 尤其（CLAUDE.md 数据源那一条）。测试一律不联网。
+
+### 8.6 没照 Talyx 那样做的，和原因
+
+- **实盘下单、连券商、MT5**：这个项目没有任何交易能力，这条不变。MT5 的接口只有 Windows 上有，这台 Mac 上也验不了。
+- **跑任意 Python**（笔记本、用 Python 写指标和策略）：等于给本机服务开一个"执行任意代码"的接口，开了口令从别的设备访问时尤其危险。
+  这一轮用公式语言代替（现有的 `server/quant/expr.py`，扩到指标、因子、选股公式），数据可以导出去自己用 Python 分析。
+  要不要做成"默认关、只限本机、不给 AI 用"的开关，等用户定。
+- **装第三方模块**：等于下载并运行别人的代码。模块页只列自带的模块：状态、说明、显示或隐藏。
+- **逐笔成交类的图**（足迹图、流动性热力图）：公开接口没有逐笔和完整盘口，只能做到五档盘口和分时成交分布，做到哪一步在 tx-chart 的 notes 里写明。
