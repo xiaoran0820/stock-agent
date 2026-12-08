@@ -218,6 +218,10 @@ class Store:
             self._run("UPDATE conversations SET updated_at=? WHERE id=?", (now, cid))
         return {"id": mid, "role": role, "kind": kind, "content": content, "created_at": now}
 
+    def delete_messages_from(self, cid: str, message_id: int) -> int:
+        """删掉一段对话里从这条消息起（含这条）的全部消息，返回删了几条。助手的"从这里改"用。"""
+        return self._run("DELETE FROM messages WHERE conversation_id=? AND id>=?", (cid, int(message_id)))
+
     def update_message(self, mid: int, content: dict) -> None:
         self._run("UPDATE messages SET content=? WHERE id=?", (json.dumps(content, ensure_ascii=False), mid))
 

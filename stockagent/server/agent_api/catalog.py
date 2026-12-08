@@ -4,11 +4,18 @@
 1. 共用的 16 个助手工具（`stockagent/tools.py` 的 TOOLS，和 iPhone 版共用，标签写在下面的 LEGACY_EFFECTS）；
 2. 各功能模块报给注册表的工具（`server/registry.py`），标签由模块自己报；没报的按 write 算（宁可少开放）。
 
-副作用标签：read（只读）、write（改用户的数据）、delete（删用户的数据）、external（往本机以外发东西，比如发通知）。
+副作用标签（`EFFECTS`）：read（只读）、write（改用户的数据）、delete（删用户的数据）、code（跑代码）、
+external（往本机以外发东西，比如发通知）、funds（动用资金：只留着定义，没有工具用它——这个项目没有任何交易能力，
+Talyx 自己也不下真实订单，方案 8.6）。模块没报标签的按 write 算；报了认不出的标签，加一个 delete
+（和助手的判定表一样：认不出的每次都问）。
 回测、寻优、强化学习、选股这几个工具会顺手存一份结果（回测结果卡片、选股记录），不改用户自己的东西，
 标成 read，另记 `saves_result`；外部 AI 调用时不存（见 `ReadOnlyStore`），免得把用户自己的记录挤出上限。
 
-对外（MCP）只开放标签正好是 ["read"] 的。
+对外（MCP）：标签正好是 ["read"] 的直接能调；带 write / delete / code / external 的如实列出来，调用前要经批准
+（`mcp.set_approver`，批准由助手模块做），没批准的一律不执行；带 funds 的不列。
+
+给助手模块的进程内接口：`entries(registry)` 列出全部工具；`run(registry, name, args, ctx)` 按名字执行并记一条调用记录；
+模块工具在 dict 里带 `undo(args, result)` / `redo(args, result)` 的，`Entry.undo` / `Entry.redo` 原样给出。
 
 做法参考了 TalyxTerminal 的 docs/architecture.md（工具目录带副作用标签、给 AI 的回答有字符上限、超了报错而不截断、
 调用都留记录），代码是按这个项目自己的结构写的；参考了什么记在 docs/terminal-server-notes.md。
@@ -23,7 +30,9 @@ from typing import Any, Callable
 from ... import tools as legacy
 
 MAX_CHARS = 20_000          # 给 AI 的每个回答最多这么多字符（紧凑 JSON），超了报错，不悄悄截断
-EFFECTS = ("read", "write", "delete", "external")
+EFFECTS = ("read", "write", "delete", "code", "external", "funds")
+EFFECT_NAMES = {"read": "只读", "write": "改数据", "delete": "删数据", "code": "跑代码", "external": "往外发送",
+                "funds": "动用资金"}
 
 LEGACY_EFFECTS: dict[str, list[str]] = {
     "search_stock": ["read"], "get_quotes": ["read"], "get_market_overview": ["read"],
@@ -43,10 +52,15 @@ def legacy_effects() -> dict[str, list[str]]:
 
 
 def clean_effects(raw: Any) -> list[str]:
-    """模块报的标签：只认上面四种；没报或者报得不对，按 write 算。"""
+    """模块报的标签，按 EFFECTS 的顺序排好。没报（或者不是列表）按 write 算；有认不出的，丢掉它、加一个 delete
+    （和助手的判定表一样：认不出的每次都问，也不能整段对话放行）。"""
     items = [str(x) for x in raw] if isinstance(raw, (list, tuple)) else []
-    out = [x for x in EFFECTS if x in items]
-    return out if out and len(out) == len(set(items)) else ["write"]
+    if not items:
+        return ["write"]
+    keep = {x for x in items if x in EFFECTS}
+    if len(keep) < len(set(items)):
+        keep.add("delete")
+    return [x for x in EFFECTS if x in keep]
 
 
 @dataclass
@@ -59,16 +73,29 @@ class Entry:
     source: str                             # shared / module:<id>
     saves_result: bool
     run: Callable[[dict, legacy.ToolContext], legacy.ToolResult]
+    undo: Callable[[dict, Any], Any] | None = None      # 模块工具自己带的撤销 / 重做钩子（助手的"撤销这一轮"用）
+    redo: Callable[[dict, Any], Any] | None = None
+
+    @property
+    def read_only(self) -> bool:
+        return self.effects == ["read"]
 
     @property
     def external_ok(self) -> bool:
-        """能不能开放给外部 AI（MCP）：只读的才行。"""
-        return self.effects == ["read"]
+        """外部 AI（MCP）不经批准就能调：只读的才行。"""
+        return self.read_only
+
+    @property
+    def mcp_access(self) -> str:
+        """open：MCP 直接能调；approval：列出来，调用前要批准；closed：不列（funds）。"""
+        if "funds" in self.effects:
+            return "closed"
+        return "open" if self.read_only else "approval"
 
     def public(self) -> dict:
         return {"name": self.name, "title": self.title, "description": self.description, "effects": list(self.effects),
                 "input_schema": self.input_schema, "source": self.source, "saves_result": self.saves_result,
-                "mcp": self.external_ok}
+                "undoable": self.undo is not None, "mcp": self.mcp_access}
 
 
 def _legacy_run(name: str) -> Callable[[dict, legacy.ToolContext], legacy.ToolResult]:
@@ -103,15 +130,31 @@ def entries(registry: Any = None) -> list[Entry]:
             name = str(spec.get("name") or "")
             if not name or name in out or not callable(spec.get("handler")):
                 continue
+            undo, redo = spec.get("undo"), spec.get("redo")
             out[name] = Entry(name, str(spec.get("title") or name), str(spec.get("description") or ""),
                               spec.get("input_schema") or {"type": "object", "properties": {}},
                               clean_effects(spec.get("effects")), f"module:{state.id}",
-                              bool(spec.get("saves_result")), _module_run(spec))
+                              bool(spec.get("saves_result")), _module_run(spec),
+                              undo if callable(undo) else None, redo if callable(redo) else None)
     return list(out.values())
 
 
 def find(registry: Any, name: str) -> Entry | None:
     return next((e for e in entries(registry) if e.name == name), None)
+
+
+def run(registry: Any, name: str, args: dict, ctx: legacy.ToolContext, *, origin: str = "assistant",
+        client: str = "") -> legacy.ToolResult:
+    """按名字执行一个工具并记一条调用记录（给助手模块用；批准、计划模式这些判定在调用之前由助手做完）。
+    没有这个工具时返回出错的结果，不抛异常；工具自己抛的异常照常抛出（记录里记成失败）。"""
+    from . import calls                                 # calls 不依赖这里，放在函数里免得以后成环
+    entry = find(registry, name)
+    if entry is None:
+        result = legacy.ToolResult({"error": f"没有这个工具：{str(name)[:60]}"}, is_error=True)
+        calls.record(origin=origin, tool=str(name)[:80], effects=["write"], args=args, result=result, ms=0.0,
+                     client=client)
+        return result
+    return calls.record_run(origin, entry.name, entry.effects, args, lambda: entry.run(args, ctx), client=client)
 
 
 def compact(data: Any) -> str:

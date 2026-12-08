@@ -50,8 +50,23 @@ def test_every_shared_tool_has_an_honest_label():
     assert catalog.legacy_effects() == catalog.LEGACY_EFFECTS and catalog.legacy_effects() is not catalog.LEGACY_EFFECTS
     assert catalog.clean_effects(["read"]) == ["read"]
     assert catalog.clean_effects(None) == ["write"]                       # 没报的按 write 算
-    assert catalog.clean_effects(["read", "funds"]) == ["write"]          # 报了不认识的也按 write
+    assert catalog.clean_effects([]) == ["write"]
+    assert catalog.clean_effects(["read", "bogus"]) == ["read", "delete"]  # 认不出的加一个 delete（每次都问）
     assert catalog.clean_effects(["delete", "write"]) == ["write", "delete"]
+    assert catalog.clean_effects(["external", "code"]) == ["code", "external"]
+    assert catalog.clean_effects(["funds"]) == ["funds"]
+    assert set(catalog.EFFECT_NAMES) == set(catalog.EFFECTS)
+
+
+def _entry(effects, **kw):
+    return catalog.Entry("t", "T", "d", {"type": "object"}, effects, "module:x", False, lambda a, c: None, **kw)
+
+
+def test_who_can_call_what():
+    assert _entry(["read"]).mcp_access == "open" and _entry(["read"]).external_ok
+    for effects in (["write"], ["delete"], ["code"], ["external"], ["read", "delete"]):
+        assert _entry(effects).mcp_access == "approval" and not _entry(effects).external_ok
+    assert _entry(["funds"]).mcp_access == "closed" and _entry(["write", "funds"]).mcp_access == "closed"
 
 
 def test_catalog_endpoint(client):
@@ -60,10 +75,11 @@ def test_catalog_endpoint(client):
     by_name = {t["name"]: t for t in out["tools"]}
     assert [t["name"] for t in out["tools"]][:16] == [t.name for t in tools.TOOLS]
     for t in out["tools"]:
-        assert {"name", "title", "description", "effects", "input_schema", "mcp", "source", "saves_result"} <= set(t)
-        assert t["mcp"] == (t["effects"] == ["read"])
-    assert by_name["analyze_price_action"]["source"] == "module:pa" and by_name["analyze_price_action"]["mcp"]
-    assert not by_name["update_watchlist"]["mcp"] and by_name["run_backtest"]["saves_result"]
+        assert {"name", "title", "description", "effects", "input_schema", "mcp", "source", "saves_result",
+                "undoable"} <= set(t)
+        assert t["mcp"] == ("open" if t["effects"] == ["read"] else "approval")
+    assert by_name["analyze_price_action"]["source"] == "module:pa" and by_name["analyze_price_action"]["mcp"] == "open"
+    assert by_name["update_watchlist"]["mcp"] == "approval" and by_name["run_backtest"]["saves_result"]
     assert out["mcp"]["url"] == "http://localhost:8000/mcp" and out["mcp"]["auth"] == "local"
     assert out["mcp"]["command"] == "claude mcp add --transport http kanpan http://localhost:8000/mcp"
     assert "tools" in client.get("/api/status").json()["features"]
@@ -102,6 +118,48 @@ def test_assistant_calls_are_recorded_once(client):
     assert not last["ok"] and "单笔风险额度" in last["summary"]
 
 
+def test_run_by_name_for_the_assistant(client):
+    """助手模块用的进程内接口：按名字执行、记一条（origin=assistant），没有的工具回出错的结果。"""
+    registry = client.app.state.modules
+    ctx = tools.ToolContext(Store(":memory:"))
+    out = catalog.run(registry, "get_evidence", {"symbol": "600519"}, ctx)
+    assert not out.is_error, out.data
+    missing = catalog.run(registry, "no_such_tool", {}, ctx)
+    assert missing.is_error and "没有这个工具" in missing.data["error"]
+    rows = client.get("/api/calls").json()["calls"]
+    assert [(r["tool"], r["origin"], r["ok"]) for r in rows] == [("no_such_tool", "assistant", False),
+                                                                ("get_evidence", "assistant", True)]
+
+
+def test_module_tools_bring_their_undo_hooks():
+    class State:
+        id, ok = "demo", True
+        tools = [{"name": "demo_add", "title": "加一条", "description": "d", "effects": ["write"],
+                  "input_schema": {"type": "object", "properties": {}}, "handler": lambda args: {"ok": True},
+                  "undo": lambda args, result: "undone", "redo": lambda args, result: "redone"},
+                 {"name": "demo_read", "effects": ["read"], "handler": lambda args: {"n": 1}}]
+
+    class Registry:
+        states = [State()]
+
+    by_name = {e.name: e for e in catalog.entries(Registry())}
+    add, read = by_name["demo_add"], by_name["demo_read"]
+    assert add.undo({}, None) == "undone" and add.redo({}, None) == "redone" and add.public()["undoable"]
+    assert read.undo is None and not read.public()["undoable"]
+    assert add.source == "module:demo" and add.effects == ["write"]
+
+
+def test_store_deletes_messages_from_one_onward(tmp_path):
+    store = Store(tmp_path / "s.db")
+    a, b = store.create_conversation("a"), store.create_conversation("b")
+    ids = [store.add_message(a["id"], "user", "text", {"text": str(i)})["id"] for i in range(4)]
+    other = store.add_message(b["id"], "user", "text", {"text": "x"})["id"]
+    assert store.delete_messages_from(a["id"], ids[2]) == 2
+    assert [m["id"] for m in store.messages(a["id"])] == ids[:2]
+    assert [m["id"] for m in store.messages(b["id"])] == [other]          # 别的对话不动
+    assert store.delete_messages_from(a["id"], ids[2]) == 0
+
+
 def test_records_are_kept_30_days(tmp_path):
     log = calls.CallLog(tmp_path / "c.db")
     now = time.time()
@@ -128,10 +186,14 @@ def test_initialize_ping_and_list(client):
 
     listed = rpc(client, "tools/list").json()["result"]["tools"]
     names = {t["name"] for t in listed}
-    assert {"get_quotes", "analyze_price_action", "get_evidence"} <= names
-    assert "update_watchlist" not in names                                 # 会改数据的不开放
+    assert {"get_quotes", "analyze_price_action", "get_evidence", "update_watchlist"} <= names
     for t in listed:
-        assert t["inputSchema"]["type"] == "object" and t["annotations"]["readOnlyHint"] is True
+        effects = t["_meta"]["kanpan/effects"]
+        assert t["inputSchema"]["type"] == "object" and t["annotations"]["readOnlyHint"] is (effects == ["read"])
+        assert t["annotations"]["destructiveHint"] is ("delete" in effects)
+        assert ("批准" in t["description"]) is (effects != ["read"])          # 会改东西的写明要批准
+    watch = next(t for t in listed if t["name"] == "update_watchlist")
+    assert watch["_meta"]["kanpan/effects"] == ["write"] and "改数据" in watch["description"]
 
 
 def test_tools_call(client):
@@ -145,15 +207,68 @@ def test_tools_call(client):
     bad = rpc(client, "tools/call", {"name": "analyze_price_action", "arguments": {"symbol": "600519", "risk_pct": 99}})
     assert bad.json()["result"]["isError"] is True
 
-    for name in ("update_watchlist", "no_such_tool"):
-        err = rpc(client, "tools/call", {"name": name, "arguments": {}}).json()["error"]
-        assert err["code"] == -32602
+    assert rpc(client, "tools/call", {"name": "no_such_tool", "arguments": {}}).json()["error"]["code"] == -32602
     assert rpc(client, "tools/call", {"name": "get_quotes", "arguments": [1]}).json()["error"]["code"] == -32602
 
     rows = client.get("/api/calls", params={"origin": "external"}).json()["calls"]
     assert [r["tool"] for r in rows] == ["analyze_price_action", "analyze_price_action"]
     assert rows[0]["client"] == "test-client/1.0" and rows[0]["ok"] is False and rows[1]["ok"] is True
     assert client.get("/api/calls", params={"origin": "assistant"}).json()["calls"] == []    # 外部调用不算成助手的
+
+
+def test_changes_need_approval(client, monkeypatch):
+    """会改数据的工具：没装批准钩子、不批、钩子出错都不执行；批准了用真的库。批准的请求里带标签和参数。"""
+    store = client.app.state.store                                       # 自选股接口会取行情（联网），这里直接读库
+
+    def watch_symbols():
+        return [x["symbol"] for x in store.watchlist()]
+
+    symbol = watch_symbols()[0]
+    call = {"name": "update_watchlist", "arguments": {"remove": [symbol]}}
+    real = tools.execute
+
+    def offline(name, args, ctx):                                        # 真的工具执行完会取行情（联网），换成只动库的
+        if name != "update_watchlist":
+            return real(name, args, ctx)
+        for s in args.get("remove", []):
+            ctx.store.watchlist_remove(s)                                # 只读的库在这里会报错
+        return tools.ToolResult({"removed": args.get("remove", [])})
+    monkeypatch.setattr(tools, "execute", offline)
+
+    start = watch_symbols()
+    monkeypatch.setattr(mcp, "_approver", None)
+    res = rpc(client, "tools/call", call).json()["result"]
+    assert res["isError"] is True and "没有执行" in res["content"][0]["text"] and "还没有接上批准" in res["content"][0]["text"]
+
+    asked = []
+
+    def deny(req):
+        asked.append(req)
+        return {"allowed": False, "reason": "用户点了拒绝"}
+    mcp.set_approver(deny)
+    res = rpc(client, "tools/call", call).json()["result"]
+    assert res["isError"] is True and "用户点了拒绝" in res["content"][0]["text"]
+    assert asked[0]["tool"] == "update_watchlist" and asked[0]["effects"] == ["write"]
+    assert asked[0]["args"] == {"remove": [symbol]} and asked[0]["origin"] == "external"
+    assert asked[0]["client"] == "test-client/1.0"
+
+    def broken(req):
+        raise RuntimeError("boom")
+    mcp.set_approver(broken)
+    assert rpc(client, "tools/call", call).json()["result"]["isError"] is True
+    mcp.set_approver(lambda req: "yes")                                  # 看不懂的回答也不算批准
+    assert rpc(client, "tools/call", call).json()["result"]["isError"] is True
+    assert watch_symbols() == start                                      # 上面几次都没改
+
+    mcp.set_approver(lambda req: {"allowed": True})
+    res = rpc(client, "tools/call", call).json()["result"]
+    assert res["isError"] is False, res
+    assert symbol not in watch_symbols()
+    mcp.set_approver(None)
+
+    rows = client.get("/api/calls", params={"tool": "update_watchlist"}).json()["calls"]
+    assert [r["ok"] for r in rows] == [True, False, False, False, False]
+    assert all(r["origin"] == "external" and r["effects"] == ["write"] for r in rows)
 
 
 def test_long_answers_fail_instead_of_being_cut(client, monkeypatch):
@@ -234,7 +349,7 @@ def test_external_calls_cannot_write(tmp_path):
 
 def test_words():
     _no_recommending(mcp.INSTRUCTIONS)
-    assert "策略是纪律，不是预测" in mcp.INSTRUCTIONS
+    assert "策略是纪律，不是预测" in mcp.INSTRUCTIONS and "批准" in mcp.INSTRUCTIONS
 
     class Req:
         base_url = "http://localhost:8000/"

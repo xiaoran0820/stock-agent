@@ -12,8 +12,13 @@
 - Content-Type 必须是 application/json（浏览器的"简单请求"发不了这种，跨站网页绕不过预检）。
 - 请求体最多 1 MB。
 
-对外只开放只读的工具（`catalog.Entry.external_ok`）；工具拿到的是只读的库（`catalog.ReadOnlyStore`），
-回测、选股这类顺手存的结果也不存。回答（紧凑 JSON）超过 20,000 字符就报错，不截断。每次 tools/call 记一条调用记录。
+工具（方案 8.7：照 Talyx，外部 AI 和助手走同一套批准）：
+- 只读的（标签正好是 ["read"]）直接能调；工具拿到的是只读的库（`catalog.ReadOnlyStore`），回测、选股这类顺手存的结果也不存。
+- 带 write / delete / code / external 的如实列出来（`annotations` 和 `_meta` 里写着标签），调用前问批准钩子
+  （`set_approver`，助手模块装）；没装钩子、钩子说不行、钩子出错，一律不执行，回一个 isError 的结果说明原因。
+  批准了的和助手一样拿真的库。
+- 带 funds 的不列（没有工具用它，这个项目没有任何交易能力）。
+回答（紧凑 JSON）超过 20,000 字符就报错，不截断。每次 tools/call 记一条调用记录（没批准的也记）。
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import hmac
 import json
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from fastapi import Request
@@ -44,7 +49,9 @@ INSTRUCTIONS = (
     "价格行为分析和量化证据。数据来自公开的行情接口，可能有延迟或缺漏。"
     "这里的结果都是按写明的规则对历史数据的统计，不是投资建议，也不是推荐；策略是纪律，不是预测："
     "这个项目自己的研究里（35 种强化学习练法、38 个找规律的检验、三个自有买卖策略），没有一种办法稳定跑赢买入持有。"
-    "每个回答最多 20000 字符，超了会报错，请缩小范围或分几次取。这些工具不会改用户的数据，也不能下单。"
+    "每个回答最多 20000 字符，超了会报错，请缩小范围或分几次取。"
+    "只读的工具直接调用；会改数据、删数据、跑代码、往外发送的工具，要用户在看盘助手里批准，没批准不会执行。"
+    "没有任何下单、交易的工具。"
 )
 
 # JSON-RPC 的错误码
@@ -93,10 +100,51 @@ def _same_origin(request: Request) -> bool:
     return parts.scheme in ("http", "https") and bool(parts.netloc) and parts.netloc.lower() == host
 
 
+def _effects_text(effects: list[str]) -> str:
+    return "、".join(catalog.EFFECT_NAMES.get(x, x) for x in effects if x != "read")
+
+
 def tool_view(e: catalog.Entry) -> dict:
-    return {"name": e.name, "title": e.title, "description": e.description, "inputSchema": e.input_schema,
-            "annotations": {"title": e.title, "readOnlyHint": True, "destructiveHint": False,
-                            "openWorldHint": True}}
+    description = e.description
+    if not e.read_only:
+        description += f"（会{_effects_text(e.effects)}：调用前要用户在看盘助手里批准，没批准不会执行）"
+    return {"name": e.name, "title": e.title, "description": description, "inputSchema": e.input_schema,
+            "annotations": {"title": e.title, "readOnlyHint": e.read_only,
+                            "destructiveHint": "delete" in e.effects, "openWorldHint": True},
+            "_meta": {"kanpan/effects": list(e.effects)}}
+
+
+# ---- 批准（助手模块装钩子；没装就一律不批）------------------------------------------------
+
+_approver: Callable[[dict], Any] | None = None
+
+
+def set_approver(fn: Callable[[dict], Any] | None) -> None:
+    """装批准钩子：fn(request) -> {"allowed": bool, "reason": str}（也可以直接回 bool）。
+    request 有 tool、title、effects、args、origin（"external"）、client。钩子可以等人点（在线程池里跑，不卡别的请求）。"""
+    global _approver
+    _approver = fn
+
+
+def current_approver() -> Callable[[dict], Any] | None:
+    return _approver
+
+
+def ask_approval(entry: catalog.Entry, args: dict, client: str) -> tuple[bool, str]:
+    fn = _approver
+    if fn is None:
+        return False, "看盘助手这边还没有接上批准"
+    try:
+        got = fn({"tool": entry.name, "title": entry.title, "effects": list(entry.effects), "args": args,
+                  "origin": "external", "client": client})
+    except Exception as exc:  # noqa: BLE001 - 批准出错按没批准算
+        return False, f"批准出错（{type(exc).__name__}）"
+    if isinstance(got, bool):
+        return got, "" if got else "用户没有批准"
+    if isinstance(got, dict):
+        allowed = got.get("allowed") is True
+        return allowed, str(got.get("reason") or ("" if allowed else "用户没有批准"))[:200]
+    return False, "批准的回答看不懂"
 
 
 class McpEndpoint:
@@ -184,7 +232,7 @@ class McpEndpoint:
         return _rpc_error(mid, METHOD_NOT_FOUND, f"没有这个方法：{method[:60]}")
 
     def exposed(self) -> list[catalog.Entry]:
-        return [e for e in catalog.entries(self.deps.registry) if e.external_ok]
+        return [e for e in catalog.entries(self.deps.registry) if e.mcp_access != "closed"]
 
     def call(self, mid: Any, params: dict, request: Request) -> Response:
         name = params.get("name")
@@ -195,10 +243,22 @@ class McpEndpoint:
             return _rpc_error(mid, INVALID_PARAMS, "要给 name（字符串）和 arguments（对象）")
         entry = next((e for e in self.exposed() if e.name == name), None)
         if entry is None:
-            return _rpc_error(mid, INVALID_PARAMS, f"没有这个工具：{name[:60]}（或者它会改数据，不对外开放）")
+            return _rpc_error(mid, INVALID_PARAMS, f"没有这个工具：{name[:60]}")
         client = request.headers.get("user-agent", "")
         t0 = time.perf_counter()
-        ctx = legacy.ToolContext(catalog.ReadOnlyStore(self.deps.store))
+        if entry.read_only:
+            ctx = legacy.ToolContext(catalog.ReadOnlyStore(self.deps.store))
+        else:
+            allowed, reason = ask_approval(entry, args, client)
+            if not allowed:
+                text = (f"没有执行：{entry.title} 会{_effects_text(entry.effects)}，外部调用要用户在看盘助手里批准，"
+                        f"这次没有批准（{reason}）。")
+                result = legacy.ToolResult({"error": text}, is_error=True)
+                calls.record(origin="external", tool=name, effects=entry.effects, args=args, result=result,
+                             ms=(time.perf_counter() - t0) * 1000, client=client, error=text)
+                return _rpc_result(mid, {"content": [{"type": "text", "text": catalog.compact(result.data)}],
+                                         "isError": True})
+            ctx = legacy.ToolContext(self.deps.store)          # 批准了：和助手一样用真的库
         error = None
         try:
             with legacy.call_observer_paused():

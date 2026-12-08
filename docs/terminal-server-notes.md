@@ -134,8 +134,13 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
 - 回测、对比、寻优、强化学习、选股：标 `read`，另记 `saves_result: true`。它们会顺手存一份结果（回测结果卡片、选股记录），
   不改用户自己的东西；但外部 AI 调用时工具拿到的是只读的库（`ReadOnlyStore`），这两样不存，
   免得外部客户端连着跑几百次回测，把用户自己的回测记录挤出上限（`MAX_ARTIFACTS`）。别的写方法在只读的库上一律报错。
-- 模块报的工具：只认 read / write / delete / external 四种，没报或者报了不认识的按 write 算。
-- 对外（MCP）只开放标签正好是 `["read"]` 的。
+- 标签六种（leader 12-08 晚照 Talyx 加的）：read、write、delete、code（跑代码）、external、funds（动用资金：只留定义，
+  没有工具用它，这个项目没有任何交易能力）。
+- 模块报的工具：没报（或者不是列表）按 write 算；报了认不出的，丢掉它、加一个 delete——和助手模块的判定表一致
+  （认不出的每次都问、不能整段对话放行）。原来是"认不出就整个按 write 算"，那样助手那边的"认不出按删除"永远碰不到。
+- 对外（MCP）：只读的直接能调；带 write / delete / code / external 的如实列出来，调用前问批准钩子
+  （`mcp.set_approver(fn)`，助手模块装；没装、不批、钩子出错、回答看不懂都不执行）；批准了的和助手一样拿真的库。
+  带 funds 的不列。目录里每个工具的 `mcp` 是 `open` / `approval` / `closed`。
 
 ### 调用记录怎么记
 
@@ -158,13 +163,26 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
 - 工具结果放在 `content[0].text`（紧凑 JSON），没加 `structuredContent`（同样的内容再放一份会让长度翻倍）。
   超过 2 万字符回 `isError: true` 和"结果太长，请缩小范围"，不截断。工具注解：`readOnlyHint: true`、`openWorldHint: true`
   （数据来自外面的行情接口）。
-- 工具在线程池里跑（要联网取数，不能卡住事件循环）。
+- 工具在线程池里跑（要联网取数，不能卡住事件循环）。批准钩子也在线程池里调，可以等人点。
+- 改东西的工具：注解 `readOnlyHint: false`，删数据的 `destructiveHint: true`，`_meta` 里 `kanpan/effects` 是标签；
+  说明末尾加一句"会改数据……调用前要用户在看盘助手里批准"。没批准的调用也记一条（失败，摘要是原因）。
+
+### 给助手模块的进程内接口（tx-agent notes 第 4 节要的）
+
+- 列出全部工具：`catalog.entries(registry)` → `Entry`（`name`、`title`、`description`、`input_schema`、`effects`、
+  `source`、`saves_result`、`run(args, ctx)`、`undo`、`redo`）；`catalog.find(registry, name)`；`catalog.legacy_effects()`。
+- 按名字执行并记一条：`catalog.run(registry, name, args, ctx, origin="assistant", client="")` → `tools.ToolResult`；
+  没有这个工具回出错的结果（也记一条），工具自己抛的异常照常抛出（记成失败）。里层经过 `tools.execute` 的不重复记。
+- 撤销钩子：模块工具的 dict 里带 `undo(args, result)` / `redo(args, result)` 的，`Entry.undo` / `Entry.redo` 原样给出，
+  目录里 `undoable: true`。
+- `Store.delete_messages_from(cid, message_id) -> int`（"从这里改"要的）：和 tx-agent 原来用 `store._run` 的那条 SQL 一样。
+  iPhone 版这一轮不搬；以后网页在手机上也有"从这里改"时，Swift 的存储要加同样的方法。
 
 ### 在约定（方案 5.7）之外加的
 
 - `GET /api/tools` 另有 `mcp: {url, command, auth: "local"|"bearer", protocol_versions, notes}`（设置页显示地址和
   `claude mcp add` 命令；设了口令时命令里是 `<你的访问口令>` 占位，不放真口令），每个工具另有 `source`
-  （`shared` / `module:<id>`）、`saves_result`、`mcp`（是否对外开放）。
+  （`shared` / `module:<id>`）、`saves_result`、`undoable`、`mcp`（`open` / `approval` / `closed`）。
 - `GET /api/calls` 还收 `origin`、`tool` 两个筛选，返回另有 `retention_days`，每条另有 `args`（前 300 字）。
 
 ## 参考了 Talyx 的什么
@@ -172,7 +190,7 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
 只读了 TalyxTerminal（Apache-2.0）的 `docs/architecture.md`（`gh api` 读的，没有克隆、没有看代码），用到的是做法，代码是按这个项目自己的结构写的：
 
 - "一份工具目录，内部和外部的 AI 用同一份"；副作用标签要如实（它有 read、write、delete、code、external、funds 六种，
-  这里用得到的是前四种里的 read / write / delete / external）；外部 AI 经 MCP 接入时，标签转成 MCP 的工具注解。
+  这里六种都定义了，funds 没有工具用）；外部 AI 经 MCP 接入时，标签转成 MCP 的工具注解，改东西的和助手走同一套批准。
 - 调用记录和业务数据分开存，记开始、结束、来源、结果摘要，留 30 天。
 - 给 AI 的每个回答最多 2 万字符的紧凑 JSON，超了报错让调用方分页，不截断。
 - 来源在入口处盖章（助手 / 外部），下游改不了。
