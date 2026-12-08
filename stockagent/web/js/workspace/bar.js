@@ -99,6 +99,8 @@ export class WorkspaceBar {
     openMenu(anchor, [
       { label: "添加模块…", icon: "plus", disabled: !this.opts.addable().length, why: "模块都已经在这个工作区里了",
         onClick: () => this.opts.addModule(anchor) },
+      // 外观、涨跌颜色可以每个工作区不一样（workspace/settings.js）：到设置页的显示，改的是这个工作区的
+      { label: "显示设置…", icon: "settings", onClick: () => { location.hash = "#/settings/look"; } },
       { separator: true },
       { label: "保存", icon: "save", hint: MOD_S, disabled: !w.changed, why: "没有要保存的改动", onClick: () => this.save(id) },
       { label: "重命名…", icon: "pencil", onClick: () => this.renameDialog(id) },

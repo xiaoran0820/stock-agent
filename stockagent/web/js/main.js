@@ -23,6 +23,7 @@ import { WhatsNewView } from "./views/whatsnew.js";
 import { WorkspaceBar } from "./workspace/bar.js";
 import { Dock } from "./workspace/dock.js";
 import * as Lay from "./workspace/layout.js";
+import { effective, globalValue, overrides, publishLook, SCOPED } from "./workspace/settings.js";
 import { LocalStore, ServerStore, WorkspaceSession } from "./workspace/workspaces.js";
 
 const root = document.getElementById("app");
@@ -355,6 +356,7 @@ function applyMode() {
   wsnav.hidden = !nowDocked;
   if (!nowDocked) showDock(false);
   syncAssist();
+  syncLook(false);                                                        // 跨过 900 时用哪一层可能变了
   requestAnimationFrame(fitNav);
 }
 
@@ -547,11 +549,13 @@ function syncFocus() {
   markNav();
 }
 
-/** 工作区这一层变了（换了、新建、关了、存了、改名……）：顶栏重画；面板换成那个工作区的。 */
+/** 工作区这一层变了（换了、新建、关了、存了、改名、改了显示设置……）：顶栏重画；外观、面板换成那个工作区的。 */
 function onWorkspaceChange(why) {
   if (!wsBar) return;
   wsBar.render();
-  if (why === "dirty" || !docked()) return;
+  if (why === "dirty") return;
+  syncLook(true);
+  if (why === "settings" || !docked()) return;
   const moved = ["switch", "close", "create", "duplicate", "theirs"].includes(why);
   if (moved) dock.reset();
   if (dockEl.hidden) {
@@ -810,13 +814,16 @@ function commands() {
     act(`保存工作区「${session.active.name}」`, () => wsBar.save(), "save", "bc save 保存 工作区 workspace", MAC ? "⌘S" : "Ctrl+S");
     act("新建工作区", () => wsBar.create(), "plus", "xj new 新建 工作区 workspace");
   }
-  const themeNow = readPref("sa-theme", "dark");
+  // 改的是现在生效的那一层：当前工作区单独设了这一项，就只改这个工作区的，标签上说明
+  const look = lookSettings();
+  const only = (key) => (overrides(key, look) ? `（只改工作区「${session.active.name}」）` : "");
+  const themeNow = effective("theme", look);
   for (const [v, label] of THEMES) {
-    if (v !== themeNow) act(`外观换成${label}`, () => setTheme(v), "theme", "theme 主题 外观 深色 浅色 dark light");
+    if (v !== themeNow) act(`外观换成${label}${only("theme")}`, () => setLook("theme", v), "theme", "theme 主题 外观 深色 浅色 dark light");
   }
-  const upNow = readPref("sa-updown", "red-up");
-  act(upNow === "green-up" ? "涨跌颜色换成红涨绿跌" : "涨跌颜色换成绿涨红跌",
-    () => setUpColor(upNow === "green-up" ? "red-up" : "green-up"), "updown", "color 红涨绿跌 绿涨红跌 涨跌颜色");
+  const upNow = effective("updown", look);
+  act(`${upNow === "green-up" ? "涨跌颜色换成红涨绿跌" : "涨跌颜色换成绿涨红跌"}${only("updown")}`,
+    () => setLook("updown", upNow === "green-up" ? "red-up" : "green-up"), "updown", "color 红涨绿跌 绿涨红跌 涨跌颜色");
   for (const m of modules) {
     if (m.state !== "on" || !m.actions) continue;
     try { for (const a of m.actions(app) || []) out.push({ group: "操作", ...a }); } catch (e) { /* 一个模块的操作出错不影响别的 */ }
@@ -824,16 +831,69 @@ function commands() {
   return out;
 }
 
-/** 换主题、换涨跌颜色：和设置页里的开关是同一件事（整页交叉淡化过去，浏览器支持 View Transitions 才有）。 */
-function applyLook() {
-  const swap = () => { window.__applyTheme(); window.dispatchEvent(new Event("themechange")); };
-  if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
-  else swap();
+// ---------------------------------------------------------- 外观（两层） ----
+// 外观、涨跌颜色分全局和工作区两层（workspace/settings.js）：宽屏用着工作区时，当前工作区单独设了的用它的，
+// 没设的跟随全局；窄屏、工作区没读出来时只用全局的。
+
+/** 现在按哪份工作区设置显示；null：只用全局的。 */
+const lookSettings = () => (docked() ? session.active.settings : null);
+
+/** 照 lookSettings() 算出来根元素上该是什么（和 theme-init.js 的算法一样）。 */
+function lookWanted() {
+  const s = lookSettings();
+  const pref = effective("theme", s);
+  const dark = pref === "dark" || (pref === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  return `${dark ? "dark" : "light"} ${effective("updown", s)}`;
 }
-function setTheme(v) { writePref("sa-theme", v); applyLook(); }
-function setUpColor(v) { writePref("sa-updown", v); applyLook(); }
-app.setTheme = setTheme;
-app.setUpColor = setUpColor;
+
+/** 按现在该用的那一层重新定外观：当前工作区的那几项先存给 theme-init.js（下次打开页面第一帧就对），看上去变了才让各页
+ *  重画（图表的颜色是画的时候取的）。fade：整页交叉淡化过去（浏览器支持 View Transitions 才有；没变化时不做，
+ *  免得白白盖住页面一下）。最后告诉设置页这类显示着这几项的地方（lookchange）。 */
+function syncLook(fade) {
+  publishLook(session ? session.active.settings : null);
+  const r = document.documentElement.dataset;
+  if (`${r.theme} ${r.upColor}` === lookWanted()) window.__applyTheme();
+  else {
+    const swap = () => { window.__applyTheme(); window.dispatchEvent(new Event("themechange")); };
+    // 页面藏着时浏览器会跳过过渡（swap 照样执行），ready 跟着报错：先不开，开了的也接住，免得控制台里一条没人接的错误
+    if (fade && document.startViewTransition && !reducedMotion() && document.visibilityState === "visible") {
+      document.startViewTransition(swap).ready.catch(() => {});
+    } else swap();
+  }
+  window.dispatchEvent(new Event("lookchange"));
+}
+
+/** 改外观或涨跌颜色。layer："global" 改全局的；"workspace" 改当前工作区的（和面板的改动一样要保存）；
+ *  不给：改现在生效的那一层（命令面板用：当前工作区单独设了这一项就改它的，没设就改全局的）。 */
+function setLook(key, v, layer) {
+  const ws = docked() ? session.active : null;
+  if (ws && (layer === "workspace" || (!layer && overrides(key, ws.settings)))) {
+    session.setSettings({ ...ws.settings, [key]: v });            // → onWorkspaceChange("settings") → syncLook
+    return;
+  }
+  writePref(SCOPED[key].pref, v);
+  syncLook(true);
+}
+
+/** 当前工作区的这一项不单独设了，跟随全局。 */
+function clearLook(key) {
+  const ws = docked() ? session.active : null;
+  if (!ws || !overrides(key, ws.settings)) return;
+  const next = { ...ws.settings };
+  delete next[key];
+  session.setSettings(next);
+}
+
+/** 设置页用：现在能不能按工作区单独设（workspace() 为当前工作区或 null）、各层的值、改和恢复。 */
+app.look = {
+  workspace: () => (docked() ? session.active : null),
+  value: (key, layer) => (layer === "global" ? globalValue(key) : effective(key, lookSettings())),
+  set: setLook,
+  clear: clearLook,
+  save: () => (wsBar ? wsBar.save() : undefined),
+};
+app.setTheme = (v) => setLook("theme", v);
+app.setUpColor = (v) => setLook("updown", v);
 
 // Ctrl / ⌘ + K：在哪儿都能叫出命令面板（输入框里也行），再按一次收起；Ctrl / ⌘ + S：保存工作区（Talyx 同样的键）
 window.addEventListener("keydown", (e) => {

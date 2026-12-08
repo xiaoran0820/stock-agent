@@ -1372,6 +1372,14 @@ table.data tr.rare td { opacity: .55; }
 .set-group { margin-bottom: var(--sp-6); }
 .set-group > h2 { margin: 0 0 var(--sp-2); padding: 0 var(--sp-half); font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .set-group > .hint { margin: calc(-1 * var(--sp-1)) var(--sp-half) var(--sp-2); }
+/* 标题右边带一个分段选择的组（显示：全局 / 这个工作区）。分段选择 28 高（项 22 + 上下内边距 2×2 + 边 2），比标题的行高，
+   所以这一行至少 28、标题和它垂直居中，窄屏不出选择时卡片也不往上跳 */
+.set-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 28px;
+  margin: 0 0 var(--sp-2); padding: 0 var(--sp-half); }
+.set-group-head > h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+/* 卡片下面的一句说明 + 按钮（显示：只改这个工作区、要保存） */
+.set-after { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin: var(--sp-2) var(--sp-half) 0; }
+.set-after .hint { flex: 1 1 240px; margin: 0; }
 .set-row { display: flex; align-items: center; gap: var(--sp-3); min-height: calc(var(--row) + var(--sp-4)); padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .set-row:last-child { border-bottom: 0; }
 .set-row .label { flex: 1; min-width: 140px; font-size: var(--fs); font-weight: 500; }

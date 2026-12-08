@@ -1,9 +1,9 @@
 // 设置：外观、涨跌配色、AI 接口（接入自己的 API）、新功能和上手引导、退出登录、关于。
 
 import { api } from "../api.js";
-import { copyText, fill, fmtAgo, h, icon, inApp, loading, pageHead, readPref, reducedMotion, scrollToSection, segmented, toast,
-         writePref } from "../ui.js";
+import { copyText, fill, fmtAgo, h, icon, inApp, loading, pageHead, scrollToSection, segmented, toast } from "../ui.js";
 import { EDITION } from "../whatsnew.js";
+import { overrides, SCOPED } from "../workspace/settings.js";
 
 // 密钥存在哪：电脑版存在运行它的电脑的 data 文件夹，iPhone 版存在 App 自己的存储里
 const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（看盘助手自己的存储里）" : "密钥保存在运行看盘助手的电脑上（data 文件夹）";
@@ -14,8 +14,6 @@ const CALL_ROWS = 20;        // 外部 AI：最近的调用列几条
 const EFFECT_NAMES = { read: "只读", write: "改数据", delete: "删数据", code: "跑代码", external: "往外发送", funds: "动用资金" };
 const ACCESS_NAMES = { open: "外部 AI 直接能调", approval: "调用前要批准", closed: "不对外" };
 
-const store = (key, value) => writePref(key, value);          // 隐私模式下可能不可写，忽略
-const read = (key, fallback) => readPref(key) || fallback;
 
 function fmtSaved(ts) {
   if (!ts) return "";
@@ -42,21 +40,26 @@ export class SettingsView {
     this.ai = null;            // /api/ai 的结果：{ profile, presets, agent }
     this.busy = false;         // 正在测试连接
     this.dirty = false;        // 表单里有还没保存的改动
+    // 显示（外观、涨跌颜色）：宽屏用着工作区时分全局、这个工作区两层，标题右边选改哪一层。这一组的节点一直留着、
+    // 原地更新（分段选择的滑块才滑得起来），别处改了（命令面板、换工作区、保存、跨过 900）由 main.js 发 lookchange
+    this.scope = "global";
+    this.lookRows = {};
+    this.lookScope = segmented([["global", "全局"], ["workspace", "这个工作区"]], "global",
+      (v) => { this.scope = v; this.renderLook(); }, "改哪一层的设置");
+    this.lookPanel = h("div", { class: "panel" });
+    this.lookFoot = h("div", { class: "set-after", hidden: true });
+    this.lookGroup = h("div", { class: "set-group set-look" },
+      h("div", { class: "set-group-head" }, h("h2", {}, "显示"), this.lookScope.el), this.lookPanel, this.lookFoot);
+    window.addEventListener("lookchange", () => { if (this.lookGroup.isConnected) this.renderLook(); });
   }
 
-  /** arg 为 "ai" 时（「从这里开始」的最后一步、助手页的「去设置里接入」）直接滚到 AI 接口。 */
+  /** arg 为 "ai" 时（「从这里开始」的最后一步、助手页的「去设置里接入」）直接滚到 AI 接口；为 "look" 时（工作区菜单的
+   *  「显示设置」）滚到显示，改的是这个工作区的。 */
   show(arg) {
     const { status } = this.app;
-    const retheme = () => {
-      const swap = () => { window.__applyTheme(); window.dispatchEvent(new Event("themechange")); };
-      // 整页交叉淡化过去，而不是"啪"地一下全变（浏览器支持 View Transitions 才有）
-      if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
-      else swap();
-    };
-    const theme = segmented([["dark", "深色"], ["light", "浅色"], ["auto", "跟随系统"]], read("sa-theme", "dark"),
-      (v) => { store("sa-theme", v); retheme(); }, "外观");
-    const updown = segmented([["red-up", "红涨绿跌"], ["green-up", "绿涨红跌"]], read("sa-updown", "red-up"),
-      (v) => { store("sa-updown", v); retheme(); }, "涨跌颜色");
+    // 每次打开从全局开始（Talyx 的设置也是），从工作区菜单来的除外
+    this.scope = arg === "look" && this.app.look.workspace() ? "workspace" : "global";
+    this.renderLook();
 
     const head = pageHead({ title: "设置" });
     this.aiGroup = h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox);
@@ -65,10 +68,7 @@ export class SettingsView {
     this.toolsGroup = this.app.has("tools") ? h("div", { class: "set-group" }, h("h2", {}, "外部 AI"), this.toolsBox) : null;
     fill(this.el,
       head.bar, head.intro,
-      h("div", { class: "set-group" }, h("h2", {}, "显示"),
-        h("div", { class: "panel" },
-          h("div", { class: "set-row" }, h("div", { class: "label" }, "外观"), theme.el),
-          h("div", { class: "set-row" }, h("div", { class: "label" }, "涨跌颜色", h("small", {}, "A 股、港股习惯红涨绿跌；美股习惯相反")), updown.el))),
+      this.lookGroup,
       this.aiGroup,
       this.toolsGroup,
       h("div", { class: "set-group" }, h("h2", {}, "上手与更新"),
@@ -95,10 +95,52 @@ export class SettingsView {
     this.loadAi();
     this.loadTools();
     if (arg === "ai") requestAnimationFrame(() => scrollToSection(this.aiGroup));
+    if (arg === "look") requestAnimationFrame(() => scrollToSection(this.lookGroup));
     if (arg === "tools" && this.toolsGroup) requestAnimationFrame(() => scrollToSection(this.toolsGroup));
   }
 
   hide() {}
+
+  // ---------------------------------------------------------------- 显示 ----
+  /** 外观、涨跌颜色。宽屏用着工作区时分两层，照 Talyx 的设置（Apache-2.0，web/src/shell/DeclaredSettings.tsx）：
+   *  「这个工作区」里每一项要么跟随全局，要么是它自己的值，旁边一个「恢复为全局」。比它多一条：在「全局」里，
+   *  这个工作区单独设了的那一项也标出来（不然改了全局、眼前却不变，像是没生效），同样能一下恢复。
+   *  窄屏一页一页地显示时没有工作区，只有全局的，不出现选哪一层。 */
+  renderLook() {
+    const look = this.app.look;
+    const ws = look.workspace();
+    const scope = ws ? this.scope : "global";
+    this.lookScope.el.hidden = !ws;
+    this.lookScope.set(scope);
+    for (const [key, spec] of Object.entries(SCOPED)) {
+      const own = Boolean(ws) && overrides(key, ws.settings);
+      const value = look.value(key, scope === "global" ? "global" : undefined);
+      let r = this.lookRows[key];
+      if (!r) {
+        r = { seg: segmented(spec.values.map((v) => [v, spec.names[v]]), value,
+          (v) => look.set(key, v, look.workspace() ? this.scope : "global"), spec.label) };
+        r.note = h("small", {});
+        r.reset = h("button", { class: "btn btn-quiet btn-small", type: "button", onClick: () => look.clear(key) }, "恢复为全局");
+        r.row = h("div", { class: "set-row", dataset: { setting: key } }, h("div", { class: "label" }, spec.label, r.note), r.reset, r.seg.el);
+        this.lookRows[key] = r;
+        this.lookPanel.append(r.row);
+      } else r.seg.set(value);
+      const hint = spec.hint || "";
+      r.note.textContent = scope === "workspace" ? (own ? hint : "跟随全局")
+        : own ? `工作区「${ws.name}」单独设成了${spec.names[ws.settings[key]]}，在那里以它为准` : hint;
+      r.note.hidden = !r.note.textContent;
+      r.reset.hidden = !own;
+      r.row.dataset.source = own ? "workspace" : "global";
+    }
+    // 「这个工作区」：说清只改它、要保存；有没保存的改动时就在这儿给一个保存
+    const foot = ws && scope === "workspace";
+    this.lookFoot.hidden = !foot;
+    if (foot) {
+      fill(this.lookFoot,
+        h("p", { class: "hint" }, `只改工作区「${ws.name}」。和面板的改动一样，保存以后才会留下。`),
+        ws.dirty ? h("button", { class: "btn btn-line btn-small", type: "button", onClick: () => look.save() }, "保存工作区") : null);
+    }
+  }
 
   // ------------------------------------------------------------ 外部 AI ----
   /** 外部 AI（终端版方案 5.8）：先是怎么接（MCP 地址、接入命令），再是最近谁调了什么，最后是工具目录（收起来）。只读。 */

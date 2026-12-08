@@ -221,3 +221,17 @@ def test_empty_workspace(client):
     assert copy["layout"] is None
     store = ws.WorkspaceStore(client.data_dir)                # 重启以后读回来也是空的那个
     assert [x["layout"] for x in store.list() if x["id"] == w["id"]] == [None]
+
+
+def test_settings_keys_match_the_page():
+    """能在工作区里单独改的设置：后端认的和页面上列的是同一份（页面在 web/js/workspace/settings.js 的 SCOPED）。"""
+    import re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "stockagent/web/js/workspace/settings.js").read_text(encoding="utf-8")
+    block = src.split("export const SCOPED = {", 1)[1].split("\n};", 1)[0]
+    page = {}
+    for line in block.splitlines():
+        m = re.match(r"  (\w+): \{.*values: (\[[^\]]*\])", line)
+        if m:
+            page[m.group(1)] = tuple(json.loads(m.group(2)))
+    assert page == ws.SETTINGS
