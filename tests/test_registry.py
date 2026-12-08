@@ -1,0 +1,146 @@
+"""模块注册表：模块各自挂路由；一个起不来不拖累别的；登记的模块都得起得来。"""
+
+from __future__ import annotations
+
+import sys
+import types
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from stockagent.config import Settings
+from stockagent.server import registry
+from stockagent.server.app import FEATURES, create_app
+
+
+def _package(monkeypatch, name: str, api_source: str | None) -> None:
+    """造一个假的模块包放进 sys.modules；api_source 为 None 表示包里没有 api.py。"""
+    pkg = types.ModuleType(name)
+    pkg.__path__ = []                       # 让它算一个包，找不到的子模块按 ModuleNotFoundError 报
+    monkeypatch.setitem(sys.modules, name, pkg)
+    if api_source is not None:
+        api = types.ModuleType(name + ".api")
+        exec(api_source, api.__dict__)
+        monkeypatch.setitem(sys.modules, name + ".api", api)
+
+
+def _deps(**over) -> registry.Deps:
+    base = dict(app=FastAPI(), settings=None, store=None, ctx=None, profiles=None, brain=None, chat=None)
+    base.update(over)
+    return registry.Deps(**base)
+
+
+GOOD = """
+def register(deps):
+    @deps.app.get("/api/good/ping")
+    def ping():
+        return {"pong": True}
+    return {"features": ["good"], "tools": [{"name": "good_ping", "title": "ping", "description": "", "effects": ["read"],
+                                              "input_schema": {"type": "object"}, "handler": lambda args: {"pong": True}}]}
+"""
+
+
+def test_one_bad_module_does_not_break_the_rest(monkeypatch):
+    _package(monkeypatch, "fake_good", GOOD)
+    _package(monkeypatch, "fake_boom", "def register(deps):\n    raise RuntimeError('库打不开')\n")
+    _package(monkeypatch, "fake_todo", None)
+    _package(monkeypatch, "fake_noreg", "x = 1\n")
+    deps = _deps()
+    reg = registry.register_all(deps, [("good", "好的", "fake_good"), ("boom", "坏的", "fake_boom"),
+                                       ("todo", "没做的", "fake_todo"), ("noreg", "没写 register", "fake_noreg")])
+    by_id = {m["id"]: m for m in reg.public()}
+    assert by_id["good"] == {"id": "good", "name": "好的", "present": True, "ok": True, "error": "",
+                             "features": ["good"], "tools": ["good_ping"]}
+    assert by_id["boom"]["present"] and not by_id["boom"]["ok"] and "库打不开" in by_id["boom"]["error"]
+    assert by_id["todo"] == {"id": "todo", "name": "没做的", "present": False, "ok": False, "error": "",
+                             "features": [], "tools": []}
+    assert not by_id["noreg"]["ok"] and "register" in by_id["noreg"]["error"]
+    assert reg.features() == ["good"]
+    assert [t["name"] for t in reg.tools()] == ["good_ping"]
+    assert deps.registry is reg
+
+    client = TestClient(deps.app)
+    assert client.get("/api/good/ping").json() == {"pong": True}
+    view = client.get("/api/modules").json()
+    assert [m["id"] for m in view["modules"]] == ["good", "boom", "todo", "noreg"]
+    assert view["jobs"] == []
+
+
+def test_import_error_is_reported_not_raised(monkeypatch):
+    pkg = types.ModuleType("fake_broken")
+    pkg.__path__ = []
+    monkeypatch.setitem(sys.modules, "fake_broken", pkg)
+
+    real_import = registry.importlib.import_module
+
+    def fake_import(name, *a, **k):
+        if name == "fake_broken.api":
+            raise SyntaxError("写了一半")
+        if name == "fake_dep.api":
+            raise ModuleNotFoundError("No module named 'some_missing_lib'", name="some_missing_lib")
+        return real_import(name, *a, **k)
+
+    monkeypatch.setattr(registry.importlib, "import_module", fake_import)
+    reg = registry.register_all(_deps(), [("broken", "写坏的", "fake_broken"), ("dep", "缺依赖的", "fake_dep")])
+    broken, dep = reg.states
+    assert broken.present and not broken.ok and "SyntaxError" in broken.error
+    assert dep.present and not dep.ok and "some_missing_lib" in dep.error       # 缺的是别的库，算故障，不算"还没做"
+
+
+def test_events_and_scheduler():
+    bus = registry.EventBus()
+    got = []
+    bus.subscribe("chart.alert_fired", got.append)
+    bus.subscribe("chart.alert_fired", lambda payload: 1 / 0)          # 听的一方出错不影响别人
+    assert bus.publish("chart.alert_fired", {"symbol": "600000.SH"}) == 1
+    assert bus.publish("nobody.listens") == 0
+    assert got == [{"symbol": "600000.SH"}]
+
+    sched = registry.Scheduler()
+    ran = []
+    sched.every(60, lambda: ran.append("a"), "a")
+    sched.every(5, lambda: 1 / 0, "bad")
+    assert sched.run_due(now=0) == []                                   # 还没到点
+    import time
+    assert sorted(sched.run_due(now=time.monotonic() + 61)) == ["a", "bad"]
+    assert ran == ["a"]
+    assert sched.jobs() == [{"name": "a", "seconds": 60.0}, {"name": "bad", "seconds": 5.0}]
+    with pytest.raises(ValueError):
+        sched.every(0.5, lambda: None, "too-fast")
+
+
+def test_scheduler_only_runs_when_live(monkeypatch):
+    started = []
+    monkeypatch.setattr(registry.Scheduler, "start", lambda self: started.append(True))
+    registry.register_all(_deps(), [])
+    assert started == []
+    registry.register_all(_deps(live=True), [])
+    assert started == [True]
+
+
+def test_close_is_called_on_shutdown(monkeypatch):
+    _package(monkeypatch, "fake_close", "closed = []\ndef register(deps):\n    return {'close': lambda: closed.append(1)}\n")
+    deps = _deps()
+    registry.register_all(deps, [("c", "要收尾的", "fake_close")])
+    with TestClient(deps.app):
+        pass
+    assert sys.modules["fake_close.api"].closed == [1]
+
+
+def test_every_registered_module_starts(tmp_path):
+    """登记在 MODULES 里、包里已经有 api.py 的模块，在真实的应用里都得起得来。哪个模块挂了，这里指名道姓。"""
+    settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+                        environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
+    with TestClient(create_app(settings), base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as client:
+        view = client.get("/api/modules").json()
+        assert [m["id"] for m in view["modules"]] == [mid for mid, _, _ in registry.MODULES]
+        broken = {m["id"]: m["error"] for m in view["modules"] if m["present"] and not m["ok"]}
+        assert broken == {}
+        status = client.get("/api/status").json()
+        assert status["features"][:len(FEATURES)] == FEATURES
+        assert len(status["features"]) == len(set(status["features"]))
+        for m in view["modules"]:
+            for feature in m["features"]:
+                assert feature in status["features"]
+        assert client.get("/api/does-not-exist").status_code == 404

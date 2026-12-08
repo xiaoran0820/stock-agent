@@ -30,6 +30,7 @@ from ..data.http import DataError
 from ..markets import MARKET_NAMES, MARKET_TZ, SymbolError
 from ..store import Store
 from ..tools import ToolContext
+from . import registry
 from .auth import COOKIE, MAX_AGE, Auth
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
@@ -233,7 +234,8 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         if authed:
             out["agent"] = agent_status(settings, profiles)
             out["session_budget_usd"] = settings.session_budget_usd
-            out["features"] = FEATURES          # 页面据此决定显示哪些新功能（iPhone 版搬完之前没有）
+            # 页面据此决定显示哪些新功能（iPhone 版搬完之前没有）；后面几项是各模块自己报的（server/registry.py）
+            out["features"] = FEATURES + [f for f in modules.features() if f not in FEATURES]
         return out
 
     @app.post("/api/login")
@@ -510,6 +512,11 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
             raise HTTPException(404, "对话不存在")
         return StreamingResponse(chat.stream(cid[:40], after), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    # 各功能模块在自己的包里挂路由（server/<模块>/api.py），要赶在下面这条兜底路由之前装上
+    modules = registry.register_all(registry.Deps(app=app, settings=settings, store=store, ctx=ctx, profiles=profiles,
+                                                  brain=brain, chat=chat, live=warm))
+    app.state.modules = modules
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
     def api_not_found(rest: str):

@@ -1,0 +1,250 @@
+"""模块注册表：功能模块各自在自己的包里挂路由，这里统一装到应用上。
+
+为什么有这一层（2026-12-08，终端版改造）：
+- 几个模块同时在写，各自只动自己的包，不用都去改 `server/app.py`；
+- 一个模块起不来（导入报错、注册报错）不拖累别的：原因记下来，`GET /api/modules` 看得到，
+  页面在那个模块的入口上标出来。这个做法取自 TalyxTerminal（Apache-2.0）的
+  "模块的健康状况由平台显示"，没有用它的代码，出处见 `docs/REUSE_LOG.md`。
+
+怎么加一个模块：
+1. 在 `MODULES` 里加一行 `(id, 名字, 包路径)`；
+2. 包里放 `api.py`，里面有 `register(deps)`：
+   - 用 `deps.app` 挂路由，路径一律 `/api/<id>/…`。登录检查、安全响应头由应用的全局中间件管，不用自己做；
+   - 自己的数据存在 `deps.settings.data_dir` 下自己的文件里（比如 `<id>.db`），不改 `stockagent/store.py`；
+   - 可以返回一个 dict，三个键都可省：
+       `features`  加进 `/api/status` 的 features，页面据此显示入口；
+       `tools`     给工具目录（`server/agent_api`）的工具，一项一个 dict：
+                   `name`、`title`、`description`、`effects`（`read` / `write` / `delete` / `external` 里的几个）、
+                   `input_schema`（JSON Schema）、`handler`（`callable(args: dict) -> 能转成 JSON 的东西`）；
+       `close`     应用关闭时调用的函数。
+3. 包里还没有 `api.py` 的模块算"还没做"，不算故障。
+
+模块之间不互相 import，要打招呼走这里的两样东西：
+- `deps.events`：`publish(topic, payload)` / `subscribe(topic, fn)`。同步调用，处理函数出错只记日志，不影响发布的一方。
+  话题名用 `<模块 id>.<事件>`，比如 `chart.alert_fired`。
+- `deps.scheduler`：`every(seconds, fn, name)` 登记一件定时做的事。只有真正启动服务时（`deps.live`）才跑，
+  测试里不跑——测试直接调那个函数。定时任务里取行情要自己照顾限流（见 CLAUDE.md 数据源那一条）。
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+# (id, 名字, 包路径)。顺序就是 /api/modules 里的顺序。
+MODULES: list[tuple[str, str, str]] = [
+    ("pa", "价格行为", "stockagent.server.pa"),
+    ("agent_api", "工具接口", "stockagent.server.agent_api"),
+    ("market", "行情", "stockagent.server.market"),
+    ("chart", "图表", "stockagent.server.chart"),
+    ("research", "量化研究", "stockagent.server.research"),
+    ("agent", "助手", "stockagent.server.agent"),
+    ("workspace", "工作区", "stockagent.server.workspace"),
+]
+
+
+class EventBus:
+    """进程内的事件：发布的一方不用知道谁在听。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subs: dict[str, list[Callable[[dict], Any]]] = {}
+
+    def subscribe(self, topic: str, fn: Callable[[dict], Any]) -> None:
+        with self._lock:
+            self._subs.setdefault(topic, []).append(fn)
+
+    def publish(self, topic: str, payload: dict | None = None) -> int:
+        """返回成功处理的个数。处理函数抛的异常只记日志。"""
+        with self._lock:
+            subs = list(self._subs.get(topic, ()))
+        done = 0
+        for fn in subs:
+            try:
+                fn(dict(payload or {}))
+                done += 1
+            except Exception:                                   # noqa: BLE001 —— 听的一方出错不该连累发布的一方
+                log.exception("事件 %s 的处理函数出错", topic)
+        return done
+
+
+@dataclass
+class _Job:
+    name: str
+    seconds: float
+    fn: Callable[[], Any]
+    due: float = 0.0
+
+
+class Scheduler:
+    """一个后台线程，按间隔依次跑登记的事。出错只记日志，下一轮照常。"""
+
+    TICK = 1.0          # 多久看一次有没有到点的
+
+    def __init__(self) -> None:
+        self._jobs: list[_Job] = []
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def every(self, seconds: float, fn: Callable[[], Any], name: str) -> None:
+        if seconds < 1:
+            raise ValueError("定时间隔不能小于 1 秒")
+        with self._lock:
+            self._jobs.append(_Job(name, float(seconds), fn, time.monotonic() + float(seconds)))
+
+    def jobs(self) -> list[dict]:
+        with self._lock:
+            return [{"name": j.name, "seconds": j.seconds} for j in self._jobs]
+
+    def run_due(self, now: float | None = None) -> list[str]:
+        """跑一遍到点的，返回跑了哪些。后台线程用它，测试也可以直接调。"""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            due = [j for j in self._jobs if j.due <= now]
+        ran = []
+        for job in due:
+            try:
+                job.fn()
+            except Exception:                                   # noqa: BLE001
+                log.exception("定时任务 %s 出错", job.name)
+            job.due = time.monotonic() + job.seconds
+            ran.append(job.name)
+        return ran
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._loop, name="module-scheduler", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not self._stop.wait(self.TICK):
+            self.run_due()
+
+
+@dataclass
+class Deps:
+    """交给每个模块的东西。类型见 `server/app.py` 的 `create_app`。"""
+    app: Any                    # FastAPI
+    settings: Any               # config.Settings
+    store: Any                  # store.Store（原有的库：自选股、对话、回测记录、选股记录）
+    ctx: Any                    # tools.ToolContext
+    profiles: Any               # aiprofile.ProfileStore
+    brain: Any                  # brain.Brain
+    chat: Any                   # chat.ChatService
+    live: bool = False          # 真正启动服务时为 True；测试里是 False
+    events: EventBus = field(default_factory=EventBus)
+    scheduler: Scheduler = field(default_factory=Scheduler)
+    registry: "Registry | None" = None      # 装好以后填上，模块可以在处理请求时看别的模块（比如工具目录要汇总各模块的工具）
+
+
+@dataclass
+class ModuleState:
+    id: str
+    name: str
+    package: str
+    present: bool = False       # 包里有没有 api.py
+    ok: bool = False
+    error: str = ""             # 起不来的原因，一句话；完整的堆栈在日志里
+    features: list[str] = field(default_factory=list)
+    tools: list[dict] = field(default_factory=list)
+    close: Callable[[], Any] | None = None
+
+    def public(self) -> dict:
+        return {"id": self.id, "name": self.name, "present": self.present, "ok": self.ok,
+                "error": self.error, "features": list(self.features), "tools": [t.get("name") for t in self.tools]}
+
+
+class Registry:
+    def __init__(self, states: list[ModuleState]) -> None:
+        self.states = states
+
+    def features(self) -> list[str]:
+        out: list[str] = []
+        for s in self.states:
+            for f in s.features:
+                if s.ok and f not in out:
+                    out.append(f)
+        return out
+
+    def tools(self) -> list[dict]:
+        return [t for s in self.states if s.ok for t in s.tools]
+
+    def get(self, module_id: str) -> ModuleState | None:
+        return next((s for s in self.states if s.id == module_id), None)
+
+    def public(self) -> list[dict]:
+        return [s.public() for s in self.states]
+
+    def close(self) -> None:
+        for s in self.states:
+            if s.close is not None:
+                try:
+                    s.close()
+                except Exception:                               # noqa: BLE001
+                    log.exception("模块 %s 关闭时出错", s.id)
+
+
+def _load(state: ModuleState, deps: Deps) -> None:
+    target = state.package + ".api"
+    try:
+        mod = importlib.import_module(target)
+    except ModuleNotFoundError as exc:
+        if exc.name in (target, state.package):                 # 还没做，不算故障
+            return
+        state.present, state.error = True, f"缺少依赖：{exc.name}"
+        log.exception("模块 %s 导入失败", state.id)
+        return
+    except Exception as exc:                                    # noqa: BLE001
+        state.present, state.error = True, f"导入出错：{type(exc).__name__}: {exc}"[:300]
+        log.exception("模块 %s 导入失败", state.id)
+        return
+    state.present = True
+    register = getattr(mod, "register", None)
+    if not callable(register):
+        state.error = "api.py 里没有 register(deps)"
+        return
+    try:
+        result = register(deps) or {}
+        state.features = [str(f) for f in result.get("features", [])]
+        state.tools = [dict(t) for t in result.get("tools", [])]
+        state.close = result.get("close")
+        state.ok = True
+    except Exception as exc:                                    # noqa: BLE001
+        state.error = f"启动出错：{type(exc).__name__}: {exc}"[:300]
+        log.exception("模块 %s 启动失败", state.id)
+
+
+def register_all(deps: Deps, modules: list[tuple[str, str, str]] | None = None) -> Registry:
+    """把 `MODULES` 里的模块逐个装上，再挂 `GET /api/modules`。要在应用的"接口不存在"兜底路由之前调用。"""
+    states = [ModuleState(mid, name, package) for mid, name, package in (MODULES if modules is None else modules)]
+    registry = Registry(states)
+    deps.registry = registry
+    for state in states:
+        _load(state, deps)
+
+    @deps.app.get("/api/modules")
+    def modules_view():
+        return {"modules": registry.public(), "jobs": deps.scheduler.jobs()}
+
+    def _shutdown() -> None:
+        deps.scheduler.stop()
+        registry.close()
+
+    # 新旧两种 Starlette（1.x 和旧依赖组合里的 0.50）都认路由器上的这张表；add_event_handler 在 1.x 里已经没有了
+    hooks = getattr(deps.app.router, "on_shutdown", None)
+    if isinstance(hooks, list):
+        hooks.append(_shutdown)
+    if deps.live:
+        deps.scheduler.start()
+    return registry
