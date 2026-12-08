@@ -86,6 +86,13 @@ const ICONS = {
   plug: "M9 3.5v4M15 3.5v4M7 7.5h10v3.5a5 5 0 0 1-10 0zM12 16v4.5",
   more: "M6 12h.01M12 12h.01M18 12h.01",
   chart: "M7 4v3M7 14v5M5.5 7h3v7h-3zM11 18.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M18 9.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M13.4 17.3l5.2-6.6",   // 图表工作台：一根 K 线和一条画的线
+  // 2026-12-09 工作区（面板拼接）加的，同上
+  maximize: "M4.5 9V4.5H9M15 4.5h4.5V9M19.5 15v4.5H15M9 19.5H4.5V15",       // 四个角往外
+  restore: "M9 4.5V9H4.5M15 4.5V9h4.5M19.5 15H15v4.5M9 19.5V15H4.5",        // 四个角往里
+  "split-right": "M4 5h16v14H4zM12 5v14",
+  "split-down": "M4 5h16v14H4zM4 12h16",
+  pencil: "M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18z",
+  save: "M5 5h11l3 3v11H5zM8.5 5v4h6V5M8 19v-5h8v5",
 };
 
 export function icon(name, extra = {}) {
@@ -456,14 +463,36 @@ export function tabRow(options, value, onChange, label) {
 let menuOpen = null;            // { el, anchor, close }
 
 /** 下拉菜单（样式见 app.css「下拉菜单」）：开在 anchor 下面（放不下就放上面），左右不出屏幕。
- *  items：[{ label, icon, current, onClick }]。点一项、点外面、按 Esc、滚动都会收起；焦点进第一项，收起时还给 anchor。 */
+ *  items 的每一项（假值跳过）：
+ *    { label, icon, current, hint, onClick }   hint 是右边灰色的快捷键说明
+ *    { ..., disabled: true, why }              做不了的：变灰但还能用键盘走到，鼠标放上去、点一下都说为什么（不留死胡同）
+ *    { ..., confirm: "再点一下删除" }          回不了头的：第一下只把字换成这句、菜单不收，3 秒内再点一下才做
+ *    { separator: true }                       分隔线
+ *  点一项、点外面、按 Esc 都会收起；焦点进第一个能用的项，收起时还给 anchor。 */
 export function openMenu(anchor, items, label = "菜单") {
   if (menuOpen && menuOpen.anchor === anchor) { menuOpen.close(); return null; }
   if (menuOpen) menuOpen.close();
-  const el = h("div", { class: "menu", role: "menu", "aria-label": label },
-    ...items.map((it) => h("button", { class: "menu-item", type: "button", role: "menuitem",
-      "aria-current": it.current ? "page" : null,
-      onClick: () => { close(false); it.onClick(); } }, it.icon ? icon(it.icon) : null, h("span", {}, it.label))));
+  const itemEl = (it) => {
+    if (it.separator) return h("div", { class: "menu-sep", role: "separator" });
+    const text = h("span", { class: "menu-label" }, it.label);
+    const btn = h("button", { class: "menu-item", type: "button", role: "menuitem",
+      "aria-current": it.current ? "page" : null, "aria-disabled": it.disabled ? "true" : null,
+      title: it.disabled && it.why ? it.why : null },
+    it.icon ? icon(it.icon) : null, text, it.hint ? h("kbd", { class: "menu-hint" }, it.hint) : null);
+    btn.addEventListener("click", () => {
+      if (it.disabled) { if (it.why) toast(it.why); return; }
+      if (it.confirm && btn.dataset.armed !== "true") {
+        btn.dataset.armed = "true";
+        text.textContent = it.confirm;
+        setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; text.textContent = it.label; } }, 3000);
+        return;
+      }
+      close(false);
+      it.onClick();
+    });
+    return btn;
+  };
+  const el = h("div", { class: "menu", role: "menu", "aria-label": label }, ...items.filter(Boolean).map(itemEl));
   const close = (focusBack = true) => {
     if (!menuOpen || menuOpen.el !== el) return;
     menuOpen = null;
@@ -482,6 +511,8 @@ export function openMenu(anchor, items, label = "菜单") {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === "ArrowDown") { e.preventDefault(); list[(i + 1) % list.length].focus(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    else if (e.key === "Home") { e.preventDefault(); list[0].focus(); }
+    else if (e.key === "End") { e.preventDefault(); list[list.length - 1].focus(); }
     else if (e.key === "Tab") close(false);
   };
   document.body.append(el);
@@ -496,7 +527,7 @@ export function openMenu(anchor, items, label = "菜单") {
   document.addEventListener("pointerdown", outside, true);
   document.addEventListener("keydown", onKey, true);
   window.addEventListener("resize", onResize);
-  el.querySelector(".menu-item")?.focus({ preventScroll: true });
+  (el.querySelector(".menu-item:not([aria-disabled])") || el.querySelector(".menu-item"))?.focus({ preventScroll: true });
   return close;
 }
 

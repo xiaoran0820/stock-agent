@@ -519,6 +519,16 @@ details[open]::details-content { block-size: auto; }
 .menu-item[aria-current="page"] { background: var(--ember-select); box-shadow: inset 2px 0 0 var(--ember); }
 @media (hover: hover) { .menu-item:hover { background: var(--w-07); } }
 .menu-item:focus-visible { outline-offset: -2px; }
+.menu-label { flex: 1; min-width: 0; }
+/* 快捷键说明：和 macOS 菜单一样是右边的灰字，不套 kbd 的框 */
+.menu-hint { height: auto; min-width: 0; margin-left: var(--sp-3); padding: 0; border: 0; color: var(--text-3); font: inherit; font-size: var(--fs-xs); }
+/* 做不了的项：变灰、悬停不亮底（还能用键盘走到，鼠标提示和点一下的提示说为什么） */
+.menu-item[aria-disabled="true"] { color: var(--text-3); cursor: default; }
+@media (hover: hover) { .menu-item[aria-disabled="true"]:hover { background: none; } }
+.menu-item[data-armed="true"] { color: var(--ember-text); background: var(--ember-14); }   /* 「再点一下删除」，同选股记录的删除按钮 */
+.menu-item[data-armed="true"] svg { color: currentColor; }
+/* 分隔线：左右和项的文字对齐（内缩 8），上下各 4 */
+.menu-sep { height: 1px; margin: var(--sp-1) var(--sp-2); background: var(--line-2); }
 .gear .dot { top: 4px; right: 4px; }
 
 /* 助手面板（宽屏常驻右侧）：宽度可拖，分隔线是 1px 细线，拖动的手柄只在悬停、拖动时亮（它的 .tx-split-divider） */

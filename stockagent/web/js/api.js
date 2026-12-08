@@ -1,9 +1,10 @@
 // 后端接口封装。写操作都带自定义请求头（后端据此拒绝跨站伪造的请求）。
 
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, data = null) {
     super(message);
     this.status = status;
+    this.data = data;           // 出错时后端回的整个 JSON（比如工作区 409 时带着别处存的那份 current）
   }
 }
 
@@ -32,7 +33,7 @@ export async function request(method, path, body) {
     if (resp.status === 401 && path !== "/api/login") window.dispatchEvent(new Event("auth-required"));
     let message = data && data.error;
     if (!message && data && Array.isArray(data.detail)) message = "输入的内容不符合要求";
-    throw new ApiError(message || `请求失败（${resp.status}）`, resp.status);
+    throw new ApiError(message || `请求失败（${resp.status}）`, resp.status, data);
   }
   return data;
 }
