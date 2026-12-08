@@ -3,7 +3,7 @@
 方案在 `docs/terminal-plan.md` 8.7、8.9。这份是 tx-runtime 会话的记录：**先定下来的接口**（第 1~8 节，别的会话照着接）、
 参考了 Talyx 的什么（第 10 节）、做了什么、怎么验的、没做到和没验到的（第 11 节）。
 
-> 状态（随做随改）：工作进程、安全开关、给别的模块的 Python 接口、笔记本的后端（文件、内核、接口、助手的工具）能用了（第 11 节）；页面、装包、Colab、装模块在写。
+> 状态（随做随改）：工作进程、安全开关、给别的模块的 Python 接口、笔记本（后端和页面）、导出到 Colab 和导回、装包、从文件装模块都做完了；做了什么、怎么验的、没验到什么在第 11 节，别的会话怎么接在第 9 节。
 
 ## 0. 一句话
 
@@ -56,6 +56,7 @@ rt = getattr(deps.app.state, "runtime", None)      # None = 运行环境模块�
 | `rt.check(request)` | 网页请求的门槛（第 1 节），不通过抛 `gate.Denied`（`HTTPException` 403 的子类，`detail` 是给人看的中文，`code` 见第 1 节） |
 | `rt.run(code, inputs=None, *, returns=("result",), timeout=30, label="")` | 一次性跑一段代码，返回 `RunResult`（下面） |
 | `rt.session(label="", *, preload_q=False)` | 保留变量的会话，返回 `Session`；用完 `close()`，或者 `with rt.session() as s:` |
+| `rt.gate.allow_remote` | 用户开没开"允许别的设备使用"（只读；改要走 `POST /api/runtime/settings`，只能在本机改） |
 | `rt.Problem` | 平台的问题（开关没开、起不了工作进程、会话已经关了、inputs 传不过去）的异常类，`str(exc)` 是给人看的中文。路由里没接住时，运行环境挂的处理函数把它变成 409 `{"error": …}` |
 
 `rt.run` 的参数：
@@ -272,6 +273,8 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
   关掉时全部卸下（接口没了），打开时启用着的装回来；**服务重启后开关开着，就按依赖的先后自动装回来**。`requires` 里写自带的
   `runtime` 也认（模块是在它注册的过程中装的）。
 - 页面上写明："这不是安全沙箱，只安装你信任的模块"（`modules.WARNING`，`GET /modules` 也返回这句）。
+- 运行环境排在 `server/registry.py` 的 `MODULES` 最后：启动时装回模块那一刻，自带模块的接口都已经挂上，查"id 撞没撞已有接口"
+  才是全的（自带模块的 id 不管注册没注册都在 `registry.states` 里）。挪动 `MODULES` 的顺序时记着这一条。
 
 ### 7.3 示例模块
 
@@ -328,7 +331,7 @@ q_problem, python, running, queued, outputs: {格子: {run, outputs, count, stat
 
 ## 9. 给 tx-chart、tx-quant、tx-agent 的接入说明
 
-（接口实现后补全示例和注意事项，见第 2 节；做完会给三个会话各发一句。）
+接口见第 1、2 节（门槛、`app.state.runtime`）。下面 9.1 是 Colab 的底座，9.2~9.4 是三个会话各自要知道的。
 
 运行环境自己也往工具目录（`register` 返回的 `tools`）里放几样，给助手和外部 AI 用：`runtime_run_python`（一次性跑一段代码，
 `effects` 是 `code`、`write`、`delete`、`external`——跑代码什么都可能做；`code` 是方案 8.10 的标签，助手据此每次先问）、笔记本的列出 / 读 / 改一格 / 跑一格。开关关着时都返回"运行环境没有打开"。
@@ -403,6 +406,42 @@ rt.colab.on_import("rl_tune", handler)    # handler(Imported) -> {"text": "记�
 HTTP（都在 `/api/runtime/` 下，过门槛）：`GET notebooks/{id}/colab`（导出前看：几格、用没用 q、像密钥的提醒、可选的数据文件）、
 `POST notebooks/{id}/colab {files: [...]}`（这两个要运行环境开着）、`GET colab`（全部导出的任务）、`GET colab/{job_id}`、
 `GET colab/{job_id}/files/{name}`、`DELETE colab/{job_id}`、`POST colab/import`。
+
+### 9.2 tx-chart：Python 指标
+
+已经接上了（`server/chart/api.py` 的 `python_gate`、`py_run`），和第 2 节一致：请求里有 Python 指标先 `rt.check(request)`，
+跑之前看 `rt.why_not()`，再 `rt.run(code, {"bars", "params"}, returns=("result", "style", "colors"), timeout=30, label="chart.indicator")`。
+
+- 一次性运行每次是一个新进程（有预热好的备用进程，几十毫秒；`bars` 越长传得越久）：一张图上几条 Python 指标就是几次。
+  以后警报也用 Python 指标的话，按 K 线收盘算一次，别每次行情跳动都跑；后台跑不经过请求、不调 `check`，但开关关着时
+  `rt.run` 照样拒绝，警报里写清原因（`rt.why_not()`）。
+- 用户在「装包」里装的包，一次性运行里直接 import 得到。指标代码 import 了没装的包时 `res.error["ename"]` 是
+  `ModuleNotFoundError`，可以提示到「运行环境 → 装包」（`#/runtime/packages`）去装。
+- `res.error["text"]` 里的行号是用户代码自己的行号；`res.stdout` 是 print 的内容（最多 1 MB），现在页面上没显示。
+
+### 9.3 tx-quant：Python 因子、策略，笔记本里的 q
+
+已经接上了（`server/research/pycode.py` 用 `rt.session(label)`，每算一次换一个新进程；`research/api.py` 里有代码的接口过
+`rt.check(request)`，Colab 的接口 `need_enabled=False`）。
+
+- 一次传进工作进程的数据最多 256 MB（第 3 节），研究页的 200 MB 上限在这以内。
+- 「装包」装的包：一次性运行和新开的会话都 import 得到；已经开着的会话（笔记本的内核）要重启才看得到，装包页会列出要重启的笔记本。
+  研究页每算一次换新进程，不受影响。
+- 笔记本的内核预先 `import stockagent.server.research.qapi as q`（`rt.session(..., preload_q=True)`）；q 载入失败时内核照样能用，
+  一用 q 才报原因。
+- Colab 见 9.1。
+
+### 9.4 tx-agent：工具、批准、别的设备
+
+- 运行环境给工具目录的工具：`runtime_run_python`、`runtime_notebook_run`（都是 `code`、`write`、`delete`、`external`；
+  前者参数里有 `code`，后者带 `code_for(args) -> str`，返回那一格存下来的源码）、`runtime_notebook_edit`（`write`）、
+  `runtime_notebooks`、`runtime_notebook_read`、`runtime_packages`、`runtime_modules`（只读）。开关关着时都回"运行环境没有打开"。
+  装包、装模块不给工具。
+- 装上的模块的工具：名字以 `<模块 id>_` 开头；`registry.states` 里那个模块的 `builtin` 是 `False`（`agent_api/catalog.py` 的
+  `entries` 现在给的 `source` 是 `module:<id>`，和自带模块的分不出来）。它们的 `effects` 是模块自己报的，运行环境只查了
+  "不为空"，核对不了真假——模块的代码本来就在软件的进程里跑，装上就等于信了它。要不要给这类工具另标来源、或者一律先问，
+  由你定。停用、重新加载、卸载以后，它的工具从 `registry.tools()` 里没了或者换成新的：工具目录每一轮现取就不会用到旧的。
+- "允许别的设备使用"：`app.state.runtime.gate.allow_remote`（第 2 节，只读）。你现在就是这么用的，这个名字不改。
 
 ## 10. 参考了 Talyx 的什么
 
