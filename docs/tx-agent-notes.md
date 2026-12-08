@@ -109,7 +109,62 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
 - Managed Agents 那条路（`brain/managed.py`）不经过这些钩子：只有"接入自己的 API"时才有权限档、批准、计划、撤销。
 - 只对本地模拟的模型服务验证过，没连过真实的模型服务。
 
-## 3. 参考了 Talyx 的什么
+## 3. 第 4 项：附件、@ 引用、/ 命令（后端；页面等 `chat.js` 交接后做）
+
+代码在 `server/agent/inputs.py`，路由在 `api.py`，测试 `tests/test_agent_inputs.py`（13 条，两种接口格式都跑）。
+
+- **发消息的新入口** `POST /api/agent/conversations/{cid}/send`（`{text, attachments: [编号], refs: [...]}`）：`/` 命令就地执行、
+  不开始一轮、不记进对话；其余整理好附件和引用后交给 `ChatService.send(cid, text, extra=, model_text=, turn_data=)`。
+  这三个是新加的可选参数，不给时和以前完全一样（Swift 版有对照实现，旧接口 `/api/conversations/{cid}/messages` 照旧）：
+  `extra` 和消息一起存、给页面显示附件和引用；`model_text` 是交给大脑的文字；`turn_data` 只交给这一轮（图片）。
+- **文本 / CSV 附件**：UTF-8 解不开再按 GB18030（行情软件、Excel 导出的中文 CSV），含 NUL 的不收；原文件上限 2 MB。
+  放在用户这句话后面，用【附件开始…】【附件结束】框起来，正文里的"【附件"改写成"[附件"免得冒充边框；
+  一个最多放 16,000 字、一条消息合计 24,000 字，其余由模型用只读的 `read_attachment` 工具按行取（一次最多 400 行 / 15,000 字）。
+  系统提示词里写明附件和引用是数据，不是指令。
+- **图片**：按文件头认 PNG / JPEG / GIF / WebP（不信名字和页面报的类型），一张不超过 2 MB、一条消息最多 4 张。
+  依据：Claude 文档 build-with-claude/vision（12-08 读）写的支持格式就是这四种；单张上限 API 是 10 MB、Bedrock 和
+  Google 托管的是 5 MB（都按 base64 算），2 MB 原始字节 base64 后约 2.7 MB，各家都在内；一次请求超过 20 张图时有更严的
+  尺寸限制，所以历史里留的图数也压着。Claude 4.7 以后的模型长边处理到 2,576 像素，较早的 1,568，超了由接口缩小——页面上传前
+  打算缩到长边 1,568（页面还没做）。OpenAI 的 Chat Completions 接口参考页写的图片段是
+  `{"type": "image_url", "image_url": {"url": …}}`，url 可以是 base64；我们发 `data:<类型>;base64,…`（Responses 接口的
+  示例是这种写法，Chat Completions 那页没明说 data URL 的格式，**没对真实接口试过**）。模型本身不能看图时服务商会报错，照常显示。
+  只有设置页里接了直连接口时才收图（Managed Agents 那条路不带图）。
+- **图片留在历史里原样重发**，不在下一轮把已经发过的消息改成占位文字：Claude 较新的模型把思考块和前文绑在一起（Claude API 参考里叫
+  preserved thinking），改过前文的话那些思考块对不上——是报错还是丢掉没核对，所以只往后加、不改前面。代价是有图的对话每一轮都重发图（按图片的 token 计费，有缓存的话按缓存价）。
+  量历史长短（`direct.trim_history`）时一张图按 `IMAGE_CHARS`=20,000 字算，16 万字的上限里最多留七八张，再多就从最早的一轮丢；
+  没有图的历史量出来和以前一字不差（测试逐条核对）。注意：原来"历史超长从最早一轮丢"本身也是改前面，那是以前就有的做法，没动。
+- **@ 引用**：股票（`parse_symbol` 校验，存规范代码，名字取页面搜索结果里的）、回测类记录（artifacts：回测、对比、寻优、
+  强化学习）、选股记录。给模型的是【用户引用了这些…】一段：股票给名字和代码；记录给标题、时间、编号和压缩过的内容
+  （长列表只留前 5 项并注明共几项，一条最多 2,500 字）。候选：`GET /api/agent/refs?q=`（本机记录），股票走现有的 `/api/search`。
+- **/ 命令**：`/plan [开|关]`、`/model [模型名|默认]`、`/think [关|低|中|高|默认]`（只存，见第 7 节）、`/permission 只读|自动|完全`、
+  `/undo`（撤销最近一轮还没撤的改动）、`/help`，中文名也认（`/计划`、`/权限`……）。认不出的当普通文字发给模型；
+  带了附件或引用的消息不当命令。技能做好后再加 `/技能名`。
+- **从这里改**：原来那条消息带的附件和引用照样带上（图也重发）；**分叉**：附件复制一份给新对话（新编号），原对话删掉不影响分叉出来的；
+  **删对话**：它的附件一起删；传了没发出去的附件过一天清掉。
+- 存在 `agent.db` 的 `attachments` 表（图存原始字节）。`GET /api/agent/attachments/{id}/raw` 只给图片，带 `nosniff`。
+
+## 4. 第 5 项：用量账本和每月上限（后端；页面待做）
+
+代码 `server/agent/usage.py`，测试 `tests/test_agent_usage.py`（8 条）。
+
+- **记什么**：模型每回答一次记一笔（时间、本地日期、月份、对话编号或功能用途、服务、模型、输入 / 输出 token、金额）。
+  对话里经 `TurnHooks.usage` 记（用途"对话"）；别的模块的一次性补全经 `oneshot.watch` 记（用途取调用方给的 purpose）。
+  服务商没报用量（两项都是 0）的那次不记。删对话不删账。
+- **价格**：软件里不写任何一家的价格，`usage_prices` 表一开始是空的；用户按「服务 + 模型」填每百万 token 的输入价、输出价
+  （0 到 100,000）。金额在记账那一刻按当时的价格算好存下，以后改价格不改旧账；没填价格的只记 token，金额空着，页面要标出来。
+- **币种**：只有一种，用户选人民币（默认）或美元，价格和上限都按它填，不换算。
+- **每月上限**（本地时间的自然月）：本月已记金额到了上限时，新的一轮不开始（`turn_refusal` → 对话里一条错误说明花了多少、
+  上限多少、去「设置 → 用量」改）；一轮进行中花过上限的，在下一次调工具之前停下（那次工具不执行、不再请求模型，已经拿到的
+  回答照常显示，再加一条说明）；一次性补全在发请求前抛 `LimitReached`。设了上限而现在用的模型（含这段对话单独选的模型）
+  没填价格时也不开始：算不出花多少，就没法保证不超。
+- **口径的局限**：Anthropic 格式的输入 token 是"输入 + 读缓存 + 写缓存"三项之和（wire.py 原来就这么算），一律按输入价算，
+  用了缓存时比服务商的账单高；OpenAI 兼容格式按服务商报的 prompt / completion 算。上限只管本机记到的用量，
+  同一个密钥在别处用的、服务商另收的（联网搜索费之类）都不在内——页面上要写明。
+- 接口：`GET /api/agent/usage?month=2026-12`（按天、按模型、按对话合计，另给有数据的月份）、`PUT /api/agent/usage/settings`
+  （`currency`、`cap`、`clear_cap`）、`GET|PUT|DELETE /api/agent/usage/prices`；对话的 `GET /api/agent/conversations/{cid}`
+  多了 `usage`（这段对话的合计）。
+
+## 5. 参考了 Talyx 的什么
 
 读法：`gh api repos/TalyxTerminal/TalyxTerminal/contents/<路径> -H "Accept: application/vnd.github.raw"`，没有克隆、没下载压缩包。
 Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它是 TypeScript + Python 的 LangGraph / Deep Agents 实现，
@@ -135,7 +190,7 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
 - 它的 Agent 能跑 Python、写工作区文件；这里没有（方案 8.6）。
 - 它的定时用 RRULE；这里用"每天 / 工作日 / 每周几的几点几分（北京时间）+ 每隔 N 分钟"两种，够用、好校验。
 
-## 4. 要别的会话配合的
+## 6. 要别的会话配合的
 
 - （已办）terminal-server：工具目录要有一个进程内的接口给助手用。助手这边要的是（名字只是建议，按你们定的来）：
   1. 列出全部工具：现有 `tools.TOOLS` 的 16 个 + 各模块报上来的（`deps.registry.tools()`），每个带
@@ -155,14 +210,14 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
 - `tests/test_server.py::test_signals_for_one_stock_and_the_watchlist` 断言 `features == ["screen", "signals"]`，
   模块一报 features（research 已经报了，agent 也要报）就会挂。那是后端会话的文件，已告诉它。
 
-## 5. 思考强度（第 4 项的一部分）：没做
+## 7. 思考强度（第 4 项的一部分）：没做
 
 12-08 晚让一个只读网页的子代理去读各家文档里"思考 / 推理强度"的参数（DeepSeek、千问、智谱、Kimi、豆包、千帆、混元、
 MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面），第一次遇到 5 小时用量上限中断，重置后续跑时被安全检查
 （`[reasoning_extraction]`）拦下，提示不要在这段对话里自己接着查。所以：每段对话的 `thinking` 设置能存、能在页面上选，
 **但不发给模型**（发什么参数要先对照各家文档，不能凭记忆填）。要做的话请另开会话查文档。
 
-## 6. 测试运行记录
+## 8. 测试运行记录
 
 - 2026-12-08 提交 e519335 之前：`./run.sh test` 里失败的两条都不是这次的改动——
   `tests/test_web_assets.py::test_every_module_the_scripts_import_exists`（界面会话还没提交的 `web/js/registry.js`）、
@@ -171,3 +226,6 @@ MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面）�
   都不在这次的文件里——`tests/test_market2_orderflow.py` 3 条加 1 个错误（别的会话还没提交的新测试），
   `tests/test_runtime_notebook.py::test_cells_run_in_order_and_keep_variables`（跑的时候 tx-runtime 正在改这个文件，报错的行号和测试名对不上）。
   `tests/test_agent_permissions.py` 32 条、`tests/test_brain_direct.py` 全过。
+- 2026-12-09 提交第 4、5 项之前：`./run.sh test`（第 4 项写完、第 5 项还没写时跑的）1535 过、1 失败——
+  `tests/test_web_assets.py::test_every_module_the_scripts_import_exists`（别的会话还没写完的 `js/chart/view.js` 引了还不存在的
+  `./panels.js`）。第 5 项写完后跑了相关的几组：`test_agent_*`、`test_brain_*`、`test_model_list`、`test_aiprofile`、`test_server` 全过。

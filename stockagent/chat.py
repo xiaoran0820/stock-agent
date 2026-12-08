@@ -142,7 +142,11 @@ class ChatService:
                     "turn": {"active": not turn.done, "seq": turn.seq, "partial": turn.partial}}
 
     # ------------------------------------------------------------ 操作 ----
-    def send(self, cid: str, text: str) -> dict:
+    def send(self, cid: str, text: str, *, extra: dict | None = None, model_text: str | None = None,
+             turn_data: dict | None = None) -> dict:
+        """发一条消息、开始一轮。后三个参数是助手模块用的，不给时和以前完全一样：
+        extra 和这条消息一起存下给页面显示（附件、引用）；model_text 是交给大脑的文字（带上附件内容），默认就是 text；
+        turn_data 只交给这一轮的大脑（比如图片），放在对话 dict 的 turn_data 里，不存。"""
         text = (text or "").strip()
         if not text:
             raise ChatError("消息不能为空")
@@ -163,10 +167,16 @@ class ChatService:
             title = text.replace("\n", " ")[:24]
             self.store.update_conversation(cid, title=title)
             conv["title"] = title
-        msg = self.store.add_message(cid, "user", "text", {"text": text})
+        content = {"text": text}
+        if extra:
+            content.update({k: v for k, v in extra.items() if k != "text"})
+        msg = self.store.add_message(cid, "user", "text", content)
         turn.emit({"type": "message", "message": msg})
         conv = {**conv, "turn_id": msg["id"]}          # 这一轮的编号：助手模块按它记改动、撤销
-        threading.Thread(target=self._run, args=(turn, conv, text), name=f"turn-{cid}", daemon=True).start()
+        if turn_data:
+            conv["turn_data"] = turn_data
+        threading.Thread(target=self._run, args=(turn, conv, model_text or text), name=f"turn-{cid}",
+                         daemon=True).start()
         return {"message": msg, "seq": 0}
 
     def busy(self, cid: str) -> bool:

@@ -24,6 +24,7 @@ from .wire import ToolCall, WireError, make_wire
 MAX_STEPS = 12                 # 一轮里最多向模型发几次请求（每次工具往返算一次）
 TURN_TIMEOUT = 600             # 一轮最长用时（秒）
 MAX_HISTORY_CHARS = 160_000    # 发给模型的历史太长时，从最早的一轮开始丢
+IMAGE_CHARS = 20_000           # 量历史长短时一张图按这么多字算（不按 base64 的长度），所以历史里最多留七八张图
 CARRY_CHARS = 6000             # 文字说明（见模块说明）的长度上限
 NOT_CONNECTED = "还没有接入 AI 模型。请打开「设置」，在「AI 接口」里填写你自己的 API。"
 FIX_IN_SETTINGS = "可以到「设置」的「AI 接口」里检查或更换。"
@@ -75,10 +76,27 @@ def _starts_turn(message: dict) -> bool:
                 and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content))
 
 
+def _weighed(value):
+    """量长短用：图片块（Anthropic 的 image、OpenAI 的 image_url）换成 IMAGE_CHARS 长的占位，其余原样。
+    没有图片时返回原来的对象本身，所以没有图片的历史量出来和以前一字不差。"""
+    if isinstance(value, list):
+        out = [_weighed(v) for v in value]
+        return value if all(a is b for a, b in zip(out, value)) else out
+    if isinstance(value, dict):
+        kind = value.get("type")
+        if (kind == "image" and isinstance(value.get("source"), dict)) or \
+                (kind == "image_url" and isinstance(value.get("image_url"), dict)):
+            return {"type": kind, "weight": "x" * IMAGE_CHARS}
+        out = {k: _weighed(v) for k, v in value.items()}
+        return value if all(out[k] is value[k] for k in value) else out
+    return value
+
+
 def trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[dict]:
-    """历史超长时丢掉最早的几轮（按整轮丢，保证剩下的仍以用户消息开头），至少保留最近一轮。"""
+    """历史超长时丢掉最早的几轮（按整轮丢，保证剩下的仍以用户消息开头），至少保留最近一轮。
+    一张图按 IMAGE_CHARS 算长短（图片留在历史里原样重发，不改写已经发过的消息）。"""
     def size(items: list[dict]) -> int:
-        return len(json.dumps(items, ensure_ascii=False))
+        return len(json.dumps(_weighed(items), ensure_ascii=False))
 
     starts = [i for i, m in enumerate(messages) if _starts_turn(m)]
     for start in starts:
@@ -106,6 +124,10 @@ class TurnHooks:
         """这一轮用哪个接入配置（对话可以单独选模型）。第二项不为空时这一轮不开始，那句话作为错误告诉用户
         （比如本月用量到了上限）。"""
         return profile, ""
+
+    def user_message(self, info: TurnInfo, wire, text: str, note: str, carry: str) -> dict:
+        """这一轮用户这句话发给模型的样子（助手模块在这里带上图片附件）。"""
+        return wire.user_message(text, note, carry)
 
     def system_prompt(self, info: TurnInfo) -> str:
         return assistant_prompt()          # 共用的提示词加上电脑版多出的段落（prompts.py）
@@ -172,7 +194,7 @@ class DirectBrain:
             # 没有能沿用的历史：把页面上的对话记录整理成文字带上（最后一条是刚发的这句，不算）
             history, carry = [], transcript_digest(store.messages(cid)[:-1])
         wire = self._wire_for(profile)
-        turn = [wire.user_message(text, context_note(), carry)]
+        turn = [hooks.user_message(info, wire, text, context_note(), carry)]
         log = [f"用户：{text}"]
 
         def hold(closer: Callable[[], None] | None) -> None:

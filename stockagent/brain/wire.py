@@ -256,8 +256,13 @@ class AnthropicWire:
         # 不带 type 字段：Messages 接口的自定义工具就是这个形状，兼容服务也按这个形状实现
         return [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools]
 
-    def user_message(self, text: str, note: str, carry: str = "") -> dict:
-        blocks = [{"type": "text", "text": part} for part in (carry, text, note) if part]
+    def user_message(self, text: str, note: str, carry: str = "", images: Sequence[dict] = ()) -> dict:
+        """images：[{"mime": "image/png", "data": base64 字符串}]，放在用户这句话前面（不给时和以前一样）。
+        形状照 Anthropic 文档 build-with-claude/vision（base64 来源，image/jpeg、png、gif、webp）。"""
+        blocks = [{"type": "text", "text": carry}] if carry else []
+        blocks += [{"type": "image", "source": {"type": "base64", "media_type": im["mime"], "data": im["data"]}}
+                   for im in images]
+        blocks += [{"type": "text", "text": part} for part in (text, note) if part]
         return {"role": "user", "content": blocks}
 
     def tool_results(self, results: Sequence[tuple[ToolCall, ToolResult]]) -> list[dict]:
@@ -391,8 +396,19 @@ class OpenAIWire:
         return [{"type": "function", "function": {"name": t.name, "description": t.description,
                                                   "parameters": t.input_schema}} for t in tools]
 
-    def user_message(self, text: str, note: str, carry: str = "") -> dict:
-        return {"role": "user", "content": "\n\n".join(part for part in (carry, text, note) if part)}
+    def user_message(self, text: str, note: str, carry: str = "", images: Sequence[dict] = ()) -> dict:
+        """images 同上。有图时 content 换成分段的形式（Chat Completions 的 image_url 段，base64 用 data URL）；
+        没有图时和以前一样是一整段文字。模型本身不能看图时，服务商会报错，照常显示给用户。"""
+        joined = "\n\n".join(part for part in (carry, text, note) if part)
+        if not images:
+            return {"role": "user", "content": joined}
+        parts: list[dict] = [{"type": "text", "text": carry}] if carry else []
+        parts += [{"type": "image_url", "image_url": {"url": f"data:{im['mime']};base64,{im['data']}"}}
+                  for im in images]
+        rest = "\n\n".join(part for part in (text, note) if part)
+        if rest:
+            parts.append({"type": "text", "text": rest})
+        return {"role": "user", "content": parts}
 
     def tool_results(self, results: Sequence[tuple[ToolCall, ToolResult]]) -> list[dict]:
         return [{"role": "tool", "tool_call_id": call.id, "content": result.text()} for call, result in results]

@@ -5,17 +5,20 @@
 
 from __future__ import annotations
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from ...brain import oneshot
 from ...brain.direct import DirectBrain
-from ..app import dump
+from ..app import dump, opt_list_field
+from . import inputs as inputs_mod
 from . import policy
 from .approvals import ApprovalError
 from .changes import ChangeError
 from .convs import THINKING, ConvError
 from .hooks import AgentHooks
 from .service import CODE_NOTE, PLAN_GO, AgentService
+from .usage import CURRENCIES, UsageError
 
 try:                                                # 外部 AI（MCP）的批准钩子装在工具目录上（后端会话的模块）
     from ..agent_api import mcp as api_mcp
@@ -54,6 +57,36 @@ class DefaultsBody(BaseModel):
     permission: str = Field(max_length=20)
 
 
+class UsageSettingsBody(BaseModel):
+    currency: str | None = Field(default=None, max_length=8)
+    cap: float | None = None
+    clear_cap: bool = False
+
+
+class PriceBody(BaseModel):
+    provider: str = Field(max_length=120)
+    model: str = Field(max_length=120)
+    input: float
+    output: float
+
+
+class UploadBody(BaseModel):
+    name: str = Field(default="", max_length=200)
+    data: str = Field(max_length=(max(inputs_mod.MAX_TEXT_BYTES, inputs_mod.MAX_IMAGE_BYTES) * 4) // 3 + 8)
+
+
+class RefBody(BaseModel):
+    kind: str = Field(max_length=20)
+    id: str = Field(max_length=40)
+    label: str = Field(default="", max_length=80)
+
+
+class SendBody(BaseModel):
+    text: str = Field(default="", max_length=8000)
+    attachments: list[str] | None = opt_list_field(20)
+    refs: list[RefBody] | None = opt_list_field(20)
+
+
 def _fail(exc: Exception) -> HTTPException:
     return HTTPException(getattr(exc, "status", 400), str(exc))
 
@@ -64,13 +97,27 @@ def register(deps) -> dict:
     direct = getattr(deps.brain, "direct", None)
     if isinstance(direct, DirectBrain):
         direct.hooks = AgentHooks(service)
+        # 设置页里接了接口时这一轮走直连大脑（brain.SwitchBrain），图片由上面的 hooks 带上；否则不收图
+        service.allow_images = lambda: deps.profiles.get() is not None
     deps.chat.on_delete.append(service.forget)
     approver = service.external_approval
     if api_mcp is not None:
         api_mcp.set_approver(approver)
     app = deps.app
 
+    def oneshot_guard(info: dict) -> None:                 # 别的模块的一次性补全也受每月上限管、也记账
+        reason = service.usage.check(str(info.get("provider") or ""), str(info.get("model") or ""))
+        if reason:
+            raise oneshot.LimitReached(reason)
+
+    def oneshot_record(info: dict) -> None:
+        service.usage.record(str(info.get("provider") or ""), str(info.get("model") or ""), info.get("input_tokens", 0),
+                             info.get("output_tokens", 0), purpose=str(info.get("purpose") or "一次性补全"))
+
+    unwatch = oneshot.watch(oneshot_guard, oneshot_record)
+
     def close() -> None:
+        unwatch()
         if api_mcp is not None and api_mcp.current_approver() is approver:
             api_mcp.set_approver(None)
         service.close()
@@ -151,5 +198,89 @@ def register(deps) -> dict:
     @app.post("/api/agent/conversations/{cid}/plan")
     def agent_plan(cid: str, body: PlanBody):
         return service.plan_decision(cid[:40], body.accept, body.instruction)
+
+    # ---------------------------------------------------------- 第 4 项：发消息 ----
+    @app.post("/api/agent/conversations/{cid}/send")
+    def agent_send(cid: str, body: SendBody):
+        """页面发消息：/ 命令就地执行（不开始一轮）；否则带上附件和引用开始一轮。"""
+        cid = cid[:40]
+        refs = [dump(r) for r in (body.refs or [])]
+        try:
+            return inputs_mod.send(service, cid, body.text, body.attachments or [], refs, service.allow_images)
+        except ConvError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ChangeError as exc:
+            raise _fail(exc) from None
+
+    @app.get("/api/agent/commands")
+    def agent_commands():
+        return {"commands": inputs_mod.HELP}
+
+    @app.post("/api/agent/conversations/{cid}/attachments")
+    def agent_attachment_upload(cid: str, body: UploadBody):
+        service._conversation(cid[:40])
+        return service.inputs.upload(cid[:40], body.name, body.data)
+
+    @app.delete("/api/agent/conversations/{cid}/attachments/{aid}")
+    def agent_attachment_discard(cid: str, aid: str):
+        if not service.inputs.discard(cid[:40], aid[:40]):
+            raise HTTPException(404, "没有这个还没发出去的附件")
+        return {"ok": True}
+
+    @app.get("/api/agent/attachments/{aid}")
+    def agent_attachment(aid: str):
+        item = service.inputs.get(aid[:40])
+        if item is None:
+            raise HTTPException(404, "附件已经不在了")
+        return item
+
+    @app.get("/api/agent/attachments/{aid}/raw")
+    def agent_attachment_raw(aid: str):
+        got = service.inputs.raw(aid[:40])
+        if got is None:
+            raise HTTPException(404, "没有这张图")
+        data, mime = got
+        return Response(content=data, media_type=mime,          # 只会是四种按文件头认过的图片类型
+                        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400"})
+
+    # ---------------------------------------------------------- 第 5 项：用量 ----
+    def titled(cid: str) -> str:
+        conv = deps.store.get_conversation(cid)
+        return conv["title"] if conv else ""
+
+    @app.get("/api/agent/usage")
+    def agent_usage(month: str | None = Query(None, max_length=7)):
+        if month is not None and not (len(month) == 7 and month[4] == "-" and month.replace("-", "").isdigit()):
+            raise HTTPException(400, "月份写成 2026-12 这样")
+        return {**service.usage.summary(month, titled), "currencies": CURRENCIES}
+
+    @app.put("/api/agent/usage/settings")
+    def agent_usage_settings(body: UsageSettingsBody):
+        try:
+            return service.usage.set_settings(body.currency, body.cap, clear_cap=body.clear_cap)
+        except UsageError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/agent/usage/prices")
+    def agent_usage_prices():
+        return {"prices": service.usage.prices(), **service.usage.settings()}
+
+    @app.put("/api/agent/usage/prices")
+    def agent_usage_price_set(body: PriceBody):
+        try:
+            return service.usage.set_price(body.provider, body.model, body.input, body.output)
+        except UsageError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.delete("/api/agent/usage/prices")
+    def agent_usage_price_delete(provider: str = Query(max_length=120), model: str = Query(max_length=120)):
+        if not service.usage.delete_price(provider, model):
+            raise HTTPException(404, "没有这个价格")
+        return {"ok": True}
+
+    @app.get("/api/agent/refs")
+    def agent_refs(q: str = Query("", max_length=40), limit: int = Query(12, ge=1, le=30)):
+        """@ 的候选里本机的记录（回测类、选股）；股票的候选走 /api/search。"""
+        return {"items": service.inputs.search_refs(q, limit)}
 
     return {"features": ["agent"], "close": close}

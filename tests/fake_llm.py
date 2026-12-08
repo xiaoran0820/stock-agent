@@ -61,6 +61,62 @@ CALL_TEXT = "好的，我来处理。"                   # CALL 剧本调用工�
 PLAN_GO = "按计划执行"
 DEFAULT_CALLS = [("get_quotes", {"symbols": ["600519"]}), ("get_technical_indicators", {"symbol": "600519"})]
 SIGNATURE = "sig-thought-0001"
+IMAGE_MIMES = {"image/jpeg", "image/png", "image/gif", "image/webp"}   # 两家文档写的四种
+
+
+def _b64_ok(data: object) -> bool:
+    import base64
+    import binascii
+    if not isinstance(data, str) or not data:
+        return False
+    try:
+        base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return True
+
+
+def image_check(blocks: list, shape: str) -> tuple[int, str]:
+    """用户消息里的图：返回（张数, 不合规时的错误）。按两家文档的形状把关：
+    Anthropic 是 {"type": "image", "source": {"type": "base64", "media_type", "data"}}；
+    OpenAI 是 {"type": "image_url", "image_url": {"url": "data:<类型>;base64,<数据>"}}。"""
+    count = 0
+    for b in blocks:
+        if not isinstance(b, dict):
+            continue
+        if shape == "anthropic" and b.get("type") == "image":
+            src = b.get("source") or {}
+            if src.get("type") != "base64" or src.get("media_type") not in IMAGE_MIMES or not _b64_ok(src.get("data")):
+                return count, "image source must be base64 with a supported media_type"
+            count += 1
+        elif shape == "openai" and b.get("type") == "image_url":
+            url = str((b.get("image_url") or {}).get("url") or "")
+            head, _, data = url.partition(",")
+            mime = head[5:].split(";")[0] if head.startswith("data:") else ""
+            if not head.endswith(";base64") or mime not in IMAGE_MIMES or not _b64_ok(data):
+                return count, "image_url must be a base64 data URL of a supported image type"
+            count += 1
+        elif shape == "openai" and b.get("type") not in ("text", "image_url"):
+            return count, f"unsupported content part type: {b.get('type')}"
+    return count, ""
+
+
+def _text_of(content: object) -> str:
+    if isinstance(content, list):
+        return "".join(str(p.get("text", "")) for p in content if isinstance(p, dict) and p.get("type") == "text")
+    return str(content or "")
+
+
+def _with_seen(parts: list, images: int) -> list:
+    """这一轮的用户消息带了图时，在第一段文字前面说一句收到几张（页面走查、测试都靠它看出图真的发到了）。"""
+    if not images:
+        return parts
+    out, done = [], False
+    for part in parts:
+        if not done and part[0] == "text":
+            part, done = ("text", f"（收到 {images} 张图）" + part[1]), True
+        out.append(part)
+    return out
 DETAILS_FRAGMENTS = [{"type": "reasoning.text", "text": "先", "index": 0, "format": "fake-v1"},
                      {"type": "reasoning.text", "text": "想想", "index": 0},
                      {"type": "reasoning.text", "index": 0, "signature": "sig-details"}]
@@ -299,12 +355,18 @@ class FakeLLM:
                         return fail(400, "invalid_request_error", "thinking block must be passed back unchanged")
                     if any(b.get("type") == "text" and not b.get("text", "").strip() for b in blocks):
                         return fail(400, "invalid_request_error", "text content blocks must be non-empty")
-                turn_text, after_tools = "", False
+                turn_text, after_tools, images = "", False, 0
+                for m in messages:
+                    if m.get("role") == "user" and isinstance(m.get("content"), list):
+                        problem = image_check(m["content"], "anthropic")[1]
+                        if problem:
+                            return fail(400, "invalid_request_error", problem)
                 for m in reversed(messages):
                     blocks = m.get("content") if isinstance(m.get("content"), list) else \
                         [{"type": "text", "text": str(m.get("content") or "")}]
                     if m.get("role") == "user" and not any(b.get("type") == "tool_result" for b in blocks):
                         turn_text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                        images = image_check(blocks, "anthropic")[0]
                         break
                 if messages and isinstance(messages[-1].get("content"), list):
                     after_tools = any(b.get("type") == "tool_result" for b in messages[-1]["content"])
@@ -322,6 +384,7 @@ class FakeLLM:
                     return fail(early[0], "invalid_request_error", early[1])
                 offered = {str(t.get("name")) for t in body.get("tools") or []}
                 parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")), offered, earlier)
+                parts = _with_seen(parts, 0 if after_tools else images)
                 stop_reason = {"tools": "tool_use", "length": "max_tokens", "refusal": "refusal"}.get(stop, "end_turn")
 
                 def event(payload: dict) -> None:
@@ -379,9 +442,15 @@ class FakeLLM:
                 if owner.reject_stream_options and "stream_options" in body:
                     return fail(400, "Unrecognized request argument supplied: stream_options")
                 messages = body.get("messages") or []
-                turn_text = next((str(m.get("content") or "") for m in reversed(messages)
-                                  if m.get("role") == "user"), "")
-                earlier = [str(m.get("content") or "") for m in messages if m.get("role") == "user"][:-1]
+                for m in messages:
+                    if m.get("role") == "user" and isinstance(m.get("content"), list):
+                        problem = image_check(m["content"], "openai")[1]
+                        if problem:
+                            return fail(400, problem)
+                last_user = next((m for m in reversed(messages) if m.get("role") == "user"), {})
+                turn_text = _text_of(last_user.get("content"))
+                images = image_check(last_user["content"], "openai")[0] if isinstance(last_user.get("content"), list) else 0
+                earlier = [_text_of(m.get("content")) for m in messages if m.get("role") == "user"][:-1]
                 if "【记录结束】" in turn_text:
                     earlier.append(turn_text.rsplit("【记录结束】", 1)[0])
                 turn_text = turn_text.rsplit("【记录结束】", 1)[-1]
@@ -411,6 +480,7 @@ class FakeLLM:
                     return fail(*early)
                 offered = {str((t.get("function") or {}).get("name")) for t in body.get("tools") or []}
                 parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")), offered, earlier)
+                parts = _with_seen(parts, 0 if after_tools else images)
                 finish = {"tools": "tool_calls", "length": "length", "refusal": "content_filter"}.get(stop, "stop")
                 usage = {"prompt_tokens": 1200, "completion_tokens": 50, "total_tokens": 1250}
 

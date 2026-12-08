@@ -27,6 +27,12 @@ class AgentHooks(TurnHooks):
             refusal = guard(conversation, profile) or ""
         return profile, refusal
 
+    def user_message(self, info: TurnInfo, wire, text: str, note: str, carry: str) -> dict:
+        images = ((info.conversation.get("turn_data") or {}).get("images") or ())
+        if not images:
+            return wire.user_message(text, note, carry)
+        return wire.user_message(text, note, carry, images=[{"mime": im["mime"], "data": im["data"]} for im in images])
+
     def system_prompt(self, info: TurnInfo) -> str:
         return self.service.system_prompt(info)
 
