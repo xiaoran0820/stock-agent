@@ -47,6 +47,10 @@ export const MODULES = [
     keywords: "jgxw pa price action 价格行为 计划 证据 预测 关键位 交易倾向", actions: paActions },
   // 图表工作台（tx-chart，后端 server/chart，iPhone 版没有）：多图、画线、指标、警报、回放、订单流；不进窄屏标签栏
   { id: "chart", label: "图表", icon: "chart", need: "chart", backend: "chart", load: () => import("./chart/view.js"), css: ["/css/chart.css"], keywords: "tb chart 图表 画线 指标 公式 警报 提醒 回放 多图 对比 足迹图 订单流 盘口" },
+  // 研究（量化研究模块，后端 server/research 是 tx-quant 的，页面 js/quant/ 归后端会话）：数据仓、因子、模型、资产配置、策略回测、
+  // 扫描与验证、留出期、成果库、运行记录、Colab。iPhone 版的后端没有；不进窄屏标签栏
+  { id: "quant", label: "研究", icon: "quant", need: "research", backend: "research", load: () => import("./quant/view.js"), css: ["/css/quant.css"],
+    keywords: "yj lh quant research 研究 量化 数据仓 股票池 因子 IC 分层 模型 资产配置 组合回测 参数扫描 热力图 滚动验证 稳健性 留出期 成果库 运行记录 colab" },
   { id: "news", label: "快讯", icon: "news", view: NewsView, tab: true, keywords: "kx news 新闻 7x24" },
   { id: "runtime", label: "运行环境", icon: "panel", need: "runtime", backend: "runtime", load: () => import("./runtime/view.js"), css: ["/css/runtime.css"], keywords: "yxhj bjb python notebook jupyter ipynb 笔记本 代码 colab" },
 ];

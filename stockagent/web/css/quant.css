@@ -1,0 +1,155 @@
+/* 研究页（js/quant/）：数据仓、因子、模型、资产配置、策略回测、扫描与验证、留出期、成果库、运行记录、Colab。
+   只用 app.css 的令牌和通用件（数值的出处在 app.css 开头），新东西照着延伸：
+   · 面板头 38 高（--panel-head-h）、内边距 14（--pad）、表格行 30（--row）、正文 13 / 表格 12 / 小字 11
+   · 布局按内容区宽度切换（@container stage），断点沿用项目里已有的：600（窄屏：表单一列）、940（回测双栏：表单 + 结果并排）、
+     1200（宽：结果里两张图并排）
+   · 颜色：涨跌只给收益（--up / --down，跟着红涨绿跌的设置走，正负号另外写）；橙只给主操作、当前选中、要处理的事、焦点；
+     琥珀（--watch）= 没过、要留意；数据色 --series-1~8 给曲线和热力图；热力图、相关系数的格子和 --card 混色（color-mix），
+     依据写在那几条旁边 */
+
+/* ---------------------------------------------------------------- 外框 ---- */
+.view-quant .q-body { min-width: 0; }
+.q-part { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+.q-part > *, .q-slot > * { min-width: 0; }
+.q-slot:empty { display: none; }
+.q-slot { display: grid; gap: var(--sp-4); min-width: 0; }
+.q-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--pad); color: var(--text-2); font-size: var(--fs); }
+.q-pad { padding: var(--sp-2h) var(--pad) var(--sp-3); }
+.q-pad-y { padding: var(--sp-2) 0; }
+.q-inline { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.q-inline .select { width: auto; min-width: 84px; }
+.q-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+@media (hover: hover) { .q-link:hover { text-decoration-color: var(--text-2); } }
+.q-sub { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.view-quant .is-busy { opacity: .5; pointer-events: none; transition: opacity var(--slow) var(--ease); }
+
+/* 标签行放不下时横着滚，哪一头还有没露出来的就淡出（ui.js 的 edgeFade） */
+.view-quant .view-head > .tabs[data-fade="r"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+.view-quant .view-head > .tabs[data-fade="l"] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+.view-quant .view-head > .tabs[data-fade="l r"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
+/* "策略是纪律，不是预测"和项目的结论：每一栏都看得到。中性的说明，不是警告：左边一条细线，第二级文字 */
+.q-discipline {
+  display: grid; gap: 2px; max-width: 60em; padding: 0 0 0 var(--sp-3); border-left: 2px solid var(--line-3);
+  font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty;
+}
+.q-discipline p:first-child { color: var(--text); }
+
+/* ---------------------------------------------------------------- 面板 ---- */
+.q-panel { min-width: 0; overflow: hidden; }
+.q-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h) var(--sp-3);
+  min-height: var(--panel-head-h); padding: var(--sp-1h) var(--pad); border-bottom: 1px solid var(--line);
+}
+.q-panel-head h2 { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
+.q-aside { flex: 1 1 12em; min-width: 0; font-size: var(--fs-xs); color: var(--text-2); }
+.q-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.q-panel-body { min-width: 0; }
+.q-panel-body > .empty-state { padding: var(--sp-5) var(--pad); }
+.q-panel-body > .error-box, .q-panel-body > .notice-box { margin: var(--sp-3) var(--pad); }
+.q-panel-body > .footnotes { margin-top: 0; padding: var(--sp-2h) var(--pad) var(--sp-3); }
+.q-pad > .footnotes { margin-top: var(--sp-1); }
+.q-panel-body > .q-metrics { margin: 0; border-top: 0; }
+
+/* 表格：app.css 的 table.data；最后一列的小按钮贴右 */
+.q-table { min-width: 0; }
+.q-table td.q-cell-btn, .q-table th.q-cell-btn { width: 1%; padding-left: 0; text-align: right; }
+.q-table td .tag { vertical-align: 1px; }
+/* 文字列（名称、来源、状态）靠左；table.data 默认除第一列外都靠右（给数字） */
+.q-table th.text, .q-table td.text { text-align: left; }
+.q-table-block { display: grid; min-width: 0; }
+.q-more { justify-self: start; margin: var(--sp-1h) var(--pad) var(--sp-2); }
+.q-kv { margin: 0 var(--pad); }
+
+/* ---------------------------------------------------------------- 表单 ---- */
+.q-form { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--pad); min-width: 0; }
+.q-form-sep { border-top: 1px solid var(--line); }
+.q-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: var(--sp-3); min-width: 0; }
+.q-field { min-width: 0; }
+.q-field > label { display: block; font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 5px; }
+.q-field-hint { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.q-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); }
+.q-row > .q-field { flex: 0 1 180px; }
+.q-row-msg { align-self: center; font-size: var(--fs-sm); color: var(--watch-text); }
+.q-row-msg:empty { display: none; }
+.q-textarea { height: auto; min-height: calc(var(--control) * 2); padding: var(--sp-1h) var(--sp-2); line-height: var(--lead-note); resize: vertical; font-family: var(--font-ui); }
+
+/* 单选的一列（目录里的股票池）：整行能点，选中的左边一条橙线 */
+.q-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: var(--sp-2); }
+.q-choice {
+  position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2); align-items: start;
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--w-02); cursor: pointer;
+  transition: border-color var(--fast) var(--ease), background-color var(--fast) var(--ease);
+}
+.q-choice input { margin: 3px 0 0; accent-color: var(--ember); }
+.q-choice:has(input:checked) { border-color: var(--ember-40); background: var(--ember-select); }
+@media (hover: hover) { .q-choice:hover:not(:has(input:checked)) { border-color: var(--line-3); } }
+.q-choice-text { display: grid; gap: 2px; min-width: 0; }
+.q-choice-text b { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs); font-weight: 600; }
+.q-choice-market { font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); }
+.q-choice .hint { font-size: var(--fs-xs); }
+
+/* ---------------------------------------------------------------- 任务 ---- */
+.q-task { display: grid; gap: var(--sp-1h); padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); }
+.q-task[hidden] { display: none; }
+.q-task-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs); }
+.q-task-line b { font-weight: 600; min-width: 0; }
+.q-task-time { font-size: var(--fs-xs); color: var(--text-2); }
+.q-task-line .btn { margin-left: auto; }
+.q-task-msg { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); min-height: 1em; }
+.q-task-count { font-size: var(--fs-xs); color: var(--text-2); }
+/* 进度条：细线一条，走过的那段用正文色（不是橙：橙留给要处理的事）。不知道总数时一小段来回走 */
+.q-progress { position: relative; height: 3px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.q-progress > span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--text-2); border-radius: 2px; transition: width var(--slow) var(--ease); }
+.q-progress.is-indeterminate > span { width: 30%; animation: q-sweep 1.4s var(--ease) infinite; }
+@keyframes q-sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+.q-task > .error-box, .q-task > .notice-box { display: grid; gap: var(--sp-2); justify-items: start; }
+.q-done { padding: var(--sp-2h) var(--sp-3); border: 1px solid var(--line-2); border-radius: var(--r-sm); font-size: var(--fs); line-height: var(--lead-note); }
+.q-slot > .q-done, .q-slot > .notice-box { margin: 0 var(--pad) var(--sp-3); }
+
+/* ---------------------------------------------------------------- 检查 ---- */
+.q-checks { display: grid; }
+.q-check { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-2) var(--pad); border-top: 1px solid var(--line); }
+.q-check:first-child { border-top: 0; }
+.q-check > .tag { justify-self: start; margin-top: 2px; }
+.q-check-main { display: grid; gap: 2px; min-width: 0; }
+.q-check-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--fs); }
+.q-check-line b { font-weight: 600; }
+.q-check-value { font-size: var(--fs); }
+.q-check.is-fail .q-check-value { color: var(--watch-text); }
+.q-check-need { font-size: var(--fs-xs); color: var(--text-2); }
+.q-check-meaning, .q-check-detail { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.q-check-detail { color: var(--text); }
+
+/* Python 代码出错：指到的那一行用等宽字 */
+.q-code-error { display: grid; gap: var(--sp-2); }
+.q-code-line, .q-trace { margin: 0; padding: var(--sp-2) var(--sp-2h); border-radius: var(--r-xs); background: var(--field-fill);
+  font: var(--fs-sm)/var(--lead-code) var(--font-mono); white-space: pre-wrap; word-break: break-word; }
+.q-code-error summary { cursor: pointer; font-size: var(--fs-sm); color: var(--text-2); }
+
+/* ---------------------------------------------------------------- 对话框 ---- */
+.q-sheet { display: grid; gap: var(--sp-3); }
+.q-sheet p { font-size: var(--fs); line-height: var(--lead-note); }
+.q-sheet-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.q-sheet .q-task { padding: var(--sp-2) 0; border-top: 0; }
+
+/* ---------------------------------------------------------------- 窄屏、触屏 ---- */
+@container stage (max-width: 599px) {
+  .q-panel-head { padding: var(--sp-1h) var(--sp-3); }
+  .q-form, .q-task { padding-left: var(--sp-3); padding-right: var(--sp-3); }
+  .q-check { padding-left: var(--sp-3); padding-right: var(--sp-3); }
+  .q-tools { margin-left: 0; }
+}
+@media (pointer: coarse) {
+  .q-choice { padding: var(--sp-3); }
+  .q-choice input { width: 18px; height: 18px; }
+}
