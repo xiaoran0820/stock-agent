@@ -18,6 +18,7 @@ from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
 from .holdout import MIN_HOLDOUT_DAYS, Holdouts, cut_before
 from .jobs import Job, JobRunner
+from .library import Library
 from .runs import Runs, fingerprint
 from .tries import Tries
 from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
@@ -48,6 +49,7 @@ class Research:
         self.tries = Tries(self.db)
         self.runs = Runs(self.db, self.root)
         self.jobs = JobRunner(lanes)
+        self.library = Library(self)
 
     RUN_KINDS = ("factor", "model", "allocation", "backtest", "sweep", "walk", "robust", "holdout")
 
@@ -56,7 +58,7 @@ class Research:
         return self.jobs.submit(kind, title, fn, params=params, on_done=self._record_run)
 
     def _pinned(self) -> set[str]:
-        return set()
+        return self.library.pinned()
 
     def _record_run(self, job: Job) -> None:
         if job.state == "done" and job.kind in self.RUN_KINDS and isinstance(job.result, dict):

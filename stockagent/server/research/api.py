@@ -6,12 +6,15 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import HTTPException, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from ..app import opt_list_field
 from .common import ResearchError
+from .library import AUTO_EVERY
 from .service import Research
 from .warehouse import MAX_CUSTOM
 
@@ -44,6 +47,20 @@ class ValidateBody(BaseModel):
     purpose: str = Field(default="", max_length=200)
 
 
+class LibraryBody(BaseModel):
+    kind: str = Field(default="", max_length=20)
+    name: str = Field(default="", max_length=60)
+    note: str = Field(default="", max_length=500)
+    run: str = Field(default="", max_length=32)
+    spec: dict = Field(default_factory=dict)
+
+
+class LibraryEdit(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=60)
+    note: Optional[str] = Field(default=None, max_length=500)
+    auto_update: Optional[bool] = None
+
+
 def _guard(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -51,9 +68,16 @@ def _guard(fn, *args, **kwargs):
         raise HTTPException(400, str(exc)) from None
 
 
+def _attachment(filename: str) -> str:
+    """下载的文件名：中文名用 RFC 5987 的写法，另给一个只有 ASCII 的。"""
+    from urllib.parse import quote
+    plain = "".join(c if c.isascii() and (c.isalnum() or c in "-_.") else "_" for c in filename) or "export"
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(filename)}"
+
+
 def _csv(text: str, filename: str) -> PlainTextResponse:
     return PlainTextResponse(text, media_type="text/csv; charset=utf-8",
-                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+                             headers={"Content-Disposition": _attachment(filename)})
 
 
 def register(deps):
@@ -153,6 +177,41 @@ def register(deps):
         if job is None:
             raise HTTPException(404, "没有这个任务（服务重启以后，之前的任务不再保留）")
         return job.public(with_result=True)
+
+    # ------------------------------------------------------------ 成果库 ----
+    lib = research.library
+
+    @app.get("/api/research/library")
+    def library_list(kind: str | None = Query(None, max_length=20)):
+        return {"items": lib.items(kind)}
+
+    @app.post("/api/research/library")
+    def library_save(body: LibraryBody):
+        return _guard(lib.start_save, {"kind": body.kind, "name": body.name, "note": body.note, "run": body.run,
+                                       "spec": body.spec})
+
+    @app.get("/api/research/library/{item_id}")
+    def library_item(item_id: str):
+        return _guard(lib.get, item_id[:20])
+
+    @app.post("/api/research/library/{item_id}/update")
+    def library_update(item_id: str):
+        return _guard(lib.start_update, item_id[:20])
+
+    @app.post("/api/research/library/{item_id}/edit")
+    def library_edit(item_id: str, body: LibraryEdit):
+        return _guard(lib.edit, item_id[:20], body.name, body.note, body.auto_update)
+
+    @app.delete("/api/research/library/{item_id}")
+    def library_delete(item_id: str):
+        return _guard(lib.delete, item_id[:20])
+
+    @app.get("/api/research/library/{item_id}/export")
+    def library_export(item_id: str, format: str = Query("csv", max_length=8)):
+        text, name, media = _guard(lib.export, item_id[:20], format)
+        return Response(text, media_type=media, headers={"Content-Disposition": _attachment(name)})
+
+    deps.scheduler.every(AUTO_EVERY, lambda: lib.refresh_auto(), "研究模块：成果库自动更新")
 
     # ------------------------------------------------------------ 运行记录 ----
     @app.get("/api/research/runs")
