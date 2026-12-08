@@ -340,8 +340,7 @@ def resolve_predictions(store: PaStore, symbol: str, timeframe: str, feats: Klin
             base_brier=stats.brier(base, actual))
 
 
-def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None) -> dict:
-    rows = store.resolved_predictions(symbol, timeframe)
+def _hit_stats(rows: list[dict]) -> dict:
     out = {}
     for kind in ("next_bar", "next_phase"):
         rs = [r for r in rows if r["kind"] == kind]
@@ -356,13 +355,25 @@ def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str |
                          "brier": round(float(np.mean([r["base_brier"] for r in pred])), 4) if n else None,
                          "rule": "永远猜不分条件的历史里最常见的那种"},
         }
-    total = store.count_predictions(symbol, timeframe)
+    return out
+
+
+def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None) -> dict:
+    """预测的命中率。按历史数的（history）放在最外层；AI 模式下模型给的（ai）单独算一份放在 `ai` 里，不混在一起。"""
+    rows = store.resolved_predictions(symbol, timeframe)
+    hist = [r for r in rows if r.get("method", "history") == "history"]
+    by_ai = [r for r in rows if r.get("method") == "ai"]
+    total = store.count_predictions(symbol, timeframe, method="history")
+    total_ai = store.count_predictions(symbol, timeframe, method="ai")
     notes = [texts.PREDICTION_NOTE,
              "只算已经对过答案的：下一根要等它定下来，下一段要等 10 根以后。"
              "再分析一次这只股票、或者带 symbol 查这里，会补上还没对的。"]
-    if total and not rows:
+    if total and not hist:
         notes.append("记下的预测还都没到对答案的时候")
-    return {"symbol": symbol, "timeframe": timeframe, "recorded": total, **out, "notes": notes}
+    if total_ai:
+        notes.append("AI 模式下模型给的预测单独算（ai），和按历史数的分开对照")
+    return {"symbol": symbol, "timeframe": timeframe, "recorded": total, **_hit_stats(hist), "notes": notes,
+            "ai": {"recorded": total_ai, **_hit_stats(by_ai)} if total_ai else None}
 
 
 # --------------------------------------------------------------- 上一次 ----
@@ -409,12 +420,15 @@ def _previous_public(prev: dict | None, action: str, direction: str, store: PaSt
     prediction = None
     if store is not None:
         prediction = {}
+        method = "ai" if payload.get("mode") == "ai" else "history"       # 上一次是 AI 模式的，先取模型给的那份
         for kind in ("next_bar", "next_phase"):
-            p = store.get_prediction(bars.sym.canonical, bars.timeframe, prev["as_of"], kind, "history")
+            p = (store.get_prediction(bars.sym.canonical, bars.timeframe, prev["as_of"], kind, method)
+                 or store.get_prediction(bars.sym.canonical, bars.timeframe, prev["as_of"], kind, "history"))
             if p is None:
                 continue
             prediction[kind] = {"unpredictable": p["unpredictable"], "predicted": p["predicted"],
-                                "probabilities": p["probabilities"], "actual": p["actual"], "hit": p["hit"]}
+                                "probabilities": p["probabilities"], "actual": p["actual"], "hit": p["hit"],
+                                "method": p["method"]}
         prediction = prediction or None
     return {"record_id": prev["record_id"], "as_of": prev["as_of"], "relation": rel, "plan_status": prev["plan_status"],
             "note": note, "prediction": prediction}
@@ -576,8 +590,9 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
             store: PaStore | None = None, save: bool = True, now: datetime | None = None,
             bars: Bars | None = None, mode: str = "program", mode_note: str | None = None,
             pool_lookup=None) -> dict:
-    """程序模式的一次分析。`mode` 是结果里写的模式：要 AI 模式但用不了时，接口传 "ai_degraded" 和一句说明，
-    存进库的记录和返回的一样（去重的键也按它算，AI 能用以后再分析不会撞上降级的那条）。
+    """程序模式的一次分析（AI 模式在 `ai.py`，先调这里拿程序的结果，降级也是它自己处理）。
+    `mode` / `mode_note`：结果里写的模式和加在 notes 里的一句说明（"ai_degraded" 给直接调用、想存一条降级记录的地方用），
+    存进库的记录和返回的一样（去重的键也按它算）。
     `pool_lookup`：查股票池形态统计的函数（`pool.PoolStats.lookup`），没有就只看单只的。"""
     if mode not in ("program", "ai_degraded"):
         raise PaError("mode 只能是 program 或 ai_degraded")
@@ -737,17 +752,33 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
     }
     result = plain(result)
 
-    if store is not None:
-        if save:
-            ref = track_mod.make_ref(as_of, float(snap.close), plan_public, bars.rules.t_plus_1, tf, bars.tick)
-            result["record_id"] = store.save_run(result, request_key(sym.canonical, tf, as_of, risk, mode, st.id), ref)
-            for kind, p in (("next_bar", next_bar), ("next_phase", next_phase)):
-                store.save_prediction(
-                    symbol=sym.canonical, timeframe=tf, as_of=as_of, kind=kind, method="history",
-                    horizon=1 if kind == "next_bar" else stats.PHASE_HORIZON, unpredictable=p["unpredictable"],
-                    predicted=p.get("direction") if kind == "next_bar" else p.get("phase"),
-                    probabilities=p["probabilities"], base_rate=p["basis"]["base_rate"])
+    if store is not None and save:
+        persist(store, result, bars=bars, close=float(snap.close), key_mode=mode)
+        save_predictions(store, result, method="history", next_bar=result["next_bar"], next_phase=result["next_phase"])
     return result
+
+
+def persist(store: PaStore, result: dict, *, bars: Bars, close: float, key_mode: str) -> str:
+    """存一条分析记录（去重的键按"股票 + 周期 + 数据日期 + 请求摘要"，key_mode 进摘要），返回记录 id，
+    result["record_id"] 也改成它。AI 模式（`ai.py`）也走这里。"""
+    tf, as_of = result["timeframe"], result["as_of"]
+    ref = track_mod.make_ref(as_of, close, result.get("plan"), bars.rules.t_plus_1, tf, bars.tick)
+    key = request_key(result["symbol"], tf, as_of, result["risk_pct"], key_mode, (result.get("stance") or {}).get("id", ""))
+    result["record_id"] = store.save_run(result, key, ref)
+    return result["record_id"]
+
+
+def save_predictions(store: PaStore, result: dict, *, method: str, next_bar: dict | None = None,
+                     next_phase: dict | None = None) -> None:
+    """记下这次的预测（method：history 按历史数的 / ai 模型给的），等下一根、下一段定下来对答案。"""
+    for kind, p in (("next_bar", next_bar), ("next_phase", next_phase)):
+        if p is None:
+            continue
+        store.save_prediction(
+            symbol=result["symbol"], timeframe=result["timeframe"], as_of=result["as_of"], kind=kind, method=method,
+            horizon=1 if kind == "next_bar" else stats.PHASE_HORIZON, unpredictable=p["unpredictable"],
+            predicted=p.get("direction") if kind == "next_bar" else p.get("phase"),
+            probabilities=p["probabilities"], base_rate=p["basis"]["base_rate"])
 
 
 def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = None, risk_pct: float | None = None,

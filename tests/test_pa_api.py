@@ -89,8 +89,10 @@ def test_bad_requests(client):
 
 
 def test_ai_mode_degrades_and_is_stored_that_way(client):
+    """没接模型时要 AI 模式：不发请求，降级成程序的结果并写明原因（接上以后的流程在 test_pa_ai.py）。"""
     res = client.post("/api/pa/analyze", json={"symbol": "600519", "mode": "ai"}).json()
-    assert res["mode"] == "ai_degraded" and any("AI 模式还不能用" in n for n in res["notes"])
+    assert res["mode"] == "ai_degraded" and any(n.startswith("AI 模式没用上：") for n in res["notes"])
+    assert res["usage"] is None and res["ai"]["reason"]
     assert client.get(f"/api/pa/runs/{res['record_id']}").json()["mode"] == "ai_degraded"
     assert client.get("/api/pa/runs").json()["runs"][0]["mode"] == "ai_degraded"
 

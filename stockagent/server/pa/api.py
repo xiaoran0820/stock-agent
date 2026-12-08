@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from ...data.http import DataError
 from ...markets import SymbolError
+from . import ai as ai_mod
 from . import experience as exp_mod
 from . import pipeline, texts
 from . import pool as pool_mod
@@ -30,8 +31,12 @@ class AnalyzeBody(BaseModel):
 
 
 def ai_available(deps) -> bool:
-    """AI 模式（第三部分）做好以前一律 False。"""
-    return False
+    """页面上的"AI 模式"能不能点：用户在设置页接了模型（演示模式、只配了 Managed Agents 的都不算，见 brain/oneshot.py）。"""
+    from ...brain import oneshot
+    try:
+        return oneshot.available(deps.settings, deps.profiles)
+    except Exception:  # noqa: BLE001 - 读不了接入配置就当没接
+        return False
 
 
 _pool_stats: pool_mod.PoolStats | None = None         # 这次服务的股票池统计（工具也要用；register 时设上）
@@ -67,11 +72,12 @@ def register(deps) -> dict:
         mode = (body.mode or "program").strip().lower()
         if mode not in ("program", "ai"):
             raise HTTPException(400, "mode 只能是 program 或 ai")
-        degraded = mode == "ai" and not ai_available(deps)
+        if mode == "ai":        # 没接模型时 analyze_ai 自己降级成程序的结果（mode = ai_degraded，写明原因），不发请求
+            return _run(ai_mod.analyze_ai, body.symbol, settings=deps.settings, profiles=deps.profiles,
+                        timeframe=body.timeframe, risk_pct=body.risk_pct, stance=body.stance, store=store, save=True,
+                        pool_lookup=pool_stats.lookup)
         return _run(pipeline.analyze, body.symbol, timeframe=body.timeframe, risk_pct=body.risk_pct,
-                    stance=body.stance, store=store, save=True, mode="ai_degraded" if degraded else "program",
-                    mode_note="AI 模式还不能用（没接入模型，或者这一版还没做好），用的是程序的结果" if degraded else None,
-                    pool_lookup=pool_stats.lookup)
+                    stance=body.stance, store=store, save=True, pool_lookup=pool_stats.lookup)
 
     @app.get("/api/pa/runs")
     def pa_runs(symbol: str | None = Query(None, max_length=40), limit: int = Query(50, ge=1, le=200)):

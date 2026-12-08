@@ -189,7 +189,8 @@ class PaStore:
             args.append(timeframe)
         return [_pred(r) for r in self._all(sql, tuple(args))]
 
-    def count_predictions(self, symbol: str | None = None, timeframe: str | None = None) -> int:
+    def count_predictions(self, symbol: str | None = None, timeframe: str | None = None,
+                          method: str | None = None) -> int:
         sql, args = "SELECT COUNT(*) AS n FROM pa_predictions WHERE 1=1", []
         if symbol:
             sql += " AND symbol=?"
@@ -197,6 +198,9 @@ class PaStore:
         if timeframe:
             sql += " AND timeframe=?"
             args.append(timeframe)
+        if method:
+            sql += " AND method=?"
+            args.append(method)
         row = self._one(sql, tuple(args))
         return int(row["n"]) if row else 0
 
