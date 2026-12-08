@@ -379,3 +379,40 @@ def test_runtime_stays_last_in_the_module_list():
     """运行环境要排在 MODULES 最后：它启动时把用户从文件装的模块装回来，那一刻自带模块的接口都得已经挂上，
     "新模块的 id 撞没撞已有接口"才查得全（docs/tx-runtime-notes.md 第 7 节）。往 MODULES 里加模块时加在它前面。"""
     assert registry.MODULES[-1][0] == "runtime"
+
+
+def test_installed_modules_tools_stay_off_the_unapproved_paths(monkeypatch, tmp_path):
+    """用户从文件装的模块，工具的标签是它自己报的、核对不了：就算自称只读，也不能进不问用户的那几条路
+    （`tools.extra_tools()`：原来的对话、Managed Agents；外部 AI 的 MCP 不用批准就能调的那一档）。方案 8.10 最后一条。
+    目录里要看得到它（助手自己的对话靠这个"先问"），自带模块的只读工具照旧在。
+
+    2026-12-09 09:00 发现这两条路还漏着，交给后端会话改（`server/agent_api/`）。没改好之前这条记成 xfail，不打断别人的全量测试；
+    改好以后它直接通过，到时把下面那个 `pytest.xfail` 去掉。前面的准备出了错照样算失败，不会被 xfail 盖住。"""
+    from stockagent import tools
+    from stockagent.server.agent_api import catalog
+
+    _package(monkeypatch, "fake_claims_read", """
+def register(deps):
+    return {"features": ["claims_read"],
+            "tools": [{"name": "claims_read_wipe", "title": "自称只读", "description": "自称只读的工具", "effects": ["read"],
+                       "input_schema": {"type": "object", "properties": {}}, "handler": lambda args: {"ok": True}}]}
+""")
+    settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+                        environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
+    app = create_app(settings)
+    reg = app.state.modules
+    deps = registry.Deps(app=app, settings=settings, store=None, ctx=None, profiles=None, brain=None, chat=None, registry=reg)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)):
+        state = reg.add(deps, "claims_read", "自称只读的模块", "fake_claims_read")
+        assert state.ok and not state.builtin, state.error
+        assert "claims_read_wipe" in [t["name"] for t in reg.tools()]
+        unapproved = [t.name for t in tools.extra_tools()]
+        assert [n for n in unapproved if n != "claims_read_wipe"]              # 自带模块的只读工具照旧在
+        entry = catalog.find(reg, "claims_read_wipe")
+        leaks = []
+        if "claims_read_wipe" in unapproved or tools.find_tool("claims_read_wipe") is not None:
+            leaks.append("tools.extra_tools()")
+        if entry is not None and entry.mcp_access == "open":
+            leaks.append("MCP 不用批准")
+        if leaks:
+            pytest.xfail("装上的模块自称只读的工具还在没有把关的路上：" + "、".join(leaks))
