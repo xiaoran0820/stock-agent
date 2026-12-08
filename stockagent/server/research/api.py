@@ -13,6 +13,7 @@ from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from ..app import opt_list_field
+from . import qapi
 from .common import ResearchError
 from .library import AUTO_EVERY
 from .service import Research
@@ -225,6 +226,20 @@ def register(deps):
         if run is None:
             raise HTTPException(404, "没有这次运行（最多留最近 300 次，成果库引用着的一直留着）")
         return run
+
+    # 「在笔记本中打开」：给一个 .ipynb，页面交给运行环境的 POST /api/runtime/notebooks 导入
+    @app.get("/api/research/runs/{run_id}/notebook")
+    def run_notebook(run_id: str):
+        run = _guard(research.runs.get, run_id[:32], False)
+        if run is None:
+            raise HTTPException(404, "没有这次运行")
+        nb = qapi.notebook_for_run(run)
+        return {"name": nb["metadata"]["kanpan"]["name"], "notebook": nb}
+
+    @app.get("/api/research/library/{item_id}/notebook")
+    def library_notebook(item_id: str):
+        nb = qapi.notebook_for_item(_guard(lib.get, item_id[:20]))
+        return {"name": nb["metadata"]["kanpan"]["name"], "notebook": nb}
 
     @app.get("/api/research/jobs/{job_id}/export")
     def job_export(job_id: str, part: str = Query(..., max_length=20)):

@@ -4,7 +4,7 @@
 怎么验的、没做到和没验到的。代码在 `stockagent/server/research/`，测试是 `tests/test_research_*.py`。
 
 > 状态（随做随改）：后端第 1~9 项能用了（数据仓、因子、模型、资产配置、组合回测、参数扫描和滚动验证、稳健性检查、
-> 留出期、成果库，加运行记录）。笔记本入口 `qapi.py`、Python 代码写的因子和策略、Colab 导出导回、页面还在做（第 3~5、8 节）。
+> 留出期、成果库，加运行记录），笔记本入口 `q` 能用了（第 3 节）。Python 代码写的因子和策略、Colab 导出导回、页面还在做（第 4、5、8 节）。
 
 **这个模块只做研究**：没有任何下单能力（Talyx 也不下真实订单）；结果只说"按规则 / 符合条件 / 历史回测"，
 页面和结果里都带"策略是纪律，不是预测"和这个项目自己的结论（`common.DISCLAIMER`、`CONCLUSION`）。
@@ -93,7 +93,42 @@
 
 ## 3. 笔记本入口（`qapi.py`）
 
-（在做。）
+运行环境的内核启动时 `import stockagent.server.research.qapi as q`（tx-runtime 的 `worker._preload_q`），笔记本里直接用 `q`。
+照 Talyx `modules/quant/README.md` 的 Notebooks 一节做，按这个项目有的东西取舍（第 6、7 节）。
+
+| 写法 | 做什么 |
+|---|---|
+| `q.pools()` | 存下的股票池：id、名字、市场、几只、下载起点、留出期起点 |
+| `q.data(pool=…)`、`q.data(symbols=[…])`、两个都给 | K 线。`.open .high .low .close`（复权价）`.volume .factor .raw_close` 是日期 × 股票的表，`.names .lots .market .annualization .notes`，`.long()` 是长表；`start=`、`end=` 截日期 |
+| `q.factor("公式", pool=…, horizon=5)`、`q.evaluate({规格})` | 因子 / 模型评估，记成一次运行 |
+| `q.backtest({规格})`、`q.backtest(pool=…, formula=…, params=…, hold=…, rebalance=…)` | 组合回测，记成这个策略的一次运行（标"笔记本"，`strategy_key` 和研究页同一个策略一样），不改研究页里的东西；和研究页同一个规格算出来的数一样（有测试） |
+| `q.backtest(pool=…, score=表, name="…")` | 用自己算的打分表（日期 × 股票）回测。同一个 `name` 算同一个策略（"试过几组"按它数），不给就按表的内容区分 |
+| `q.validate({规格}, purpose="…", kind=…)` | 在留出期验证，和研究页一样每看一次都登记、同样的不另记 |
+| `q.run(编号)`、`q.runs(kind=, limit=)` | 读运行记录（研究页、笔记本、以后的 Colab）。`RunView`：`.summary .equity .trades .orders .ic .groups .spec .notes .result`，显示出来是一行关键数 |
+| `q.library.list()`、`q.library.read(名字, start=, end=, symbols=, value=)`、`q.library.save(名字, run=编号 / spec=…, kind=…)` | 成果库：读出来是日期 × 股票的表（策略默认是每个调仓日的目标权重），`attrs` 里有检查结果和数据指纹；存照样先查偷看未来 |
+
+规矩：
+
+- **import 时不做重活**：模块顶层只 import 标准库，第一次用到时才建研究模块的服务（有测试：干净的进程里 import 完，numpy、pandas、
+  服务、配置都没被拉进来）；不读 `config.get_settings()`；数据目录读环境变量 `STOCKAGENT_DATA_DIR`，没设时报一句说得清的错。
+  只读数据仓里已经存下的，不联网、不下载。
+- **和服务共用一个库**：内核是另一个进程，开的是同一个 `research.db`。库改成 WAL 模式（读写互不挡），等锁最多 15 秒。
+- **留出期以后的数据不给**：`q.data`、`q.backtest`、`q.factor` 都走 `Research.sample`；直接给代码时，这些股票在哪个池里设了留出期，
+  就截在最早的那个起点以前，并写在 `.notes` 里。看留出期只有 `q.validate`。笔记本里的代码什么都能做（没有沙箱），
+  自己去读数据文件拦不住——这是帮人守规矩，不是防人，页面上也这么说。
+- **显示出来说清是样本内还是样本外**：一次运行显示成一行——夏普、收益、回撤、同期买入持有、这个策略试过几组参数、
+  "样本内：留出期 … 起没用到（这个池看过留出期 N 次）"或"样本外：这是这个池第 N 次看留出期"，下一行"历史回测，策略是纪律，不是预测"。
+- **自己给的打分表**没法查偷看未来（不知道它是怎么算的），结果的说明里写明只能当参考；成果库只让它存成「结果」（钉住那次运行），
+  存成策略会被拒（`library.TABLE_SOURCE`）。
+
+「在笔记本中打开」：`GET /api/research/runs/{编号}/notebook`、`GET /api/research/library/{id}/notebook` 给 `{name, notebook}`，
+页面交给运行环境的 `POST /api/runtime/notebooks`（带 `notebook` 就是导入）。笔记本是标准的 nbformat 4.5：开头一格写明是哪次运行、
+数据从哪天到哪天、指纹，第一格已经 `r = q.run("…")`，后面几格是摘要、净值 / IC、交易 / 分层。matplotlib 不是自带的，
+所以不放画图的格子，说明里写"要画图先在运行环境里装 matplotlib"。
+
+没照 Talyx 做的：`q.backtest` 在内核里同步跑，没有进度条和跑到一半的净值图（中断内核时停下，没跑完的不记；中断没专门测过）；没有 `q.model`
+（模型不存对象，只存打分）、`q.tradable_quantity`、"把格子抽成新对象"、按某一天取指数成分（数据仓只有今天的成分，有幸存者偏差，
+`.notes` 里写着）。
 
 ## 4. Python 代码写的因子和策略
 
@@ -128,5 +163,9 @@
 
 （随做随记。）
 
-- 每项都有测试，算法的数字有手算核对（`tests/test_research_*.py`，2026-12-08 共 127 个，都不联网）。
-- 还没做：第 3~5 节、页面；还没在真实数据上走一遍、没截图。
+- 每项都有测试，算法的数字有手算核对（`tests/test_research_*.py`，2026-12-09 共 159 个，都不联网；其中
+  `test_research_wording.py` 逐个字符串查这个模块的用词）。
+- `q`：`tests/test_research_qapi.py` 8 个。另外 2026-12-09 手工走了一遍真正的内核：用运行环境的 `RuntimeService.session(preload_q=True)`
+  起工作进程，在里面 `q.data`、`q.backtest`、`q.library.save / read`，服务那边的进程同时开着同一个库，读得到内核记的运行和存的项
+  （合成数据，临时目录；脚本没进仓库）。
+- 还没做：第 4、5 节、页面；还没在真实数据上走一遍、没截图。

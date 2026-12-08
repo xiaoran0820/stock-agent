@@ -35,6 +35,7 @@ VALUE_NAMES = {"score": "打分", "weights": "目标权重"}
 AUTO_EVERY = 24 * 3600
 MAX_NAME = 60
 RUN_TO_KIND = {"factor": "factor", "model": "model", "backtest": "strategy"}
+TABLE_SOURCE = "notebook-table"     # 笔记本里用自己给的打分表跑的回测（qapi.TABLE_SOURCE）
 
 
 # ---------------------------------------------------------------- 偷看未来 ----
@@ -158,8 +159,11 @@ class Library:
             run = self.r.runs.get(str(run_id)[:32], with_result=False)
             if run is None:
                 raise ResearchError("没有这次运行")
+            table = ((run["spec"] or {}).get("signal") or {}).get("source") == TABLE_SOURCE
             if kind in (None, "", "auto"):
-                kind = RUN_TO_KIND.get(run["kind"], "result")
+                kind = "result" if table else RUN_TO_KIND.get(run["kind"], "result")
+            if table and kind != "result":
+                raise ResearchError("这次运行的打分是笔记本里给的表：没法重算，也没法查偷看未来，只能存成「结果」（钉住这次运行）")
         if kind not in KINDS:
             raise ResearchError("能存的：" + " / ".join(f"{k}（{v}）" for k, v in KINDS.items()))
         if kind == "result":

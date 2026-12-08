@@ -46,8 +46,12 @@ class ResearchDB:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(path), check_same_thread=False, timeout=15)
         self._conn.row_factory = sqlite3.Row
+        try:            # 笔记本的内核是另一个进程，也开这个库（qapi.py）：WAL 让读和写互不挡
+            self._conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            pass
         with self._lock:
             self._conn.executescript(SCHEMA)
             self._conn.commit()
