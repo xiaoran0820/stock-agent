@@ -1,6 +1,7 @@
 """运行环境的路由：/api/runtime/…（挂法见 server/registry.py 开头，接口表见 docs/tx-runtime-notes.md 第 8 节）。
 
-门槛：除了 /status 和 /modules 的列表，都要过 `service.check(request)`（开关、只认本机、Origin、口令，见 gate.py）。
+门槛：除了 /status 和 /modules 的列表，都要过 `service.check(request)`（开关、只认本机、Origin、口令，见 gate.py）；
+模块页面的文件（/modules/<id>/files/…）不要口令（`<script type=module>` 带不了请求头），别的照旧。
 别的模块用 `app.state.runtime`（RuntimeService）。
 """
 
@@ -16,6 +17,9 @@ from starlette.concurrency import run_in_threadpool
 
 from ..app import list_field, opt_list_field
 from . import colab as colab_mod
+from .modules import MAX_UPLOAD as MODULE_ZIP_MAX
+from .modules import WARNING as MODULE_WARNING
+from .modules import ModuleExists, Modules
 from .packages import MAX_PACKAGES, Packages
 from .gate import REMOTE_SETTING, TOKEN_HEADER, Denied
 from .kernels import AI_WAIT, KernelManager
@@ -71,6 +75,11 @@ class PackagesBody(BaseModel):
     packages: list[str] = list_field(MAX_PACKAGES * 2)          # 具体的条数和写法在 packages.parse_specs 里查
 
 
+class ModulePathBody(BaseModel):
+    path: str = Field(max_length=1000)                          # 文件夹或 .zip 的完整路径（本机的调用方用）
+    replace: bool = False
+
+
 def _attachment(name: str) -> dict:
     return {"Content-Disposition": f"attachment; filename=\"download\"; filename*=UTF-8''{quote(name)}",
             "Cache-Control": "no-store"}
@@ -92,6 +101,11 @@ async def _not_found(request: Request, exc: NotFound):
     return JSONResponse({"error": str(exc)}, status_code=404)
 
 
+async def _exists(request: Request, exc: ModuleExists):
+    return JSONResponse({"error": str(exc), "code": "exists", "installed": exc.installed, "incoming": exc.incoming},
+                        status_code=409)
+
+
 def register(deps):
     service = RuntimeService(deps.settings.data_dir, spare=bool(deps.live))
     notebooks = Notebooks(service.root)
@@ -99,17 +113,23 @@ def register(deps):
     colab = colab_mod.Colab(service.root / "colab", files_dir=service.files_dir, settings_dir=service.data_dir)
     packages = Packages(service.root, on_change=service.drop_spare)
     service.site_dirs = packages.site_dirs
+    modules = Modules(service.root, service.data_dir, deps, switch_on=lambda: service.enabled)
+    service.switch_hooks.append(modules.on_switch)              # 关掉时全部摘下，打开时装回启用了的
     service.notebooks, service.kernels, service.colab, service.packages = notebooks, kernels, colab, packages
+    service.modules = modules
     app = deps.app
     app.state.runtime = service
     app.add_exception_handler(Denied, _denied)
     app.add_exception_handler(RuntimeProblem, _problem)
     app.add_exception_handler(Conflict, _conflict)
     app.add_exception_handler(NotFound, _not_found)
+    app.add_exception_handler(ModuleExists, _exists)
 
     def status_view(request: Request) -> dict:
         out = service.status(request)
         out["kernels"] = [k.brief() for k in kernels.all()]
+        mods = modules.public()
+        out["modules"] = {"installed": len(mods), "up": sum(1 for m in mods if m["up"])}
         return out
 
     @app.get("/api/runtime/status")
@@ -321,7 +341,56 @@ def register(deps):
         packages.cancel()
         return packages_view()
 
+    # 从文件装模块（第 7 节）---------------------------------------------------
+    def modules_view() -> dict:
+        return {"modules": modules.public(), "on": service.enabled, "warning": MODULE_WARNING}
+
+    @app.get("/api/runtime/modules")
+    def modules_list():
+        return modules_view()
+
+    @app.post("/api/runtime/modules/install")
+    async def modules_install(request: Request, replace: bool = Query(False)):
+        """请求体就是 ZIP（页面上选的文件夹，页面先打成不压缩的 ZIP）。边收边存，超过上限就停。"""
+        service.check(request)
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as fh:
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MODULE_ZIP_MAX:
+                    raise RuntimeProblem(f"压缩包太大（超过 {MODULE_ZIP_MAX // (1024 * 1024)} MB）")
+                fh.write(chunk)
+            if not size:
+                raise RuntimeProblem("没有收到压缩包")
+            row = await run_in_threadpool(modules.install_zip, fh, replace=replace)
+        return {"module": row, **modules_view()}
+
+    @app.post("/api/runtime/modules/install-path")
+    def modules_install_path(request: Request, body: ModulePathBody):
+        service.check(request)
+        return {"module": modules.install_path(body.path, replace=body.replace), **modules_view()}
+
+    @app.post("/api/runtime/modules/{mid}/{action}")
+    def modules_action(request: Request, mid: str, action: str):
+        service.check(request)
+        do = {"enable": modules.enable, "disable": modules.disable, "reload": modules.reload}.get(action)
+        if do is None:
+            raise NotFound("没有这个操作")
+        return {"module": do(mid[:40]), **modules_view()}
+
+    @app.delete("/api/runtime/modules/{mid}")
+    def modules_uninstall(request: Request, mid: str):
+        service.check(request)
+        return {"removed": modules.uninstall(mid[:40]), **modules_view()}
+
+    @app.get("/api/runtime/modules/{mid}/files/{stamp}/{path:path}")
+    def modules_file(request: Request, mid: str, stamp: str, path: str):
+        service.check(request, need_token=False)
+        full, ctype = modules.page_file(mid[:40], stamp[:20], path)
+        return FileResponse(full, media_type=ctype, headers={"Cache-Control": "no-store"})
+
     def close() -> None:
+        modules.close()
         packages.close()
         kernels.close()
         service.close()
@@ -329,7 +398,10 @@ def register(deps):
     # 先注册的模块（研究模块）拿不到 app.state.runtime，靠这个事件登记导回的处理函数（Colab.on_import）。
     # 只在这里发一次：订阅的一方要在自己的 register 里先订阅（docs/tx-runtime-notes.md 9.1）。
     deps.events.publish("runtime.colab", {"colab": colab})
-    return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels, packages), "close": close}
+    # 开关开着时，把上次启用了的模块按依赖的先后装回来（自带的模块都在运行环境之前装好了）
+    if service.enabled:
+        modules.load_enabled()
+    return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels, packages, modules), "close": close}
 
 
 # ---------------------------------------------------------------- 工具 ----
@@ -367,7 +439,8 @@ def _cell_view(cell: dict) -> dict:
     return out
 
 
-def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager, packages: Packages) -> list[dict]:
+def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager, packages: Packages,
+           modules: Modules) -> list[dict]:
     def guard(fn):
         def handler(args: dict) -> dict:
             why = service.why_not()
@@ -463,6 +536,11 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
                 "last_job": None if job is None else {k: job[k] for k in ("action", "packages", "state", "error")},
                 "note": "装、卸只能由用户在「运行环境 → 装包」里点；软件自带的包不能换版本"}
 
+    def mod_list(args: dict) -> dict:
+        keys = ("id", "name", "version", "description", "enabled", "up", "error", "tools")
+        return {"modules": [{k: m[k] for k in keys} for m in modules.public()],
+                "note": "装、卸、启用、停用只能由用户在「运行环境 → 模块」里点；模块不是沙箱，只装用户信任的"}
+
     nb_prop = {"notebook": {"type": "string", "description": "笔记本的 id（runtime_notebooks 列出的）"}}
     return [
         {
@@ -543,5 +621,15 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
             "effects": ["read"],
             "input_schema": {"type": "object", "properties": {}},
             "handler": guard(pkg_list),
+        },
+        {
+            "name": "runtime_modules",
+            "title": "从文件装的模块",
+            "description": (
+                "列出用户从文件装的模块：名字、版本、说明、开着没有、没起来的原因、给助手的工具名。"
+                "这个工具只读：装、卸、启用、停用模块只能由用户在「运行环境 → 模块」里点。"),
+            "effects": ["read"],
+            "input_schema": {"type": "object", "properties": {}},
+            "handler": guard(mod_list),
         },
     ]

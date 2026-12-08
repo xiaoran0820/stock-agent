@@ -1,0 +1,5 @@
+/* 示例模块的样式：只用 app.css 的令牌 */
+.view-hello-echo { display: grid; gap: var(--sp-3); max-width: 520px; }
+.view-hello-echo .he-form { display: flex; gap: var(--sp-2); }
+.view-hello-echo .he-input { flex: 1 1 auto; min-width: 0; }
+.view-hello-echo .he-out { margin: 0; font-size: var(--fs); color: var(--text); }

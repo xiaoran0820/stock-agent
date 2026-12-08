@@ -185,7 +185,7 @@ with rt.session(label="quant.strategy") as s:
   真 pip 的输出录在 `tests/runtime_fixtures/pip_output/`（2026-12-09 在本机断网、用自己做的 wheel 录的，说明见那里的 README）。
 - 安装包版（PyInstaller）：没有 pip，也没有能建环境的解释器，**做不了**；页面只说这一句和怎么办（从源码运行，或者放到 Colab 上跑）。
 
-## 7. 从文件装模块
+## 7. 从文件装模块（`stockagent/server/runtime/modules.py`，页面 `stockagent/web/js/runtime/modules.js`）
 
 ### 7.1 模块长什么样
 
@@ -196,7 +196,7 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
     __init__.py
     api.py                     register(deps)，写法见 server/registry.py 开头
   web/                         页面（可选）
-    page.js                    export default 页面的类（docs/terminal-ui-notes.md 第 1.2 节）
+    page.js                    export default 页面的类
     page.css                   （可选）
 ```
 
@@ -218,39 +218,67 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 | 字段 | 说明 |
 |---|---|
 | `manifest` | 清单格式的版本，现在是 1 |
-| `id` | `^[a-z][a-z0-9_]{1,39}$`，不能和自带的模块（`server/registry.py` 的 `MODULES`）或已经装的重名 |
-| `name`、`version`、`description` | 名字（1~40 字）、版本（`1.2.3` 这种）、说明（最多 500 字） |
-| `requires` | 依赖的模块 id（自带的或装的）。依赖没起来时不能启用；被别的模块依赖的不能停用；不许循环 |
-| `backend` | 后端包在模块里的路径（相对路径，默认没有）。装上后按 `kanpan_modules.<id>.<backend>` 导入，`api.py` 的 `register(deps)` 挂路由 |
-| `page` | 页面（可选）：`entry` 入口文件、`css` 样式、`label` 导航上的名字、`icon` 图标名（`ui.js` 的 `ICONS`） |
+| `id` | `^[a-z][a-z0-9_]{1,39}$`。不能和自带的模块（`server/registry.py` 的 `MODULES`）重名，也不能和已有接口 `/api/<第一段>/` 撞（比如 `status`）；`modules`、`runtime`、`kanpan_modules` 留着不给用 |
+| `name`、`version`、`description` | 名字（1~40 字）、版本（`1.2.3`，最多四段，可带 `-beta.1` 这种后缀）、说明（最多 500 字） |
+| `requires` | 用到的模块 id（自带的或装的，最多 20 个）。用到的没起来时它起不来；有起着的模块用到它时，它不能停用、不能卸载；装的时候查循环（"依赖绕成了圈：a → b → a"） |
+| `backend` | 后端包在模块里的路径，每一段都要能当 Python 的包名，里面要有 `__init__.py` 和 `api.py`。按 `kanpan_modules.<id>.<backend 用点连起来>` 导入，`api.py` 的 `register(deps)` 挂路由 |
+| `page` | 页面：`entry` 入口（.js / .mjs）、`css` 样式（最多 10 个，要在入口所在的文件夹里）、`label`（1~8 字，「打开「…」」按钮上的字，默认取名字的前 8 个字）、`icon`（图标名，先存着，见下面"页面的规矩"） |
 
-后端的规矩（装的时候检查）：
+`backend` 和 `page` 至少要有一样。清单不合规矩时，报错里说清是哪个字段、现在写的是什么（字符串放在「」里）。
 
-- 路由一律 `/api/<id>/…`。挂了别的前缀的，装上后马上卸下，报"接口路径要以 /api/<id>/ 开头"。
-- 数据放 `deps.module_data`（`<data_dir>/modules/<id>/`，装的时候建好）。**卸载只删代码，数据留着**，再装回来还在。
-- `register(deps)` 能返回 `features`、`tools`、`close`，和自带的模块一样。
-- 和软件在**同一个进程**里运行：它出错只影响它自己的接口，但它要是把进程弄崩（比如 C 扩展出错），整个服务会跟着停。
+后端的规矩（装上、启用、重新加载时检查，不合规矩就卸下来，原因写在列表的那一行上）：
+
+- 接口一律 `/api/<id>` 或 `/api/<id>/…`。
+- 给助手的工具：名字以 `<id>_` 开头、只用小写字母数字和下划线、不和别的重名，要有 `handler`，`effects` 不能空
+  （跑代码的要带 `code`，见第 9 节）。`features` 也要以 `<id>` 开头。
+- `deps` 是软件给自带模块的那一份的副本，多两样：`deps.module_id`、`deps.module_data`（`<data_dir>/modules/<id>/`，装的时候建好）。
+  **卸载只删代码，数据留着**，再装回来还在。`deps.scheduler.every(...)`、`deps.events.subscribe(...)` 套了一层：停用、重新加载、
+  卸载以后，它以前登记的定时任务和事件处理不再被调（注册表的这两样没有"撤销"）。
+- `register` 返回的 `close` 在停用、重新加载、卸载、关服务时调。
+- 和软件在**同一个进程**里：它出错只影响它自己的接口，但它要是把进程弄崩（比如 C 扩展出错），整个服务会跟着停。
   这一点和 Talyx 不同（Talyx 每个模块一个进程），页面上写明。
 
-页面的规矩：入口 `export default` 一个页面类（`constructor(app)`、`el`、`show(arg, fresh)`…，和内置页一样）。
-文件从 `/api/runtime/modules/<id>/files/<路径>` 取，所以页面里引用软件自己的东西要写绝对路径：`import { h, pageHead } from "/js/ui.js";`，
-引用模块自己的文件用相对路径（`./helper.js`）。样式只用 `app.css` 的令牌。
+页面的规矩：
+
+- 入口 `export default` 一个页面的类：`constructor(app)`、`el`（根节点）、`show(参数, fresh)`，可选 `hide()`、`context()`
+  （给助手看现在在看什么，和内置页一样）。`参数` 是地址里 `#/runtime/m/<id>/` 后面那一段，没有就是 `null`；`fresh` 是不是刚换到这一页。
+- 页面放在「运行环境」页里：地址 `#/runtime/m/<id>`，上面一条是返回「全部模块」、名字和版本。照内置页写了 `.view` 也行
+  （外面已经留了边，`.view` 的内边距在这里归零）。**还没有进全局导航**：导航在 `main.js` 和 `server/registry.py`，
+  不归运行环境改（已告诉 leader）；`icon` 先存着，等导航接上再用。
+- 文件从 `/api/runtime/modules/<id>/files/<记号>/<相对入口所在文件夹的路径>` 取。`记号`（stamp）在装、换版本、重新加载时换，
+  浏览器会取新的，不会用缓存里的旧代码。引用软件自己的东西写绝对路径：`import { h, toast } from "/js/ui.js";`；
+  引用模块自己的文件用相对路径（`./helper.js`）。样式只用 `app.css` 的令牌。能取的文件：js、mjs、css、json、svg、png、jpg、
+  gif、webp、woff、woff2、txt；不跟符号链接。
 
 ### 7.2 装和管
 
-- 从文件夹或 ZIP 装。ZIP 解压前逐条检查：不许绝对路径、盘符、`..`、符号链接，统一按 `/` 和 `\` 都当分隔符拆；
-  文件最多 2000 个、解压后合计最多 50 MB（按实际写出的字节数算，不信 ZIP 头里写的大小）。任何一条不过，**一个文件都不写**，
-  报出是哪一条路径。先解到 `<data_dir>/runtime/modules/.staging-*`，检查清单，再整个挪到 `<data_dir>/runtime/modules/<id>/`。
-- 页面上传：ZIP 直接传（`{"zip": base64}`）；文件夹用 `<input type="file" webkitdirectory>` 选，逐个文件传（`{"files": [{path, data}]}`）。
-  本机的调用方（助手、测试）也可以给路径（`{"path": "/…/hello_echo"}`，文件夹或 .zip）。
-- 启用 / 停用 / 重新加载 / 卸载，装卸都用 `deps.registry.add / remove`。重新加载 = 卸下、清掉 `sys.modules` 里这个模块的代码、再装上。
-- 状态存在 `<data_dir>/runtime/modules.json`。**重启以后已启用的模块自动装回来**（服务启动完成时，按依赖的先后）。
-- 页面上写明："这不是安全沙箱，只安装你信任的模块。"
+- 页面：「运行环境 → 模块」（`#/runtime/modules`）。列表在上（每行：名字、版本、开着 / 停用 / 没起来、说明、有什么、
+  用到谁、没起来的原因，「打开「…」」和「…」菜单：停用或启用、重新加载、卸载…），装的地方在下（说明、"不是沙箱"的提醒、
+  「选文件夹…」「选 .zip…」）。卸载要在弹框里再点一次，弹框里写着数据留在哪个文件夹。
+- 选文件夹（`<input webkitdirectory>`）时页面先把文件打成一个不压缩的 ZIP（`modules.js` 的 `zipFiles`，跳过 `__MACOSX`、
+  `__pycache__`、`.git`、`node_modules`、`.DS_Store`、`._*`、`.pyc` 这些）再传；选 .zip 直接传。请求体就是 ZIP 本身
+  （`Content-Type: application/zip`，最多 60 MB），后端只有一条检查的路。本机的调用方（测试、脚本）可以给路径：
+  `POST /modules/install-path {path, replace}`（完整路径，文件夹或 .zip）。
+- 解压前逐条检查：不是 ZIP 或坏了、条目太多、加了密码、符号链接、绝对路径和盘符、`..`、控制字符、Windows 上存不了的名字
+  （`:<>"|?*`、结尾的点和空格、`CON`、`NUL`、`COM1` 这些）、只差大小写的重名、既是文件又是文件夹；`/` 和 `\` 都当分隔符。
+  文件最多 2000 个、合计最多 50 MB（按实际写出的字节算，不信 ZIP 头里写的大小）。清单在最外层，或者在唯一的那层文件夹里。
+  任何一条不过，**一个文件都不留**，报出是哪一条路径。先解到 `<data_dir>/runtime/modules/.staging-*`，查完清单再挪到
+  `<data_dir>/runtime/modules/<id>/`；换版本时旧的先改名再删。
+- 已经装了同一个 id：409，`code: "exists"`，带 `installed`、`incoming` 两边的名字和版本，页面问"换成这一份？"；
+  带 `replace` 再装就换代码，启用没有照旧，数据留着。
+- 启用 / 停用 / 重新加载 / 卸载，装卸都用 `deps.registry.add / remove`（路由挪到 `/api/{rest:path}` 前面；卸下时调 `close`）。
+  重新加载 = 卸下、清掉 `sys.modules` 里 `kanpan_modules.<id>` 下的代码、再装上。
+- 状态存在 `<data_dir>/runtime/modules.json`（`{modules: {id: {enabled, installed, stamp}}}`）。运行环境的开关管着模块：
+  关掉时全部卸下（接口没了），打开时启用着的装回来；**服务重启后开关开着，就按依赖的先后自动装回来**。`requires` 里写自带的
+  `runtime` 也认（模块是在它注册的过程中装的）。
+- 页面上写明："这不是安全沙箱，只安装你信任的模块"（`modules.WARNING`，`GET /modules` 也返回这句）。
 
 ### 7.3 示例模块
 
-`tests/runtime_fixtures/hello_echo/`：后端挂 `GET /api/hello_echo/ping` 和一个给工具目录的只读工具，页面显示一句话和 ping 的结果。
-测试用它走一遍装（文件夹、ZIP）、用、停、启、重新加载、卸载、重启后自动装回。
+`tests/runtime_fixtures/hello_echo/`：后端挂 `GET /api/hello_echo/ping`（把话回出来，次数记在 `module_data/count.json`）、
+一个只读工具 `hello_echo_ping`，`close` 时写 `closed.txt`；页面一个输入框和「问一下」。`tests/test_runtime_modules.py`
+用它和它的各种改坏的副本走一遍：装（文件夹、ZIP、多包一层、带垃圾文件）、各种坏 ZIP 和坏清单、用、停、启、重新加载、
+换版本、卸载后数据留着、重启后按依赖自动装回、开关关掉再打开、门槛。
 
 ## 8. HTTP 接口（`/api/runtime/…`，页面、社区页用）
 
@@ -273,11 +301,12 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 | GET | `/notebooks/{id}/kernel/variables/{name}` | 一个变量的表格预览 | 全套 |
 | GET | `/packages` | 能不能装、要的包、装了的、正在装的进度、哪些内核要重启 | 全套 |
 | POST | `/packages/install`、`/packages/uninstall`、`/packages/cancel` | `{packages: […]}` | 全套 |
-| GET | `/modules` | 装了的模块：清单、启用没有、起没起来和原因、页面地址、依赖和被谁依赖 | 登录即可 |
-| POST | `/modules/install` | `{path}` / `{zip}` / `{files}`，可加 `replace: true`（换代码、数据留着） | 全套 |
-| POST | `/modules/{id}/{enable,disable,reload}` | | 全套 |
-| DELETE | `/modules/{id}` | 卸载（只删代码） | 全套 |
-| GET | `/modules/{id}/files/{路径}` | 模块的页面文件（`<script type=module>` 带不了请求头，所以不要口令） | 开关开着 + 本机或允许远程 |
+| GET | `/modules` | `{modules, on, warning}`：每个模块的清单、启用没有、起没起来和原因、用到谁和被谁用、工具、记号、代码和数据的文件夹 | 登录即可 |
+| POST | `/modules/install?replace=true` | 请求体是 ZIP 本身（最多 60 MB）；已经装了又没带 `replace`：409 `code: "exists"` | 全套 |
+| POST | `/modules/install-path` | `{path, replace}`：本机的文件夹或 .zip（完整路径） | 全套 |
+| POST | `/modules/{id}/{enable,disable,reload}` | 返回 `{module, modules, on, warning}` | 全套 |
+| DELETE | `/modules/{id}` | 卸载（只删代码），返回 `{removed: {id, name, data_dir}, …}` | 全套 |
+| GET | `/modules/{id}/files/{记号}/{路径}` | 模块的页面文件（`import` 带不了请求头，所以不要口令；记号不对、模块没起来都 404） | 开关开着 + 本机或允许远程 + Origin |
 
 内核事件（长轮询 `GET …/kernel/events?after=<seq>&wait=<秒>&epoch=<epoch>` 返回 `{epoch, seq, state, events: […]}`；
 `epoch` 是内核这一辈子的编号，服务重启就变。`epoch` 对不上、`after` 太旧（事件只留最近 2000 条）时返回
@@ -308,6 +337,10 @@ q_problem, python, running, queued, outputs: {格子: {run, outputs, count, stat
 `runtime_notebook_run` 带 `code_for`（这次要跑的那一格存下来的源码，给批准卡片看；找不到是空字符串）。`runtime_packages`
 是只读的（`effects: ["read"]`）：软件自带的包（`名字==版本`）、用户装的、能不能装和为什么。**装包、卸包不给工具**：
 要联网、要跑别人的代码，只在「装包」页里由人点。
+
+`runtime_modules` 也是只读的：装了哪些模块、开着没有、没起来的原因、各自给了哪些工具。装上的模块自己的工具（名字以
+`<模块 id>_` 开头）和自带模块的一样出现在工具目录里（`registry.tools()`），停用、卸载后就没了。**装模块、卸模块不给工具**：
+要跑别人的代码，只在「模块」页里由人点。
 
 ### 9.1 导出到 Colab、导回（方案 8.9，`stockagent/server/runtime/colab.py`、`colab_helper.py`）
 
@@ -498,3 +531,26 @@ numpy 仍然是软件自带的那份，冲突、找不到的说明清楚，卸�
 
 没验到：**没从 PyPI 真的联网装过**（测试和本机都断网，只用自己做的 wheel）；Windows 上的 venv、`taskkill`、`.pth` 编码；
 安装包版只在测试里模拟了 `sys.frozen`；要编译的包（没录真的输出，测试里是照 pip 的写法手写的）；WebKit。
+
+### 从文件装模块（第 7 节）
+
+做了：`modules.py`（清单、路径和 ZIP 的检查、装 / 换 / 启用 / 停用 / 重新加载 / 卸载、按依赖排先后、开关联动、重启后装回、
+模块的页面文件）、`api.py` 的 `/modules` 六个接口和 `runtime_modules` 工具；页面「运行环境 → 模块」（`modules.js`，
+`view.js` 加了「模块」标签和 `#/runtime/m/<id>`）；示例模块 `tests/runtime_fixtures/hello_echo/`。
+
+验证：`tests/test_runtime_modules.py`（57 个，断网）——文件夹和 ZIP 装上后接口、工具、功能、数据目录都在；页面文件的类型、
+路径穿越 404、旧记号 404、不要口令、别的网页的 Origin 403；多包一层和垃圾文件；12 种坏 ZIP（绝对路径、`..`、反斜杠的 `..`、
+盘符、Windows 存不了的名字、符号链接、加了密码、只差大小写、既是文件又是文件夹、不是 ZIP、CRC 对不上、没有清单），
+不收时一个文件都不留；文件个数和大小的上限；文件夹里的符号链接；13 种路径写法（`clean_path`）；14 种坏清单；接口前缀、工具名、导入出错；停用 / 启用 / 重新加载（`close` 被调、改了的代码换上、
+记号换了、路由不重复）；定时任务和事件处理在停用后不再被调；依赖（等着、不让停、不让卸）和循环；卸载后数据留着、
+再装回来接着数；换版本要同意、数据留着；重启后按依赖装回；开关关掉再打开；门槛（没口令、别的网页、别的设备、相对路径）。
+浏览器面板（8070 的临时实例）：选文件夹装（用脚本造带 `webkitRelativePath` 的文件塞给页面自己的文件框，垃圾文件被滤掉）、
+打开模块页并问后端（次数跟着涨）、停用（接口 404、`closed.txt` 写了）、在模块页上直接「启用」、重新加载（记号换了）、
+用 .zip 再装一次时问"换成这一份？"并换上、坏清单的出错块、卸载（代码和记录没了、数据留着，装回来接着数到 3）、
+导入出错的模块（琥珀标签、橙字原因、没有「打开」）；800 宽深色、浅色，390 宽（「打开」和「…」挪到第二排）。
+
+没验到：真的系统选文件夹对话框（面板里是脚本塞的文件）；WebKit（Safari、Mac 版窗口）里 `webkitdirectory` 和
+`import()` 模块文件；安装包版（PyInstaller）里导入装上的模块（`kanpan_modules` 是运行时造的包，指向数据目录，
+理应不受冻结影响，但没打包试过）；Windows（路径规则有测试，等 GitHub Actions 的 Windows 机器跑）；全局导航里的入口（见 7.1）。
+iPhone 版（Swift）不跑 Python，没有运行环境，模块也就不搬。另：这一轮第一次连跑全部运行环境的测试时卡过一次（超过 10 分钟，
+停掉了），之后连跑 4 次都在 25 秒内跑完，带 `faulthandler_timeout` 也没再出现，原因没找到。

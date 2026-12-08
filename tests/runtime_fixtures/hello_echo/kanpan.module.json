@@ -1,0 +1,10 @@
+{
+  "manifest": 1,
+  "id": "hello_echo",
+  "name": "示例模块",
+  "version": "1.0.0",
+  "description": "测试用的示例：后端回一句话、记着被问了几次，页面上点一下就问一次。",
+  "requires": [],
+  "backend": "backend",
+  "page": {"entry": "web/page.js", "css": ["web/page.css"], "label": "示例", "icon": "module"}
+}

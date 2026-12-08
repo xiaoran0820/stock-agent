@@ -1,17 +1,19 @@
-// 运行环境页（#/runtime）：笔记本、装包、设置（模块随后加）。后端是 server/runtime，接口表在 docs/tx-runtime-notes.md 第 8 节。
+// 运行环境页（#/runtime）：笔记本、装包、模块、设置。后端是 server/runtime，接口表在 docs/tx-runtime-notes.md 第 8 节。
 //
-// 地址：#/runtime（笔记本列表）、#/runtime/nb/<id>（打开一个笔记本）、#/runtime/packages（装包）、#/runtime/settings（开关）。
+// 地址：#/runtime（笔记本列表）、#/runtime/nb/<id>（打开一个笔记本）、#/runtime/packages（装包）、
+// #/runtime/modules（从文件装的模块）、#/runtime/m/<id>[/<参数>]（模块自己的页面）、#/runtime/settings（开关）。
 // 默认关着：没打开时"笔记本"这一栏就是开关本身——说清代码以你的身份运行、没有沙箱，给一个「打开运行环境」。
 // 开关只能在运行服务的这台电脑上改；别的设备要用，得在这台电脑上打开「允许别的设备使用」（它们照样要登录）。
 
 import { emptyState, errorBox, fill, fmtAgo, h, icon, openMenu, openSheet, pageHead, skeleton, tabRow, toast } from "../ui.js";
 import { download, rt } from "./api.js";
 import { colabSection, importColabResult } from "./colab.js";
+import { ModuleHost, ModulesPanel } from "./modules.js";
 import { NotebookEditor } from "./notebook.js";
 import { PackagesPanel } from "./packages.js";
 
-const TABS = [["notebooks", "笔记本"], ["packages", "装包"], ["settings", "设置"]];
-const SUB_TABS = new Set(["packages", "settings"]);     // 地址就是 #/runtime/<它>
+const TABS = [["notebooks", "笔记本"], ["packages", "装包"], ["modules", "模块"], ["settings", "设置"]];
+const SUB_TABS = new Set(["packages", "modules", "settings"]);     // 地址就是 #/runtime/<它>
 const KERNEL_BRIEF = { starting: "内核启动中", idle: "内核空闲", busy: "正在跑", restarting: "重启中", dead: "内核退出了" };
 
 export default class RuntimeView {
@@ -33,6 +35,9 @@ export default class RuntimeView {
       onChange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importColabResult(this, f, this.colabSlot); } });
     this.colabSlot = h("div", { class: "rt-colab-slot" });   // 导回的进度和不收的原因（重画列表时留着）
     this.packages = new PackagesPanel(this);
+    this.modules = new ModulesPanel(this);
+    this.host = new ModuleHost(this);                   // 模块自己的页面放在这一页里（#/runtime/m/<id>）
+    this.arg = "";
     this.el.append(this.fileInput, this.zipInput);
   }
 
@@ -40,18 +45,27 @@ export default class RuntimeView {
   async show(arg) {
     const seq = (this.seq += 1);
     const a = arg || "";
-    const tab = SUB_TABS.has(a) ? a : "notebooks";
+    const tab = SUB_TABS.has(a) ? a : a.startsWith("m/") ? "modules" : "notebooks";
     this.tab = tab;
+    this.arg = a;
     this.tabs.set(tab);
     if (tab === "notebooks") this.nbHash = a.startsWith("nb/") ? `#/runtime/${a}` : "#/runtime";
     if (!a.startsWith("nb/") && this.editor) this.editor.pause();
     if (tab !== "packages") this.packages.stop();
+    if (a !== "modules") this.modules.stop();
+    if (!a.startsWith("m/")) this.host.hide();
     if (!this.status) fill(this.body, skeleton("rows"));
     if (!(await this.refreshStatus()) || seq !== this.seq) return;
     if (tab === "settings") { this.renderSettings(); return; }
     const block = this.blockedState();
     if (block) { fill(this.body, block); return; }
     if (tab === "packages") { fill(this.body, this.packages.el); this.packages.show(); return; }
+    if (a.startsWith("m/")) {
+      const [id, ...rest] = a.slice(2).split("/");
+      this.host.open(id, rest.join("/") || null, seq);
+      return;
+    }
+    if (tab === "modules") { fill(this.body, this.modules.el); this.modules.show(); return; }
     if (a.startsWith("nb/")) { this.openNotebook(a.slice(3), seq); return; }
     this.renderList(seq);
   }
@@ -59,9 +73,12 @@ export default class RuntimeView {
   hide() {
     if (this.editor) this.editor.pause();
     this.packages.stop();
+    this.modules.stop();
+    this.host.hide();
   }
 
   context() {
+    if (this.arg.startsWith("m/")) return this.host.context();
     const ed = this.editor;
     if (!ed || !ed.nb || this.tab !== "notebooks" || !this.nbHash.startsWith("#/runtime/nb/")) return null;
     const label = `笔记本：${ed.name}`;
@@ -80,6 +97,7 @@ export default class RuntimeView {
   }
 
   currentArg() {
+    if (this.arg.startsWith("m/")) return this.arg;
     if (SUB_TABS.has(this.tab)) return this.tab;
     return this.nbHash.replace(/^#\/runtime\/?/, "") || null;
   }

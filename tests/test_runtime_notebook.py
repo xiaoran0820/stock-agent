@@ -374,8 +374,9 @@ def test_switching_off_stops_kernels_and_deleting_drops_them(client):
 def test_assistant_tools_for_notebooks(client):
     tools = {t["name"]: t for t in client.app.state.modules.tools() if t["name"].startswith("runtime_")}
     assert set(tools) == {"runtime_run_python", "runtime_notebooks", "runtime_notebook_read",
-                          "runtime_notebook_edit", "runtime_notebook_run", "runtime_packages"}
+                          "runtime_notebook_edit", "runtime_notebook_run", "runtime_packages", "runtime_modules"}
     assert tools["runtime_notebooks"]["effects"] == ["read"] and tools["runtime_packages"]["effects"] == ["read"]
+    assert tools["runtime_modules"]["effects"] == ["read"] and tools["runtime_modules"]["handler"]({})["modules"] == []
     pkgs = tools["runtime_packages"]["handler"]({})                    # 只读：看得到自带的包，装不了
     assert any(b.lower().startswith("numpy==") for b in pkgs["bundled"]) and pkgs["installed"] == []
     assert set(tools["runtime_notebook_run"]["effects"]) == {"code", "write", "delete", "external"}

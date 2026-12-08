@@ -12,8 +12,8 @@ let tokenPromise = null;
 let tokenValue = "";            // 领到的口令：关页面前同步发的那一次保存要用
 
 export class RuntimeApiError extends ApiError {
-  constructor(message, status, code) {
-    super(message, status);
+  constructor(message, status, code, data = null) {
+    super(message, status, data);
     this.code = code || "";
   }
 }
@@ -30,7 +30,7 @@ function token() {
 async function send(method, path, body, { auth = true, signal, raw = false, blob } = {}) {
   const init = { method, credentials: "same-origin", signal, headers: { "X-Requested-With": "stockagent" } };
   if (auth) init.headers[TOKEN_HEADER] = await token();
-  if (blob !== undefined) {                               // 请求体就是文件本身（导回 Colab 的结果压缩包）
+  if (blob !== undefined) {                               // 请求体就是文件本身（导回 Colab 的结果、模块的 ZIP）
     init.headers["Content-Type"] = "application/zip";
     init.body = blob;
   } else if (body !== undefined) {
@@ -51,7 +51,7 @@ async function send(method, path, body, { auth = true, signal, raw = false, blob
     if (resp.status === 401) window.dispatchEvent(new Event("auth-required"));
     let message = data && data.error;
     if (!message && data && Array.isArray(data.detail)) message = "输入的内容不符合要求";
-    throw new RuntimeApiError(message || `请求失败（${resp.status}）`, resp.status, data && data.code);
+    throw new RuntimeApiError(message || `请求失败（${resp.status}）`, resp.status, data && data.code, data);
   }
   return data;
 }
@@ -109,6 +109,13 @@ export const rt = {
     undefined, { raw: true }),
   colabDelete: (jobId) => call("DELETE", `/api/runtime/colab/${encodeURIComponent(jobId)}`),
   colabImport: (file) => call("POST", "/api/runtime/colab/import", undefined, { blob: file }),
+
+  // 从文件装模块（后端 server/runtime/modules.py，说明在 docs/tx-runtime-notes.md 第 7 节）。列表不要口令
+  modules: () => call("GET", "/api/runtime/modules", undefined, { auth: false }),
+  /** zip 是 Blob / File（选的文件夹由 modules.js 先打成不压缩的 ZIP）；replace = 已经装了时换成这一份。 */
+  modInstall: (zip, replace = false) => call("POST", `/api/runtime/modules/install${replace ? "?replace=true" : ""}`, undefined, { blob: zip }),
+  modAction: (id, action) => call("POST", `/api/runtime/modules/${encodeURIComponent(id)}/${action}`),
+  modUninstall: (id) => call("DELETE", `/api/runtime/modules/${encodeURIComponent(id)}`),
 };
 
 /** 关页面（刷新、关窗口）前最后存一次：页面马上就没了，等不到异步领口令，所以用已经领到的口令、keepalive 发出去。
