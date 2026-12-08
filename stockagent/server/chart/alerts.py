@@ -10,6 +10,9 @@
 - 取数（`Feed`）：定下来的日 K 每只股票每个交易日只取一次（收盘定下来以后再取一次拿到当天这根），盘中这根用批量行情拼上；
   周线、月线由日线合成。每轮检查只发一次批量行情请求。分钟周期的警报要逐只取分钟 K 线，一分钟最多一次。
 - 只在数据变了的时候判断（行情变了，或者多了一根定下来的 K 线）：休市时不会对着不动的价格反复提醒。
+- 足迹图连续失衡、Delta、CVD 要行情模块录下来的分笔：经注册表调它登记的只读工具取（`orderflow.Recorded`，方案 8.7），
+  和图上用同一份数。没录到的 K 线 Delta、CVD 按更小周期推算，触发记录里写明是推算的；足迹图的条件那一根不算，
+  记成"没判断成"并说明原因，不当成没触发。建警报不会替用户开始录。
 - 先写日志、再通知。软件关着的时候不判断，打开后也不补。
 """
 
@@ -29,6 +32,7 @@ import pandas as pd
 from ...data import service as ds
 from ...data.http import DataError
 from ...markets import MARKET_TZ, SymbolError, day_bar_final
+from ..registry import ToolUnavailable
 from . import bars as bars_mod
 from . import formula as fm
 from . import library as lib
@@ -84,15 +88,19 @@ def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
     if kind == "volume_ratio":
         return {"kind": kind, "n": _int(raw.get("n", 5), "量比的天数", 1, 250)}
     if kind == "footprint":
-        if of.provider() is None:
-            raise ChartError(of.NO_ALERT_TRADES)
         side = raw.get("side") or "buy"
         if side not in ("buy", "sell"):
             raise ChartError("足迹图的失衡要选主动买（buy）或主动卖（sell）")
         ratio = _num(raw.get("ratio", of.RATIO_DEFAULT), "失衡倍数")
         if not 1.01 <= ratio <= 100:
             raise ChartError("失衡倍数要在 1.01 到 100 之间")
-        return {"kind": kind, "side": side, "ratio": ratio, "run": _int(raw.get("run", of.RUN_DEFAULT), "连续格数", 1, 20)}
+        out = {"kind": kind, "side": side, "ratio": ratio, "run": _int(raw.get("run", of.RUN_DEFAULT), "连续格数", 1, 20)}
+        if raw.get("step") is not None:          # 价位步长；不给就和图上一样自动取（orderflow.auto_step）
+            step = _num(raw["step"], "价位步长")
+            if not 0 < step <= 1000:
+                raise ChartError("价位步长要大于 0、不超过 1000")
+            out["step"] = step
+        return out
     if kind == "drawing":
         did = raw.get("id")
         if not isinstance(did, str) or not did or len(did) > 40:
@@ -148,8 +156,20 @@ def check_condition(raw, formulas: dict | None = None) -> dict:
     return out
 
 
-def check_alert(raw: dict, formulas: dict | None = None, now: float | None = None) -> dict:
-    """检查前端（或助手）发来的警报定义，返回整理过的。formulas：{id: 保存的公式}，用公式 id 时要。"""
+def uses(alert_or_conds, test) -> bool:
+    """条件里有没有满足 test(操作数) 的。"""
+    conds = alert_or_conds.get("conditions") if isinstance(alert_or_conds, dict) else alert_or_conds
+    return any(test(o) for c in conds or [] for o in (c.get("left"), c.get("right"), c.get("right2")) if o)
+
+
+def is_flow(o: dict) -> bool:
+    """Delta、CVD 这两个指标（要分笔，没有就推算）。"""
+    return o.get("kind") == "indicator" and o.get("id") in ("cvd", "delta")
+
+
+def check_alert(raw: dict, formulas: dict | None = None, now: float | None = None, trades_ok: bool | None = None) -> dict:
+    """检查前端（或助手）发来的警报定义，返回整理过的。formulas：{id: 保存的公式}，用公式 id 时要。
+    trades_ok：后台取得到行情模块录的分笔不（`orderflow.Recorded.available`）；False 时足迹图的条件建不了。"""
     if not isinstance(raw, dict):
         raise ChartError("警报要是一个对象")
     try:
@@ -161,6 +181,14 @@ def check_alert(raw: dict, formulas: dict | None = None, now: float | None = Non
     if not isinstance(conds, list) or not 1 <= len(conds) <= MAX_CONDITIONS:
         raise ChartError(f"条件要 1 到 {MAX_CONDITIONS} 个（同时满足才提醒）")
     conditions = [check_condition(c, formulas) for c in conds]
+    if uses(conditions, lambda o: o.get("kind") == "footprint"):
+        why = of.footprint_support(sym, period)
+        if why:
+            raise ChartError(why)
+        if sym.market != "CN":
+            raise ChartError("足迹图的条件只有 A 股能用：分笔由行情模块录在本机，现在只录 A 股")
+        if trades_ok is False:
+            raise ChartError(of.NO_ALERT_TRADES)
     freq = raw.get("frequency") or "once"
     if freq not in FREQUENCIES:
         raise ChartError(f"频率只能是：{'、'.join(FREQUENCIES.values())}")
@@ -188,7 +216,8 @@ def describe_operand(o: dict) -> str:
     if k == "indicator":
         spec = lib.BY_ID[o["id"]]
         out = next(x for x in spec.outputs if x.key == o["output"])
-        return f"{spec.short} {lib.label(out.label, o['params'])}"
+        lab = lib.label(out.label, o["params"])
+        return lab if lab.startswith(spec.short) else f"{spec.short} {lab}"      # "RSI6"，不写成 "RSI RSI6"
     if k == "formula":
         return f"公式「{o['output']}」"
     if k == "drawing":
@@ -197,7 +226,8 @@ def describe_operand(o: dict) -> str:
         return f"量比（{o['n']} 根）"
     if k == "footprint":
         side = "主动买" if o["side"] == "buy" else "主动卖"
-        return f"足迹图{side}连续失衡（{o['ratio']:g} 倍、连续 {o['run']} 格，段数）"
+        step = f"、价位步长 {o['step']:g}" if o.get("step") else ""
+        return f"足迹图{side}连续失衡（{o['ratio']:g} 倍、连续 {o['run']} 格{step}，段数）"
     return OPERANDS[k]
 
 
@@ -334,12 +364,21 @@ class Frame:
     quote: dict | None = None
     dates: list[str] = field(default_factory=list)
     sym: object = None                  # 订单流（Delta、CVD、足迹图）要用
+    recorded: object = None             # orderflow.Recorded：经注册表取行情模块录的分笔
+
+    def trades(self, step: float | None = None, levels: bool = False) -> dict | None:
+        """这张表对应的录下来的分笔（orderflow.Recorded.get）；没接上来源、不是 A 股时 None。
+        工具调不了抛 ToolUnavailable。"""
+        if self.recorded is None or self.sym is None:
+            return None
+        return self.recorded.get(self.sym, self.period, len(self.df), step, levels)
 
 
 class Feed:
     """警报和"按条件扫一遍"取 K 线：定下来的日 K 每只股票每个交易日只取一次；取失败了 5 分钟内不再试。"""
 
-    def __init__(self) -> None:
+    def __init__(self, recorded: "of.Recorded | None" = None) -> None:
+        self.recorded = recorded            # 足迹图、Delta、CVD 的条件取录下来的分笔（见 orderflow.Recorded）
         self._daily: dict[tuple, _Daily] = {}
         self._failed: dict[tuple, float] = {}
         self._minutes: dict[tuple, tuple[float, object]] = {}
@@ -393,7 +432,7 @@ class Feed:
             forming = bool(len(df)) and live and bars_mod.period_forming(df["date"].iloc[-1].date(), period,
                                                                        sym.market, now)
         df = df.iloc[-SERIES_BARS - 300:].reset_index(drop=True)
-        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym)
+        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym, self.recorded)
 
     def _minute_frame(self, sym, period: str, now: datetime, live: bool) -> Frame:
         key = (sym.canonical, period)
@@ -409,12 +448,14 @@ class Feed:
         forming = b.forming
         if forming and not live:
             df, forming = df.iloc[:-1].reset_index(drop=True), False
-        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym)
+        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym, self.recorded)
 
 
 # ------------------------------------------------------------------ 判断 ----
 
-def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None) -> np.ndarray:
+def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None,
+                   notes: list[str] | None = None) -> np.ndarray:
+    """操作数在每根上的值。notes：要写进结果的说明（比如最后一根的 Delta 是推算的）往这里加。"""
     df, n = fr.df, len(fr.df)
     k = o["kind"]
     if k == "price":
@@ -435,13 +476,32 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None) 
         return lib.div(v, lib.ref(lib.sma(v, o["n"]), 1))
     if k == "indicator":
         ctx = {"period": fr.period}
-        if o["id"] in ("cvd", "delta") and fr.sym is not None:
-            ctx["orderflow"] = lambda mode: of.delta_series(df, fr.sym, fr.period, mode)
-        return lib.compute(o["id"], o["params"], df, ctx)["outputs"][o["output"]]
+        why = ""
+        if is_flow(o) and fr.sym is not None:
+            try:
+                trades = fr.trades()
+            except ToolUnavailable:
+                trades, why = None, "行情模块没起来，拿不到录的分笔"
+            if trades and trades.get("error"):
+                why = f"分笔没取到：{trades['error']}"
+            ctx["orderflow"] = lambda mode: of.delta_series(df, fr.sym, fr.period, mode, trades=trades)
+        outs = lib.compute(o["id"], o["params"], df, ctx)["outputs"]
+        if is_flow(o) and notes is not None and n:
+            note = flow_note(o, outs.get("est"), fr)
+            if note:
+                notes.append(note + (f"（{why}）" if why else ""))
+        return outs[o["output"]]
     if k == "footprint":
         if fr.sym is None:
             raise ChartError("足迹图的条件要知道是哪只股票")
-        return of.stacked_series(df, fr.sym, fr.period, o["side"], o["ratio"], o["run"])
+        try:
+            trades = fr.trades(o.get("step"), levels=True)
+        except ToolUnavailable:
+            raise ChartError(of.NO_ALERT_TRADES) from None
+        vals = of.stacked_series(df, fr.sym, fr.period, o["side"], o["ratio"], o["run"], trades, o.get("step"))
+        if n and np.isnan(vals[-1]):
+            raise ChartError(of.LAST_NOT_RECORDED.format(sym=fr.sym.canonical))
+        return vals
     if k == "formula":
         lines = fm.run(o["code"], df, o.get("params"))
         return next(x["values"] for x in lines if x["name"] == o["output"])
@@ -454,6 +514,29 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None) 
             raise ChartError("这条线没有第 %d 条" % (o.get("line", 0) + 1))
         return values[o.get("line", 0)]
     raise ChartError(f"不认识的条件：{k}")
+
+
+def flow_note(o: dict, est, fr: Frame) -> str:
+    """Delta、CVD 用到了推算的数时，说一句（警报上标明是推算的，方案 8.7）。Delta 看最新这根；CVD 看累加的那一段
+    （按天归零的看今天，不归零的看整张表）里有几根是推算的。"""
+    if est is None or not len(est):
+        return ""
+    est = np.asarray(est, dtype=float)
+    if o["id"] == "delta":
+        last = est[-1]
+        return f"Delta 最新这根没有录到分笔，{of.ESTIMATED[int(last)]}" if last in of.ESTIMATED else ""
+    reset = (o.get("params") or {}).get("reset") or "auto"
+    if reset == "auto":
+        reset = "session" if bars_mod.is_minute(fr.period) else "none"
+    window = est
+    if reset == "session":
+        days = pd.to_datetime(fr.df["date"]).dt.normalize().to_numpy()
+        window = est[days == days[-1]]
+    guessed = int(np.isin(window, list(of.ESTIMATED)).sum())
+    if not guessed:
+        return ""
+    total = int((~np.isnan(window)).sum())
+    return f"CVD 累加的 {total} 根里有 {guessed} 根没有录到分笔，是推算的"
 
 
 class MissingDrawing(ChartError):
@@ -483,9 +566,10 @@ def evaluate(conditions: list[dict], fr: Frame, drawings: dict | None = None, mo
     details: list[dict] = []
     all_ok = True
     for k, c in enumerate(conditions):
-        L = operand_series(c["left"], fr, drawings)
-        R = operand_series(c["right"], fr, drawings) if "right" in c else None
-        R2 = operand_series(c["right2"], fr, drawings) if "right2" in c else None
+        notes: list[str] = []
+        L = operand_series(c["left"], fr, drawings, notes)
+        R = operand_series(c["right"], fr, drawings, notes) if "right" in c else None
+        R2 = operand_series(c["right2"], fr, drawings, notes) if "right2" in c else None
         cur = (L[-1], R[-1] if R is not None else None, R2[-1] if R2 is not None else None)
         ok = False
         op = c["op"]
@@ -517,7 +601,8 @@ def evaluate(conditions: list[dict], fr: Frame, drawings: dict | None = None, mo
                 change = change if op.startswith("moving_up") else -change
                 ok = math.isfinite(change) and change >= c["amount"]
         details.append({"text": describe(c), "ok": bool(ok), "left": _f(cur[0]), "right": _f(cur[1]),
-                        **({"right2": _f(cur[2])} if cur[2] is not None else {})})
+                        **({"right2": _f(cur[2])} if cur[2] is not None else {}),
+                        **({"note": "；".join(dict.fromkeys(notes))} if notes else {})})
         all_ok = all_ok and bool(ok)
     return all_ok, details, new_base
 
@@ -649,6 +734,8 @@ class AlertEngine:
         self.seen[a["id"]] = sig
         bar = fr.dates[-1]
         if not ok:
+            if "error" in (a.get("state") or {}):
+                self.store.update_alert(a["id"], state=state)      # 这次判断成了：清掉上次没判断成的原因
             return None
         if freq == "once_per_bar" and state.get("fired_bar") == bar:
             return None
@@ -663,6 +750,9 @@ class AlertEngine:
         payload = {"symbol": a["symbol"], "stock": name, "alert": a.get("name") or "", "message": text,
                    "price": price, "bar": bar, "period": a["period"], "frequency": a["frequency"],
                    "conditions": details, "sound": a.get("sound", True)}
+        notes = [d["note"] for d in details if d.get("note")]
+        if notes:
+            payload["notes"] = notes              # 比如 Delta 是推算的：触发记录和弹出的提示里写明
         entry = self.store.log_fire(a["id"], payload, at=wall)          # 先写日志，再通知
         state.update({"fired": int(state.get("fired") or 0) + 1, "fired_at": wall, "fired_bar": bar})
         self.store.update_alert(a["id"], status="triggered" if a["frequency"] == "once" else None, state=state)

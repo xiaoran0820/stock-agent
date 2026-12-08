@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from ...data import service as ds
 from ..quant import signals as signals_mod
 from ..quant import strategies as strat
+from ..registry import ToolUnavailable
 from . import alerts as al
 from . import bars as bars_mod
 from . import charttypes as ct
@@ -55,7 +56,8 @@ def _guard(fn, *args, **kwargs):
         raise HTTPException(400, str(exc)) from None
 
 
-def meta() -> dict:
+def meta(alert_trades: bool = False) -> dict:
+    """alert_trades：警报在后台取得到行情模块录的分笔不（orderflow.Recorded.available）。"""
     return {
         "indicators": lib.catalog(), "categories": list(lib.CATEGORIES),
         "not_done": [{"name": n, "why": w} for n, w in lib.NOT_DONE],
@@ -73,6 +75,7 @@ def meta() -> dict:
         "python": {"doc": PY_DOC, "example": PY_EXAMPLE, "styles": list(series.PY_STYLES), "max_len": series.PY_MAX},
         "orderflow": {"clusters": of.CLUSTERS, "footprint_periods": list(of.FOOTPRINT_PERIODS),
                       "has_trades": of.provider() is not None, "has_book": of.book_provider() is not None,
+                      "alert_trades": bool(alert_trades or of.provider() is not None),
                       "no_alert_trades": of.NO_ALERT_TRADES,
                       "sample_note": of.SAMPLE_NOTE, "no_trades": of.NO_TRADES, "heatmap_cn_hk": of.HEATMAP_CN_HK,
                       "max_footprint_bars": of.MAX_FOOTPRINT_BARS, "ratio": of.RATIO_DEFAULT, "run": of.RUN_DEFAULT},
@@ -110,6 +113,29 @@ def _check_drawing_refs(store: ChartStore, alert: dict) -> None:
             raise ChartError("这种线（竖线、文字、量尺等）不能当警报的条件")
 
 
+def _flow_warnings(alert: dict, recorded: of.Recorded) -> list[str]:
+    """建好、改好警报时说一声：用到分笔的条件（足迹图、Delta、CVD），这只没在录的话会怎样。不替用户开始录（方案 8.7）。"""
+    fp = al.uses(alert, lambda o: o.get("kind") == "footprint")
+    flow = al.uses(alert, al.is_flow)
+    if not (fp or flow) or alert.get("market") != "CN":
+        return []
+    try:
+        got = recorded.get(ds.resolve(alert["symbol"]), "1m", 1, cache=False) or {}      # 现取：可能刚点了开始录
+    except ToolUnavailable:
+        return [] if fp else ["Delta、CVD：行情模块没起来，拿不到录的分笔，都按更小周期的 K 线推算（触发记录里会写明）。"]
+    except ChartError as exc:
+        return [f"录的分笔没读到：{exc}"]
+    if got.get("error"):
+        return [f"录的分笔没读到：{got['error']}"]
+    state = got.get("recording")
+    if state == "running":
+        return []
+    head = f"{alert['symbol']} 的分笔录制停了" if state == "stopped" else f"还没有录过 {alert['symbol']} 的分笔"
+    parts = (["足迹图的条件要录到以后才算得出来（没录到的那根不算，警报那一行会写明）"] if fp else []) + \
+            (["Delta、CVD 没录到的 K 线按更小周期的 K 线推算（触发记录里会写明）"] if flow else [])
+    return [f"{head}：{'；'.join(parts)}。要录就在「看板 → 数据源 → 订单流录制」里点开始，建警报不会替你开始录。"]
+
+
 def _check_template(store: ChartStore, payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise ChartError("模板要是一个对象")
@@ -143,7 +169,9 @@ def _check_formula(payload: dict) -> dict:
     return {"code": payload.get("code"), "params": comp.params, "outputs": comp.outputs, "placement": placement}
 
 
-def _tools(store: ChartStore, engine: al.AlertEngine, watchlist) -> list[dict]:
+def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Recorded | None = None) -> list[dict]:
+    recorded = recorded or of.Recorded()
+
     def t_indicators(args: dict):
         inds = args.get("indicators") or []
         if not isinstance(inds, list) or not 1 <= len(inds) <= TOOL_INDICATORS:
@@ -178,10 +206,14 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist) -> list[dict]:
                 "note": "警报只是到了条件就提醒，不会下单。"}
 
     def t_create_alert(args: dict):
-        alert = al.check_alert(args, {f["id"]: f for f in store.formulas()})
+        alert = al.check_alert(args, {f["id"]: f for f in store.formulas()}, trades_ok=recorded.available())
         _check_drawing_refs(store, alert)
         saved = store.add_alert(alert)
-        return {"alert": _alert_view(saved), "note": "已经建好。这只是到了条件就提醒（页面弹出、记日志），不会下单。"}
+        out = {"alert": _alert_view(saved), "note": "已经建好。这只是到了条件就提醒（页面弹出、记日志），不会下单。"}
+        warnings = _flow_warnings(alert, recorded)
+        if warnings:
+            out["warnings"] = warnings
+        return out
 
     def t_drawings(args: dict):
         canonical = ds.resolve(str(args.get("symbol") or "")).canonical
@@ -246,7 +278,9 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist) -> list[dict]:
 
 def register(deps):
     store = ChartStore(deps.settings.data_dir / "chart.db")
-    engine = al.AlertEngine(store, publish=deps.events.publish)
+    # 警报、扫描要的分笔：到用的时候经注册表调行情模块的只读工具（注册时 deps.registry 还没填上）
+    recorded = of.Recorded(lambda: deps.registry)
+    engine = al.AlertEngine(store, publish=deps.events.publish, feed=al.Feed(recorded))
     app = deps.app
     app.state.chart_store = store                 # 测试里拿得到；别的模块不要直接用（走 deps.events）
     app.state.chart_alerts = engine
@@ -260,7 +294,7 @@ def register(deps):
 
     @app.get("/api/chart/meta")
     def chart_meta():
-        return meta()
+        return meta(recorded.available())
 
     def runtime():
         return getattr(app.state, "runtime", None)
@@ -331,10 +365,14 @@ def register(deps):
         return {"alerts": [_alert_view(a) for a in store.alerts(status)], "last_check": engine.last_run,
                 "last_log_id": store.last_log_id(), "check_seconds": al.CHECK_SECONDS, "live": bool(deps.live)}
 
+    def _with_warnings(view: dict, alert: dict) -> dict:
+        warnings = _flow_warnings(alert, recorded)
+        return {**view, "warnings": warnings} if warnings else view
+
     def _create(payload: dict):
-        alert = al.check_alert(payload, formulas_map())
+        alert = al.check_alert(payload, formulas_map(), trades_ok=recorded.available())
         _check_drawing_refs(store, alert)
-        return _alert_view(store.add_alert(alert))
+        return _with_warnings(_alert_view(store.add_alert(alert)), alert)
 
     @app.post("/api/chart/alerts")
     def alerts_create(payload: dict = Body(...)):
@@ -343,10 +381,10 @@ def register(deps):
     def _update(aid: str, payload: dict):
         if store.alert(aid) is None:
             raise ChartError("这个警报不在了")
-        alert = al.check_alert(payload, formulas_map())
+        alert = al.check_alert(payload, formulas_map(), trades_ok=recorded.available())
         _check_drawing_refs(store, alert)
         engine.reset(aid)
-        return _alert_view(store.update_alert(aid, alert, status="active", state={}))
+        return _with_warnings(_alert_view(store.update_alert(aid, alert, status="active", state={})), alert)
 
     @app.put("/api/chart/alerts/{aid}")
     def alerts_update(aid: str, payload: dict = Body(...)):
@@ -496,4 +534,4 @@ def register(deps):
             return {**book, **of.ladder(book)}
         return _guard(work)
 
-    return {"features": ["chart"], "tools": _tools(store, engine, watchlist), "close": store.close}
+    return {"features": ["chart"], "tools": _tools(store, engine, watchlist, recorded), "close": store.close}

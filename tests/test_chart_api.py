@@ -15,6 +15,7 @@ from stockagent.config import Settings
 from stockagent.data import service as ds
 from stockagent.markets import MARKET_TZ
 from stockagent.server.app import create_app
+from stockagent.server.registry import ToolUnavailable
 
 from .conftest import make_frame
 
@@ -141,6 +142,47 @@ def test_alerts_flow_fires_logs_and_publishes(client):
     assert client.put("/api/chart/alerts/nope", json={"symbol": "600000.SH", "conditions": [cond]}).status_code == 400
     assert client.delete(f"/api/chart/alerts/{a['id']}").json() == {"deleted": True}
     assert client.get("/api/chart/alerts").json()["alerts"] == []
+
+
+def test_orderflow_alerts_go_through_the_market_modules_read_only_tool(client, monkeypatch):
+    """足迹图、Delta、CVD 的警报经注册表调行情模块登记的只读工具取分笔：工具在不在决定页面能不能选、能不能建；
+    这只没在录时建好以后说清会怎样（不替用户开始录：只调了这一个只读工具）。注册表换成替身，和行情模块现在登记了什么无关。"""
+    reg = client.app.state.modules
+    create_tool = tool(client, "chart_create_alert")["handler"]          # 下面换掉 tools() 之前先拿到
+    calls = []
+    present = {"on": True}
+
+    def read(name, args):
+        calls.append((name, dict(args)))
+        if not present["on"] or name != "market_orderflow_bars":
+            raise ToolUnavailable(name)
+        return {"symbol": args["symbol"], "market": "CN", "period": args["period"], "step": 0.01, "bars": [],
+                "recording": None, "segments": [], "notes": []}
+    monkeypatch.setattr(reg, "read", read)
+    monkeypatch.setattr(reg, "tools", lambda: [{"name": "market_orderflow_bars", "effects": ["read"]}] if present["on"] else [])
+    assert client.get("/api/chart/meta").json()["orderflow"]["alert_trades"] is True
+    fp = {"left": {"kind": "footprint", "side": "buy"}, "op": "greater", "right": {"kind": "value", "value": 0}}
+    a = client.post("/api/chart/alerts", json={"symbol": "600000.SH", "conditions": [fp]})
+    assert a.status_code == 200, a.text
+    warn = a.json()["warnings"]
+    assert len(warn) == 1 and "还没有录过 600000.SH 的分笔" in warn[0] and "不会替你开始录" in warn[0]
+    assert {name for name, _ in calls} == {"market_orderflow_bars"}
+    delta = {"left": {"kind": "indicator", "id": "delta"}, "op": "greater", "right": {"kind": "value", "value": 0}}
+    d = client.post("/api/chart/alerts", json={"symbol": "600000.SH", "conditions": [delta]}).json()
+    assert "推算" in d["warnings"][0]
+    plain = client.post("/api/chart/alerts", json={"symbol": "600000.SH", "conditions": [
+        {"left": {"kind": "price"}, "op": "greater", "right": {"kind": "value", "value": 5}}]}).json()
+    assert "warnings" not in plain
+    created = create_tool({"symbol": "600000.SH", "conditions": [fp]})
+    assert "不会替你开始录" in created["warnings"][0]
+
+    present["on"] = False                                        # 行情模块没起来、卸掉了
+    assert client.get("/api/chart/meta").json()["orderflow"]["alert_trades"] is False
+    r = client.post("/api/chart/alerts", json={"symbol": "600000.SH", "conditions": [fp]})
+    assert r.status_code == 400 and "拿不到录下来的分笔" in r.json()["error"]
+    d = client.post("/api/chart/alerts", json={"symbol": "600000.SH", "conditions": [delta]}).json()
+    assert "行情模块没起来" in d["warnings"][0]
+    no_recommending(json.dumps([warn, d["warnings"]], ensure_ascii=False))
 
 
 def test_templates_formulas_notes_layout(client):

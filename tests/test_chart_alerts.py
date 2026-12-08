@@ -80,7 +80,9 @@ def test_check_alert_errors(raw, msg):
 def test_describe():
     c = al.check_condition({"left": {"kind": "indicator", "id": "rsi", "params": {"n1": 6}}, "op": "crossing_down",
                             "right": val(30)})
-    assert al.describe(c) == "RSI RSI6 下穿 30"
+    assert al.describe(c) == "RSI6 下穿 30"                       # 线名里已经有指标名，不再重复
+    macd = al.check_condition({"left": {"kind": "indicator", "id": "macd", "output": "dif"}, "op": "greater", "right": val(0)})
+    assert al.describe(macd) == "MACD DIF 大于 0"
     m = al.check_condition({"left": PRICE, "op": "moving_up_pct", "amount": 5, "bars": 3})
     assert al.describe(m) == "价格 3 根里上涨至少 5%"
 

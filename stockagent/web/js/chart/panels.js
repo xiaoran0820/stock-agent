@@ -503,10 +503,10 @@ function operandPicker(ctx, side, init) {
   const kinds = (side === "left" ? LEFT_KINDS : RIGHT_KINDS)
     .filter((k) => (k !== "drawing" || ctx.drawing) && (k !== "footprint" || ctx.footprint));
   const first = init && kinds.includes(init.kind) ? init.kind : kinds[0];
-  // 足迹图连续失衡：后台拿不到录下来的分笔时变灰，字面上说为什么（警报和扫描都在后台算）
-  const fpOff = !meta.orderflow.has_trades && init?.kind !== "footprint";
+  // 足迹图连续失衡：后台拿不到录下来的分笔（行情模块没起来）时变灰，字面上说为什么（警报和扫描都在后台算）
+  const fpOff = !meta.orderflow.alert_trades && init?.kind !== "footprint";
   const kindSel = selectEl(kinds.map((k) => (k === "footprint" && fpOff
-    ? [k, `${meta.alerts.operands[k]}（暂时用不了：警报拿不到录下来的分笔）`, true]
+    ? [k, `${meta.alerts.operands[k]}（用不了：行情模块没起来，拿不到录的分笔）`, true]
     : [k, meta.alerts.operands[k]])), first, side === "left" ? "左边是什么" : "右边是什么");
   const extra = h("span", { class: "ct-operand-extra" });
   const listeners = [];
@@ -623,15 +623,25 @@ function operandPicker(ctx, side, init) {
       const sideSel = selectEl([["buy", "主动买"], ["sell", "主动卖"]], o.side || "buy", "哪一边");
       const ratio = numInput(o.ratio ?? of.ratio, { min: 1.01, max: 100 });
       const run = numInput(o.run ?? of.run, { min: 1, max: 20, step: 1 });
+      // 价位步长：图上正画着同一只、同一周期的足迹图时带上图上当时的步长，算出来的段数和图上一样；
+      // 不填按图上同样的办法自动取（图上显示的范围不一样时可能差一档）
+      const fp = ctx.cell?.data?.footprint;
+      const chartStep = fp?.available && ctx.cell.spec.symbol === ctx.symbol && ctx.cell.spec.period === ctx.period ? fp.step : undefined;
+      const stepIn = numInput(o.step ?? chartStep, { min: 0, placeholder: "自动" });
       ratio.setAttribute("aria-label", "失衡倍数");
       run.setAttribute("aria-label", "连续几格");
-      extra.append(sideSel, h("span", { class: "ct-cond-word" }, "倍数"), ratio, h("span", { class: "ct-cond-word" }, "连续"), run,
-        h("span", { class: "ct-cond-word" }, "格"));
+      stepIn.setAttribute("aria-label", "价位步长（不填就和图上一样自动取）");
+      stepIn.title = "价位步长：几分钱算一格。不填就和图上一样自动取";
+      // 每个数和它的字连在一起，窄屏上整组换行，不把"连续"和它的输入框拆到两行
+      const pair = (...kids) => h("span", { class: "ct-cond-pair" }, ...kids.map((k) => (typeof k === "string" ? h("span", { class: "ct-cond-word" }, k) : k)));
+      extra.append(sideSel, pair("倍数", ratio), pair("连续", run, "格"), pair("步长", stepIn));
       read = () => {
         const r = Number(ratio.value), n = Number(run.value);
+        const st = stepIn.value.trim() === "" ? null : Number(stepIn.value);
         if (!(r >= 1.01 && r <= 100)) throw new Error("失衡倍数要在 1.01 到 100 之间");
         if (!Number.isInteger(n) || n < 1 || n > 20) throw new Error("连续格数要是 1 到 20 的整数");
-        return { kind: "footprint", side: sideSel.value, ratio: r, run: n };
+        if (st !== null && !(st > 0 && st <= 1000)) throw new Error("价位步长要大于 0（不填就和图上一样自动取）");
+        return { kind: "footprint", side: sideSel.value, ratio: r, run: n, ...(st !== null ? { step: st } : {}) };
       };
     }
   };
@@ -644,6 +654,8 @@ function operandPicker(ctx, side, init) {
     onKind: (fn) => listeners.push(fn),
     /** 周期换了：画的线要重新列（线是按股票 × 周期存的）。 */
     refresh: () => { if (kindSel.value === "drawing") paint({ kind: "drawing" }); },
+    /** 是"数值"时换一个数。 */
+    setValue: (v) => { if (kindSel.value === "value") paint({ kind: "value", value: v }); },
     peek: () => last,
   };
 }
@@ -674,6 +686,13 @@ function conditionRow(ctx, c, onRemove) {
   };
   opSel.addEventListener("change", layout);
   right.onKind(layout);
+  // 左边换成足迹图（数的是段数）：右边还是股价、"上穿"都没有意义，先换成"大于 0"
+  left.onKind(() => {
+    if (left.kind() !== "footprint") return;
+    if (right.kind() === "value") right.setValue(0);
+    if (!MOVING.has(opSel.value) && !["greater", "less"].includes(opSel.value)) opSel.value = "greater";
+    layout();
+  });
   layout();
   const el = h("div", { class: "ct-cond" }, no, h("div", { class: "ct-cond-body" }, left.el, opSel, right.el, moving, r2), del);
   return {
@@ -780,9 +799,14 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
     try {
       const saved = alert ? await chartApi.updateAlert(alert.id, body) : await chartApi.createAlert(body);
       close();
-      toast(`${alert ? "改好了" : "建好了"}：${(saved.texts || []).join("，且 ")}。到了条件会弹出来提醒，不会下单`);
+      const done = `${alert ? "改好了" : "建好了"}：${(saved.texts || []).join("，且 ")}。到了条件会弹出来提醒，不会下单`;
+      // 用到分笔的条件、这只又没在录：说清会怎样，留到用户关掉（不替用户开始录）
+      if (saved.warnings?.length) flowNotice(view, done, saved.warnings, () => onDone && onDone(saved));
+      else {
+        toast(done);
+        if (onDone) onDone(saved);
+      }
       view.refreshAlertCount();
-      if (onDone) onDone(saved);
     } catch (e) {
       showErr(msg, e.message);
     }
@@ -800,6 +824,19 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
       h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => close() }, "取消"),
       h("button", { class: "btn btn-small btn-primary", type: "submit" }, alert ? "改好了" : "建好警报")));
   close = sheet(alert ? "改警报" : "新建警报", body, { wide: true });
+}
+
+/** 建好了警报，但它要的分笔没在录：说清楚，给去录制的入口。onClose：关掉以后（比如回到警报列表）。 */
+function flowNotice(view, done, warnings, onClose) {
+  let close = null;
+  const go = view.app.has("market")
+    ? h("a", { class: "btn btn-small", href: "#/board/sources", onClick: () => close() }, "去录制") : null;
+  const body = h("div", { class: "ct-panel" },
+    h("p", { class: "ct-desc" }, `${done}。`),
+    ...warnings.map((w) => h("p", { class: "ct-row-warn" }, w)),
+    h("div", { class: "ct-actions" }, h("span", { class: "grow" }), go,
+      h("button", { class: "btn btn-small btn-primary", type: "button", onClick: () => close() }, "知道了")));
+  close = sheet("警报建好了", body, { onClose });
 }
 
 /** 警报列表和触发记录。 */
@@ -828,7 +865,7 @@ export async function alertsSheet(view) {
     const texts = (a.texts || []).join("，且 ");
     // 判断出错、线没了被停掉的：在这一行里说出来（不然只是不响，看不出为什么）
     const trouble = a.status === "paused" && a.state?.reason ? `停了：${a.state.reason}`
-      : a.status === "active" && a.state?.error ? `上次判断出错：${a.state.error}` : "";
+      : a.status === "active" && a.state?.error ? `上次没判断成：${a.state.error}` : "";
     return row(
       [h("b", {}, a.name || texts), h("span", { class: `tag${a.status === "active" ? " tag-ok" : ""}` }, STATUS[a.status] || a.status)],
       [a.name ? `${texts} · ` : "",
@@ -855,7 +892,8 @@ export async function alertsSheet(view) {
       fill(list, log.length ? log.map((x) => row(
         [h("button", { class: "text-btn", type: "button", onClick: () => openChart(x.symbol) }, h("b", {}, x.stock || x.symbol)),
          h("span", { class: "code" }, x.symbol), h("span", { class: "ct-row-meta" }, fmtTime(x.fired_at))],
-        `${x.message}${isNum(x.price) ? `；当时 ${fmtPrice(x.price)}` : ""}${x.alert ? ` · ${x.alert}` : ""}`))
+        [`${x.message}${isNum(x.price) ? `；当时 ${fmtPrice(x.price)}` : ""}${x.alert ? ` · ${x.alert}` : ""}`,
+         x.notes?.length ? h("span", { class: "ct-row-note" }, x.notes.join("；")) : ""]))
         : emptyState({ title: "还没有触发过", text: "警报到了条件会记在这里（留 90 天），页面上也会弹出来、响一声。" }));
       return;
     }
@@ -878,7 +916,7 @@ export async function alertsSheet(view) {
     fill(list, h("p", { class: "ct-empty" }, `警报没读到：${e.message}`));
   }
   const last = !lastCheck ? "" : lastCheck.error ? `（上次 ${fmtTime(lastCheck.at).slice(-8)} 没查成：${lastCheck.error}）`
-    : `（上次 ${fmtTime(lastCheck.at).slice(-8)}${lastCheck.errors ? `，${lastCheck.errors} 个判断出错` : ""}）`;
+    : `（上次 ${fmtTime(lastCheck.at).slice(-8)}${lastCheck.errors ? `，${lastCheck.errors} 个没判断成` : ""}）`;
   fill(hint, `每 ${meta.alerts.check_seconds} 秒查一次${last}，只在软件开着的时候查，关着的那段不补。`,
     live ? "" : "这个实例没有开定时任务，警报不会自动查。", "只是提醒，不会下单。");
 }

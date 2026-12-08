@@ -261,10 +261,14 @@
 .ct-row-meta { font-size: var(--fs-xs); color: var(--text-2); }
 .ct-nowrap { white-space: nowrap; }
 .ct-row-warn { display: block; margin-top: 2px; color: var(--watch-text); }
+/* 触发记录里的说明（比如 Delta 是推算的）：另起一行，颜色和副标题一样 */
+.ct-row-note { display: block; margin-top: 2px; }
 .ct-row-sub {
   margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+/* 警报那一行带着"停了 / 没判断成"的原因时多给两行，原因别被截掉 */
+.ct-row-sub:has(.ct-row-warn) { -webkit-line-clamp: 4; }
 .ct-row-acts { display: flex; flex: none; align-items: center; gap: var(--sp-1); }
 .ct-empty { padding: var(--sp-4) 0; font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
 .ct-busy { display: flex; align-items: center; gap: var(--sp-2); }
@@ -310,6 +314,7 @@
 .ct-cond-body .select, .ct-cond-body .input { width: auto; max-width: 100%; }
 .ct-cond-body .input[type="number"] { width: 96px; }
 .ct-cond-word { font-size: var(--fs-sm); color: var(--text-2); }
+.ct-cond-pair { display: inline-flex; align-items: center; gap: var(--sp-1h); white-space: nowrap; }
 .ct-cond .icon-btn { border-radius: var(--r-xs); }
 
 .ct-scan-sum { font-size: var(--fs-sm); color: var(--text-2); }

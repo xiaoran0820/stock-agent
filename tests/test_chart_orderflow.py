@@ -1,6 +1,7 @@
 """订单流（stockagent/server/chart/orderflow.py）：足迹的合并、POC、价值区、斜着比的失衡和连续失衡（手算核对）、
 不完整的历史 K 线、步长、Delta 的推算和来历、CVD 归零、足迹图能不能出、示例数据、逐笔接口的约定、热力图、盘口梯、
-警报里的订单流条件；Python 写的指标（整理结果、语法检查、经运行环境真的跑一次）。数据层换成替身，不联网。"""
+警报里的订单流条件（经注册表取行情模块录的分笔，和图上算出同样的数；没录到时怎么办）；Python 写的指标（整理结果、
+语法检查、经运行环境真的跑一次）。数据层换成替身，不联网。"""
 
 from __future__ import annotations
 
@@ -18,6 +19,8 @@ from stockagent.server.chart import alerts as al
 from stockagent.server.chart import library as lib
 from stockagent.server.chart import orderflow as of
 from stockagent.server.chart import series
+from stockagent.server import registry
+from stockagent.server.chart import store as cs
 from stockagent.server.chart.library import ChartError
 
 from .conftest import make_frame
@@ -292,17 +295,27 @@ def test_heatmap_and_ladder(market):
 
 def test_alert_conditions_on_orderflow(market, monkeypatch):
     cond = {"left": {"kind": "footprint", "side": "buy", "run": 2}, "op": "greater", "right": {"kind": "value", "value": 0}}
-    # 警报在后台算，拿不到行情模块录的分笔（模块之间没有给后台用的取数接口）：这个条件建不了，说清原因
-    with pytest.raises(ChartError, match="拿不到行情模块录的分笔"):
-        al.check_condition(cond)
-    held: dict = {"bars": []}
-    monkeypatch.setattr(ds, "get_orderflow_bars", lambda *a: {"step": 0.01, "bars": held["bars"]}, raising=False)
+    alert = {"symbol": "600000.SH", "conditions": [cond]}
+    # 后台取不到行情模块录的分笔（行情模块没起来）：建不了，说清原因
+    with pytest.raises(ChartError, match="拿不到录下来的分笔"):
+        al.check_alert(alert, trades_ok=False)
+    assert al.check_alert(alert, trades_ok=True)["conditions"][0]["left"] == {"kind": "footprint", "side": "buy",
+                                                                              "ratio": 3.0, "run": 2}
+    for raw, msg in (({**alert, "symbol": "00700.HK"}, "港股"), ({**alert, "symbol": "AAPL"}, "只有 A 股"),
+                     ({**alert, "period": "week"}, "日线和分钟线")):
+        with pytest.raises(ChartError, match=msg):
+            al.check_alert(raw, trades_ok=True)
     c = al.check_condition(cond)
     assert c["left"] == {"kind": "footprint", "side": "buy", "ratio": 3.0, "run": 2}
     assert al.describe(c).startswith("足迹图主动买连续失衡")
-    with pytest.raises(ChartError):
-        al.check_condition({"left": {"kind": "footprint", "side": "both"}, "op": "greater",
-                            "right": {"kind": "value", "value": 0}})
+    stepped = al.check_condition({**cond, "left": {**cond["left"], "step": 0.05}})
+    assert stepped["left"]["step"] == 0.05 and "价位步长 0.05" in al.describe(stepped)
+    for bad in ({"side": "both"}, {"step": 0}, {"step": -1}, {"step": "x"}):
+        with pytest.raises(ChartError):
+            al.check_condition({**cond, "left": {**cond["left"], **bad}})
+    # 数据层自己有逐笔接口时（将来）也能用
+    held: dict = {"bars": []}
+    monkeypatch.setattr(ds, "get_orderflow_bars", lambda *a: {"step": 0.01, "bars": held["bars"]}, raising=False)
     sym = ds.resolve("600000.SH")
     df = market[["date", "open", "high", "low", "close", "volume"]].tail(3).reset_index(drop=True)
     fr = al.Frame(df, "day", False, None, df["date"].dt.strftime("%Y-%m-%d").tolist(), sym)
@@ -310,14 +323,164 @@ def test_alert_conditions_on_orderflow(market, monkeypatch):
         al.operand_series(c["left"], fr)
     key = fr.dates[-1]
     held["bars"] = [{"date": key, "buy": 1, "sell": 1, "levels": LEVELS}]
-    s = al.operand_series(c["left"], fr)
+    s = al.operand_series({**c["left"], "step": 0.01}, fr)
     assert np.isnan(s[0]) and s[-1] == 1                  # 10.01~10.03 一段
-    ok, details, _ = al.evaluate([c], fr)
+    ok, details, _ = al.evaluate([{**c, "left": {**c["left"], "step": 0.01}}], fr)
     assert ok
     cvd = al.check_condition({"left": {"kind": "indicator", "id": "cvd", "params": {"mode": "ticks", "reset": "none"}},
                               "op": "greater", "right": {"kind": "value", "value": 0}})
     vals = al.operand_series(cvd["left"], fr)
     assert np.isnan(vals[0]) and vals[-1] == 0.0      # 只有最后一根有逐笔：1 − 1
+
+
+# ------------------------------------------------------------------ 警报经注册表取录下来的分笔 ----
+
+def flow_registry(handler=None):
+    """真的注册表，里面一个"行情模块"登记了只读工具 market_orderflow_bars（handler 给数）；handler 是 None 时没有这个工具。"""
+    tools = [] if handler is None else [{"name": of.ALERT_TOOL, "title": "看录到的订单流", "description": "",
+                                         "effects": ["read"], "input_schema": {"type": "object"}, "handler": handler}]
+    return registry.Registry([registry.ModuleState("market", "行情", "x", present=True, ok=True, tools=tools)])
+
+
+class Tool:
+    """行情模块那个工具的替身：记下每次的参数，返回 rows(参数) 给的那几根。"""
+
+    def __init__(self, rows, recording="running"):
+        self.rows, self.recording, self.calls = rows, recording, []
+
+    def __call__(self, args):
+        self.calls.append(dict(args))
+        rec = _recorded(("2000-01-03", "2000-01-04", "2000-01-05"))
+        bars = self.rows(args) if callable(self.rows) else self.rows
+        return {**rec, "symbol": args["symbol"], "period": args["period"], "step": args.get("step") or 0.01,
+                "bars": bars, "recording": self.recording}
+
+
+def day_bar(key, buy, sell, levels, cov="full"):
+    return {"start": f"{key} 09:30", "end": f"{key} 15:00", "ts": 0, "buy": buy, "sell": sell, "neutral": 0.0,
+            "delta": buy - sell, "volume": buy + sell, "trades": 9, "coverage": cov, "poc": None, "levels": levels}
+
+
+def alert_frame(market, handler, now=AFTER, live=False):
+    sym = ds.resolve("600000.SH")
+    rec = of.Recorded(lambda: flow_registry(handler))
+    return al.Feed(rec).frame(sym, "day", "qfq", None, now, live=live)
+
+
+def test_alert_footprint_uses_the_same_recorded_trades_as_the_chart(market):
+    """警报经注册表调行情模块的只读工具取分笔（参数和页面取的一样），算出来的连续失衡段数和图上的足迹图一样：
+    自动步长、填了步长都一样；收盘了、没录全的那根不算。"""
+    plain = {"symbol": "600000.SH", "count": 20, "chart_type": "footprint"}
+    keys = series.build(plain, now=AFTER)["bars"]["d"]
+    k1, k2, k3 = keys[-3:]
+    rows = [day_bar(k1, 300, 100, [[20.0, 100, 50], [20.01, 200, 10], [20.02, 150, 0], [20.03, 90, 5]]),
+            day_bar(k2, 50, 400, LEVELS, "partial"), day_bar(k3, 80, 20, LEVELS)]
+    tool = Tool(rows)
+    fr = alert_frame(market, tool)
+    assert fr.dates[-1] == k3
+    for step in (None, 0.01):
+        left = {"kind": "footprint", "side": "buy", "ratio": 3.0, "run": 2, **({"step": step} if step else {})}
+        got = al.operand_series(left, fr)
+        # 图上：页面把同一份数随请求带来
+        page = tool(dict(tool.calls[-1]))
+        fp = series.build({**plain, "footprint": {"run": 2, **({"step": step} if step else {})},
+                           "orderflow": {"recorded": page}}, now=AFTER)["footprint"]
+        drawn = {keys[r["i"]]: r for r in fp["bars"]}
+        assert got[-1] == len(drawn[k3]["buy_runs"]) and got[-3] == len(drawn[k1]["buy_runs"])
+        assert drawn[k2]["partial"] and np.isnan(got[-2])          # 图上按蜡烛画的那根，警报也不算
+        assert np.isnan(got[:-3]).all()
+        want = {"symbol": "600000.SH", "period": 1440, "count": len(fr.df), "levels": True}
+        assert tool.calls[-2] == ({**want, "step": step} if step else want)
+    assert got[-1] == 1                                          # 一分钱一格：10.01~10.03 一段
+
+
+def test_alert_footprint_without_recorded_trades_says_why(market, tmp_path, monkeypatch):
+    """没录过、最新这根没录到、行情模块没起来：足迹图的条件不算，记成"没判断成"并说明原因，不当成没触发；
+    录到以后再判断就清掉原因。整个过程只调只读的工具，不会替用户开始录。"""
+    left = {"kind": "footprint", "side": "buy", "ratio": 3.0, "run": 2, "step": 0.01}
+    keys = series.build({"symbol": "600000.SH", "count": 20}, now=AFTER)["bars"]["d"]
+    with pytest.raises(ChartError, match="没有录到 600000.SH 的分笔"):
+        al.operand_series(left, alert_frame(market, Tool([], recording=None)))
+    with pytest.raises(ChartError, match="最新这根 K 线没有录全分笔"):
+        al.operand_series(left, alert_frame(market, Tool([day_bar(keys[-2], 1, 1, LEVELS)], recording="stopped")))
+    with pytest.raises(ChartError, match="拿不到录下来的分笔"):
+        al.operand_series(left, alert_frame(market, None))
+    bad = Tool(lambda args: (_ for _ in ()).throw(ValueError("这个代码录不了")))
+    with pytest.raises(ChartError, match="分笔没取到：这个代码录不了"):
+        al.operand_series(left, alert_frame(market, bad))
+
+    # 放到定时检查里：先没录到 → 那一行记下原因；录到了 → 触发，原因清掉
+    st = cs.ChartStore(tmp_path / "chart.db")
+    monkeypatch.setattr(ds, "get_quotes", lambda symbols: [{"symbol": s, "name": "测试股", "price": 20.0} for s in symbols])
+    rows: list = []
+    tool = Tool(lambda args: rows)
+    rec = of.Recorded(lambda: flow_registry(tool))
+    rec.TTL = 0
+    eng = al.AlertEngine(st, feed=al.Feed(rec))
+    a = st.add_alert(al.check_alert({"symbol": "600000.SH", "frequency": "once_per_bar_close",
+                                     "conditions": [{"left": left, "op": "greater", "right": {"kind": "value", "value": 0}}]},
+                                    trades_ok=rec.available()))
+    assert eng.check(AFTER) == [] and "没有录到 600000.SH 的分笔" in st.alert(a["id"])["state"]["error"]
+    assert eng.last_run["errors"] == 1
+    rows.append(day_bar(keys[-1], 80, 20, LEVELS))
+    fired = eng.check(AFTER)
+    assert len(fired) == 1 and fired[0]["conditions"][0]["left"] == 1
+    assert "error" not in st.alert(a["id"])["state"]
+    assert {tuple(sorted(c)) for c in tool.calls} <= {("count", "levels", "period", "step", "symbol")}
+    st.close()
+
+
+def test_delta_cvd_alerts_say_when_they_are_estimated(market, tmp_path, monkeypatch):
+    """Delta、CVD：录到的那根用真实分笔；没录到的按更小周期推算，警报的结果和触发记录里写明是推算的；
+    行情模块没起来时也照样算（推算），并说是退回来的。"""
+    keys = series.build({"symbol": "600000.SH", "count": 20}, now=AFTER)["bars"]["d"]
+    delta = {"left": {"kind": "indicator", "id": "delta", "params": {"mode": "auto"}, "output": "delta"},
+             "op": "greater", "right": {"kind": "value", "value": -1e18}}
+    cond = al.check_condition(delta)
+    tool = Tool([day_bar(keys[-1], 80, 20, [])])
+    ok, details, _ = al.evaluate([cond], alert_frame(market, tool))
+    assert ok and details[0]["left"] == 60 and "note" not in details[0]
+    assert tool.calls[-1] == {"symbol": "600000.SH", "period": 1440, "count": 60}        # Delta 不要价位分布
+    ok, details, _ = al.evaluate([cond], alert_frame(market, Tool([day_bar(keys[-2], 80, 20, [])])))
+    assert ok and details[0]["note"].startswith("Delta 最新这根没有录到分笔，按")
+    ok, details, _ = al.evaluate([cond], alert_frame(market, None))
+    assert ok and "行情模块没起来" in details[0]["note"]
+    cvd = al.check_condition({**delta, "left": {"kind": "indicator", "id": "cvd", "params": {"reset": "none"}, "output": "cvd"}})
+    _, details, _ = al.evaluate([cvd], alert_frame(market, Tool([day_bar(keys[-1], 80, 20, [])])))
+    assert details[0]["note"] == "CVD 累加的 60 根里有 59 根没有录到分笔，是推算的"
+
+    # 触发记录里带上这句
+    st = cs.ChartStore(tmp_path / "chart.db")
+    monkeypatch.setattr(ds, "get_quotes", lambda symbols: [{"symbol": s, "name": "测试股", "price": 20.0} for s in symbols])
+    eng = al.AlertEngine(st, feed=al.Feed(of.Recorded(lambda: flow_registry(Tool([day_bar(keys[-2], 80, 20, [])])))))
+    st.add_alert(al.check_alert({"symbol": "600000.SH", "frequency": "once_per_bar_close", "conditions": [delta]}))
+    fired = eng.check(AFTER)
+    assert len(fired) == 1 and fired[0]["notes"][0].startswith("Delta 最新这根没有录到分笔")
+    assert st.alert_log()[0]["notes"] == fired[0]["notes"]
+    st.close()
+
+
+def test_recorded_source_caches_and_knows_when_the_tool_is_missing(market):
+    tool = Tool([])
+    rec = of.Recorded(lambda: flow_registry(tool))
+    sym = ds.resolve("600000.SH")
+    assert rec.available() and rec.recording(sym) == "running"
+    rec.get(sym, "day", 10, levels=True)
+    rec.get(sym, "day", 10, levels=True)
+    assert len(tool.calls) == 2                                  # recording 现取一次 + 同样的参数只取一次
+    assert rec.get(ds.resolve("AAPL"), "day", 10) is None and rec.get(sym, "week", 10) is None
+    assert len(tool.calls) == 2
+    for reg in (flow_registry(None), None):
+        gone = of.Recorded(lambda r=reg: r)
+        assert not gone.available()
+        with pytest.raises(registry.ToolUnavailable):
+            gone.get(sym, "day", 10)
+    # 工具标的不是只读：注册表不让调
+    writer = flow_registry(tool)
+    writer.states[0].tools[0]["effects"] = ["read", "write"]
+    assert not of.Recorded(lambda: writer).available()
+    with pytest.raises(registry.ToolUnavailable):
+        of.Recorded(lambda: writer).get(sym, "day", 10)
 
 
 # ------------------------------------------------------------------ Python 写的指标 ----

@@ -265,7 +265,7 @@ def test_scan_watchlist_on_last_completed_bar(market, store):
         expect = df["close"].iloc[-1] > df["close"].rolling(20).mean().iloc[-1]
         assert row["ok"] == bool(expect) and row["bar"] == "2025-02-24"
     assert out["matched"] == sum(r["ok"] for r in out["rows"])
-    assert "不是推荐" in out["note"] and out["conditions"] == ["价格 大于 MA MA20"]
+    assert "不是推荐" in out["note"] and out["conditions"] == ["价格 大于 MA20"]
     with pytest.raises(ChartError, match="画的线"):
         extras.scan({"conditions": [{"left": {"kind": "price"}, "op": "greater",
                                      "right": {"kind": "drawing", "id": "x"}}]}, wl, store, al.Feed(), now=AFTER)

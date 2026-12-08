@@ -14,17 +14,24 @@
 - 盘口梯：A 股是行情快照里的五档。
 
 数据：A 股的分笔由行情模块（tx-market）录在本机、按 K 线聚合好（`GET /api/market/orderflow/bars`，字段见
-docs/tx-market-notes.md 第 5 节）。模块之间不互相 import（server/registry.py），所以由页面取来、随请求带过来
-（请求里的 `orderflow.recorded`），`from_market` 换成这里的格式。数据层将来有 `ds.get_orderflow_bars`、
-`ds.get_book_snapshots`（约定见 docs/tx-chart-notes.md「订单流的数据约定」）时也能直接用，警报在后台算时只能走这条。
+docs/tx-market-notes.md 第 5 节）。模块之间不互相 import（server/registry.py），所以：
+- 画图：由页面取来、随请求带过来（请求里的 `orderflow.recorded`）；
+- 警报、扫描在后台算：经注册表调行情模块登记的只读工具 `market_orderflow_bars`（`Recorded`，方案 8.7），
+  参数和页面取的时候一样；
+两条路都由 `from_market` 换成这里的格式，所以图上画的和警报算的是同一份数。没录到的 K 线：Delta、CVD 按更小周期
+推算（结果里标明），足迹图的条件不算、写明没录到；建警报不会替用户开始录。数据层将来有 `ds.get_orderflow_bars`、
+`ds.get_book_snapshots`（约定见 docs/tx-chart-notes.md「订单流的数据约定」）时也能直接用。
 都没有时可以用示例数据（`sample=True`）看图的样子，结果里写明是示例、不是真实成交。
 """
 
 from __future__ import annotations
 
 import math
+import threading
+import time
 import zlib
 from datetime import datetime
+from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
@@ -32,6 +39,7 @@ import pandas as pd
 from ...data import service as ds
 from ...data.http import DataError
 from ...markets import SymbolError
+from ..registry import ToolUnavailable
 from . import bars as bars_mod
 from .library import ChartError
 
@@ -49,8 +57,8 @@ LOWER = {"day": ("1m", "5m", "60m"), "week": ("day",), "month": ("day",), "60m":
 SAMPLE_NOTE = "示例数据：按每根 K 线的开高低收和成交量造出来的，不是真实成交，只用来看图的样子。"
 NO_TRADES = "这只股票、这个周期还没有逐笔成交的数据（要行情模块录下来），按普通蜡烛画。"
 HEATMAP_CN_HK = "A 股、港股不出流动性热力图：要逐档的盘口快照，公开的免费接口没有（Talyx 也不出这两个市场）。"
-NO_ALERT_TRADES = ("警报在后台算，拿不到行情模块录的分笔（模块之间还没有给后台用的取数接口），"
-                   "足迹图连续失衡这个条件暂时用不了；Delta、CVD 的条件按更小周期的 K 线推算。")
+NO_ALERT_TRADES = ("行情模块没起来（或者它没有登记取分笔的工具），警报拿不到录下来的分笔："
+                   "足迹图连续失衡这个条件用不了；Delta、CVD 的条件按更小周期的 K 线推算。")
 
 
 def sides(market: str) -> dict:
@@ -227,6 +235,21 @@ def nice_step(base: float, want: float) -> float:
     return float(f"{mult * base:.10g}")
 
 
+def auto_step(view: pd.DataFrame, keys: list[str], data: dict, first: int = 0) -> float:
+    """价位步长"自动"时取多少：有数据的那几根（从第 first 根起），高低差的中位数分成 24 格左右，取好看的数
+    （录下来的分笔是 1 分钱一格，日线上太细）。图上（footprint）和警报（stacked_series）用这同一个算法。"""
+    base = data["step"]
+    rngs = [float(view["high"].iloc[i] - view["low"].iloc[i]) for i in range(first, len(view)) if keys[i] in data["bars"]]
+    rngs = [r for r in rngs if math.isfinite(r) and r > 0]
+    return nice_step(base, float(np.median(rngs)) / 24) if rngs else base
+
+
+def fit_step(step: float, base: float) -> float:
+    """步长对齐到数据最细一格的整数倍（不小于它）。"""
+    step = max(step, base)
+    return float(f"{round(step / base) * base:.10g}") or base
+
+
 # ------------------------------------------------------------------ 数据：逐笔聚合（行情模块给）或示例 ----
 
 def provider():
@@ -284,6 +307,11 @@ RECORDED_NOTE = ("主动买 = 腾讯分笔标的外盘，主动卖 = 内盘（�
                  "分不出买卖的中性盘算进成交量和 POC，不算 Delta。")
 NOT_RECORDED = ("行情模块还没录到这只股票这一段的分笔（在「看板 → 数据源 → 订单流录制」里开始录，录到以后才有；"
                 "软件没开着的交易日补不回来），按普通蜡烛画。")
+NOT_RECORDING = ("没有录到 {sym} 的分笔：在「看板 → 数据源 → 订单流录制」里开始录以后，足迹图的条件才算得出来"
+                 "（建警报不会替你开始录）。")
+LAST_NOT_RECORDED = ("{sym} 最新这根 K 线没有录全分笔（录制停了，或者这根是录到一半才开始的），"
+                     "足迹图的条件这一根不算。")
+ESTIMATED = {EST_LOWER: "按更小周期的 K 线推算", EST_BAR: "按这根 K 线自己的涨跌估"}
 
 
 def _num(x, what: str) -> float:
@@ -336,7 +364,8 @@ def from_market(got, sym, period: str) -> dict | None:
                     "neutral": _num(b.get("neutral") or 0, "中性量"), "levels": lv,
                     "coverage": "full" if b.get("coverage") == "full" else "partial"}
     res = {"step": step, "side_kind": "bid_ask", "source": str(got.get("source") or "腾讯分笔")[:60],
-           "note": RECORDED_NOTE, "sample": False, "recorded": True, "bars": out}
+           "note": RECORDED_NOTE, "sample": False, "recorded": True, "bars": out,
+           "recording": got.get("recording") if got.get("recording") in ("running", "stopped") else None}
     if not out:
         res["reason"] = NOT_RECORDED
     return res
@@ -365,6 +394,72 @@ def load_trades(sym, period: str, df: pd.DataFrame, sample: bool = False, record
             "side_kind": got.get("side_kind") or ("bid_ask" if sym.market == "CN" else "aggressor"),
             "source": got.get("source") or "", "note": got.get("note") or "", "sample": False,
             "bars": {b["date"]: b for b in got["bars"] if b.get("date")}}
+
+
+ALERT_TOOL = "market_orderflow_bars"     # 行情模块登记的只读工具：参数和返回同 GET /api/market/orderflow/bars
+
+
+class Recorded:
+    """警报、扫描在后台取行情模块录到的分笔：经注册表调它登记的只读工具（`registry.read`，方案 8.7），不 import
+    行情模块。参数和页面取的时候一样（`web/js/chart/pane.js` 的 withRecorded：要价位分布时带 levels，用户填了
+    步长才带 step），换格式也走同一个 from_market，所以图上画的和警报算的是同一份数。只读录下来的，不会替人开始录。
+    同样的参数 TTL 秒内只取一次（一轮检查里几个警报看同一只股票时）。"""
+
+    TTL = 20.0
+
+    def __init__(self, registry: Callable[[], Any] | None = None) -> None:
+        # registry：返回注册表的函数。模块注册的时候 deps.registry 还没填上，要到用的时候再取
+        self._registry = registry or (lambda: None)
+        self._cache: dict[tuple, tuple[float, dict]] = {}
+        self._lock = threading.Lock()
+
+    def available(self) -> bool:
+        """行情模块登记了这个只读工具没有（没装、没起来、卸掉了都是 False）。"""
+        reg = self._registry()
+        if reg is None:
+            return False
+        try:
+            return any(t.get("name") == ALERT_TOOL and list(t.get("effects") or []) == ["read"] for t in reg.tools())
+        except Exception:                     # noqa: BLE001 注册表的样子变了：当成取不到
+            return False
+
+    def get(self, sym, period: str, count: int, step: float | None = None, levels: bool = False,
+            cache: bool = True) -> dict | None:
+        """load_trades 格式的分笔；不是 A 股、周期不对时 None。工具调不了抛 ToolUnavailable，调用的一方自己决定
+        怎么退；行情模块自己报的错（比如这个代码录不了）返回 {"error", "bars": {}}。cache=False：不用 TTL 秒内取过的。"""
+        p = MARKET_PERIOD.get(period)
+        if sym.market != "CN" or p is None:
+            return None
+        reg = self._registry()
+        if reg is None:
+            raise ToolUnavailable("注册表还没装好")
+        args: dict = {"symbol": sym.canonical, "period": p, "count": max(1, min(int(count), RELAY_MAX_BARS))}
+        if levels:
+            args["levels"] = True
+            if step:
+                args["step"] = float(step)
+        key = (args["symbol"], p, args["count"], args.get("step"), levels)
+        now = time.monotonic()
+        with self._lock:
+            hit = self._cache.get(key) if cache else None
+            if hit and now - hit[0] < self.TTL:
+                return hit[1]
+        try:
+            got = reg.read(ALERT_TOOL, args)
+        except ValueError as exc:             # 行情模块自己报的错（参数、代码不对）
+            res = {"error": str(exc)[:200], "bars": {}}
+        else:
+            res = from_market(got, sym, period) or {"step": _tick_of(sym, 1.0), "bars": {}, "recorded": True,
+                                                    "reason": NOT_RECORDED}
+        with self._lock:
+            self._cache = {k: v for k, v in self._cache.items() if now - v[0] < self.TTL}
+            self._cache[key] = (now, res)
+        return res
+
+    def recording(self, sym) -> str | None:
+        """这只在不在录：running / stopped；没录过是 None。工具调不了抛 ToolUnavailable。现取，不用缓存的。"""
+        got = self.get(sym, "1m", 1, cache=False)
+        return (got or {}).get("recording")
 
 
 def footprint(sym, period: str, view: pd.DataFrame, opts: dict | None, forming: bool, data: dict | None = None) -> dict:
@@ -402,13 +497,8 @@ def footprint(sym, period: str, view: pd.DataFrame, opts: dict | None, forming: 
     except (TypeError, ValueError):
         raise ChartError("价位步长要是数字") from None
     if step is None or not math.isfinite(step):
-        # 自动：有数据的那几根，高低差的中位数分成 24 格左右（录下来的分笔是 1 分钱一格，日线上太细）
-        rngs = [float(view["high"].iloc[i] - view["low"].iloc[i]) for i in range(first, n) if keys[i] in data["bars"]]
-        rngs = [r for r in rngs if math.isfinite(r) and r > 0]
-        step = nice_step(base, float(np.median(rngs)) / 24) if rngs else base
-    if step < base:
-        step = base
-    step = float(f"{round(step / base) * base:.10g}") or base
+        step = auto_step(view, keys, data, first)
+    step = fit_step(step, base)
     rows = []
     for i in range(first, n):
         bar = data["bars"].get(keys[i])
@@ -554,22 +644,43 @@ def cvd(delta: np.ndarray, df: pd.DataFrame, period: str, reset: str = "auto") -
 
 
 def stacked_series(df: pd.DataFrame, sym, period: str, side: str, ratio: float = RATIO_DEFAULT,
-                   run: int = RUN_DEFAULT, trades: dict | None = None) -> np.ndarray:
-    """每根足迹里连续失衡的段数（side：buy / sell），没有逐笔的那根是 NaN。警报用。"""
+                   run: int = RUN_DEFAULT, trades: dict | None = None, step: float | None = None) -> np.ndarray:
+    """每根足迹里连续失衡的段数（side：buy / sell）。警报、扫描用，和图上的足迹图一样算：价位步长不给时按 auto_step
+    取（最后 600 根里有数据的那些）；收盘了的历史 K 线没录全的不算（图上那根也按蜡烛画），最后一根录到多少算多少；
+    没录到的那根是 NaN。一根也没有时报错，说清为什么（不当成"没触发"）。"""
     if footprint_support(sym, period):
         raise ChartError(footprint_support(sym, period))
     if trades is None:
         trades = load_trades(sym, period, df)
+    if trades and trades.get("error"):
+        raise ChartError(f"分笔没取到：{trades['error']}")
     if not trades or not trades.get("bars"):
+        if trades and trades.get("recorded"):
+            raise ChartError(NOT_RECORDING.format(sym=sym.canonical))
         raise ChartError(NO_ALERT_TRADES if provider() is None else "这一段没有录下来的分笔，足迹图的连续失衡算不了")
     keys = bars_mod.frame_dates(df, period)
-    out = np.full(len(df), np.nan)
+    n = len(df)
+    base = float(trades.get("step") or 0.01)
+    if step:
+        step = fit_step(float(step), base)
+    else:
+        step = auto_step(df, keys, {**trades, "step": base}, max(0, n - MAX_FOOTPRINT_BARS))
+    out = np.full(n, np.nan)
     for i, k in enumerate(keys):
         b = trades["bars"].get(k)
-        if b and b.get("levels"):
-            step = float(trades.get("step") or 0.01)
-            agg = aggregate(b["levels"], step, ratio, run)
-            out[i] = float(len(agg["buy_runs" if side == "buy" else "sell_runs"]))
+        if b is None:
+            continue
+        last = i == n - 1
+        levels = b.get("levels") or []
+        if not last:
+            if "coverage" in b:
+                if b["coverage"] != "full":
+                    continue
+            elif not levels or is_partial(levels, tuple(float(df[c].iloc[i]) for c in ("open", "high", "low", "close")),
+                                          float(df["volume"].iloc[i])):
+                continue
+        agg = aggregate(levels, step, ratio, run) if levels else {"buy_runs": [], "sell_runs": []}
+        out[i] = float(len(agg["buy_runs" if side == "buy" else "sell_runs"]))
     return out
 
 

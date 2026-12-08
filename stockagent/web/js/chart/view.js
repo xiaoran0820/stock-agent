@@ -781,7 +781,8 @@ export default class ChartView {
       this.unseen += fresh.length;
       const it = fresh[fresh.length - 1];
       const name = it.alert ? `「${it.alert}」` : "";
-      toast(`警报${name}：${it.stock || it.symbol}（${it.symbol}）${it.message}，现价 ${fmtPrice(it.price)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 条` : ""}`);
+      const notes = it.notes?.length ? `（${it.notes.join("；")}）` : "";        // 比如 Delta 是推算的
+      toast(`警报${name}：${it.stock || it.symbol}（${it.symbol}）${it.message}${notes}，现价 ${fmtPrice(it.price)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 条` : ""}`);
       if (fresh.some((x) => x.sound !== false)) beep();
       this.refreshAlertCount();
     } catch (e) { /* 下一轮再取 */ }

@@ -1,7 +1,7 @@
 """图表的指标库：每个指标有参数、输出、口径说明；算在后端（numpy / pandas），前端只管画。
 
 目标是 TalyxTerminal 内置的那一批（它的 `modules/chart/backend/builtin/` 有 44 个脚本），定义是公开标准的都做了；
-没做的 5 个和原因写在 `NOT_DONE`（逐笔成交、衍生品数据这里没有）。另外加了几个 A 股用户常看的（KDJ、BIAS、
+没做的几个和原因写在 `NOT_DONE`（衍生品数据这里没有；交易时段成交量分布还没做）。另外加了几个 A 股用户常看的（KDJ、BIAS、
 TRIX、DMA、PSY、BRAR、VR、多条均线）。
 
 口径（2026-12-08 定，每个指标的 `basis` 里写明）：
