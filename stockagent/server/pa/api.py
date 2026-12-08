@@ -14,6 +14,7 @@ from ...data.http import DataError
 from ...markets import SymbolError
 from . import experience as exp_mod
 from . import pipeline, texts
+from . import pool as pool_mod
 from .db import PaStore
 from .stance import STANCES
 
@@ -33,9 +34,23 @@ def ai_available(deps) -> bool:
     return False
 
 
+_pool_stats: pool_mod.PoolStats | None = None         # 这次服务的股票池统计（工具也要用；register 时设上）
+
+
+def _pool_lookup():
+    stats = _pool_stats
+    return stats.lookup if stats is not None else None
+
+
 def register(deps) -> dict:
+    global _pool_stats
     store = PaStore(deps.settings.data_dir / "pa.db")
     app = deps.app
+    # 股票池的形态统计：数据仓经事件向研究模块要；真正启动服务时在后台线程里算，测试里由测试调 run_pending()
+    pool_stats = pool_mod.PoolStats(store, lambda: pool_mod.warehouse_from(deps.events), years=pipeline.YEARS,
+                                    risk_pct=pipeline.normalize_risk(None), background=bool(getattr(deps, "live", False)))
+    _pool_stats = pool_stats
+    app.state.pa_pool_stats = pool_stats                # 测试里拿得到
 
     def _run(fn, *args, **kwargs):
         try:
@@ -55,7 +70,8 @@ def register(deps) -> dict:
         degraded = mode == "ai" and not ai_available(deps)
         return _run(pipeline.analyze, body.symbol, timeframe=body.timeframe, risk_pct=body.risk_pct,
                     stance=body.stance, store=store, save=True, mode="ai_degraded" if degraded else "program",
-                    mode_note="AI 模式还不能用（没接入模型，或者这一版还没做好），用的是程序的结果" if degraded else None)
+                    mode_note="AI 模式还不能用（没接入模型，或者这一版还没做好），用的是程序的结果" if degraded else None,
+                    pool_lookup=pool_stats.lookup)
 
     @app.get("/api/pa/runs")
     def pa_runs(symbol: str | None = Query(None, max_length=40), limit: int = Query(50, ge=1, le=200)):
@@ -107,9 +123,16 @@ def register(deps) -> dict:
     @app.get("/api/evidence")
     def evidence(symbol: str = Query(..., min_length=1, max_length=40), stance: str | None = Query(None, max_length=20),
                  timeframe: str = Query("1d", max_length=8)):
-        return _run(pipeline.evidence_for, symbol, timeframe=timeframe, stance=stance)
+        return _run(pipeline.evidence_for, symbol, timeframe=timeframe, stance=stance, pool_lookup=pool_stats.lookup)
 
-    return {"features": [FEATURE], "tools": TOOLS, "close": store.close}
+    def close() -> None:
+        global _pool_stats
+        pool_stats.close()
+        if _pool_stats is pool_stats:
+            _pool_stats = None
+        store.close()
+
+    return {"features": [FEATURE], "tools": TOOLS, "close": close}
 
 
 # ------------------------------------------------------------------ 工具 ----
@@ -154,7 +177,7 @@ def _tool_analyze(args: dict) -> dict:
     if not symbol:
         raise pipeline.PaError("缺少参数 symbol")
     result = pipeline.analyze(symbol[:40], timeframe=args.get("timeframe") or "1d", risk_pct=args.get("risk_pct"),
-                              stance=args.get("stance"), store=None, save=False)
+                              stance=args.get("stance"), store=None, save=False, pool_lookup=_pool_lookup())
     return brief(result)
 
 
@@ -162,7 +185,8 @@ def _tool_evidence(args: dict) -> dict:
     symbol = str(args.get("symbol") or "").strip()
     if not symbol:
         raise pipeline.PaError("缺少参数 symbol")
-    res = pipeline.evidence_for(symbol[:40], timeframe=args.get("timeframe") or "1d", stance=args.get("stance"))
+    res = pipeline.evidence_for(symbol[:40], timeframe=args.get("timeframe") or "1d", stance=args.get("stance"),
+                                pool_lookup=_pool_lookup())
     return {"symbol": res["symbol"], "name": res["name"], "as_of": res["as_of"], "stance": res["stance"]["label"],
             "evidence": _brief_evidence(res["evidence"]), "notes": res["notes"], "disclaimer": texts.DISCLAIMER}
 
@@ -180,7 +204,8 @@ TOOLS = [
             "按写明的价格行为规则，机械地分析一只股票最后一根已经定下来的 K 线（只用收盘后定下来的数据）："
             "六个诊断问题（高低点结构、20 根区间位置、最后一根强弱、量能、离关键位远近、波动），"
             "五道闸门（顺着趋势、盈亏比、证据、单笔风险额度、入场方式），"
-            "证据（这只股票自己历史上按同样规则做的形态统计，只看样本外，并和「每天都进场持有同样天数」的对照比），"
+            "证据（这只股票自己历史上按同样规则做的形态统计；本机研究数据仓里下载过包含它的股票池时，另有同一个池里逐只统计的；"
+            "都只看样本外、按不重叠的笔数算，并和「每天都进场持有同样天数」的对照比），"
             "以及下一根、下一段行情的历史频率（附样本数；比不出差别时写「看不出来」）。"
             "结论只有三种：按规则成立 / 观察 / 不做；成立时给出入场、止损、止盈和按用户单笔风险额度算出的仓位上限，"
             "过不了某道闸门就写明卡在哪一道。A 股不出做空方向。"
@@ -206,7 +231,8 @@ TOOLS = [
         "title": "量化证据",
         "description": (
             "一只股票的量化证据：三个自有策略（吊灯止损、波动率目标、趋势投票）在这只股票同一段日 K 上的回测，"
-            "和价格行为规则的形态统计（做多；港股美股另算做空）。都只统计最后 30% 的时间（样本外），"
+            "和价格行为规则的形态统计（做多；港股美股另算做空；本机研究数据仓里下载过包含它的股票池时，另有池里逐只统计的一条）。"
+            "都只统计最后 30% 的时间（样本外），形态统计按不重叠的笔数算，"
             "并给出对照（每天都进场、持有同样天数的平均收益）和买入持有。"
             "证据达标 = 样本外 ≥ 30 笔且平均收益不低于对照。这是历史统计，不是预测，也不是推荐。"),
         "effects": ["read"],

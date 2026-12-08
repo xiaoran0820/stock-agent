@@ -190,6 +190,38 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
   （`shared` / `module:<id>`）、`saves_result`、`undoable`、`mcp`（`open` / `approval` / `closed`）。
 - `GET /api/calls` 还收 `origin`、`tool` 两个筛选，返回另有 `retention_days`，每条另有 `args`（前 300 字）。
 
+## 第二部分续：股票池的形态统计（2026-12-08 晚，方案 5.6）
+
+单只股票的挑剔档到不了 30 笔（茅台保守 5 笔、腾讯保守 4 笔），所以同样的规则在股票所在的股票池里逐只统计、合成一条证据。
+代码在 `stockagent/server/pa/pool.py`，测试 `tests/test_pa_pool.py`。
+
+- **数据从哪来**：只读研究模块的本地数据仓（用户在研究页下载过那个池才有），分析时不联网。模块之间不互相 import，
+  研究模块的注释也说别直接用 `app.state.research`，所以经事件 `research.warehouse` 要：价格行为发
+  `deps.events.publish("research.warehouse", {"reply": fn})`，研究模块回数据仓对象。只用它四个读的方法：
+  `pools()`、`data_version(pool)`、`symbol_rows(symbols)`、`panel(pool_id)`。
+  **研究模块那一行订阅还没加**（`research/api.py` 是 tx-quant 的，已发消息请它加：
+  `deps.events.subscribe("research.warehouse", lambda p: p["reply"](research.warehouse))`）。加上以前，
+  分析结果里不会有股票池的证据，也不提示（和没装研究模块一样）。测试里自己挂这条订阅，用研究模块真的 `Warehouse`
+  和合成日线跑，它改了这四个方法会在测试里报出来。
+- **选哪个池**：包含这只股票、存了日线的池里，存下的股票最多的那个。自己列的池 symbol_scope 是 `sector`，
+  指数成分股、标普500 是 `market`。
+- **截止日** = min(分析的数据日期, 池里最后一个交易日)，只用截止日以前（含）的日线；周线、月线去掉截止日还没过完的那一根。
+  往前取的年数和单只的一样（日线 8 年、周线 15 年、月线 20 年）。截断测试：截止日以后的数据随便改、或者整段删掉，结果一样。
+- **样本外**：池的交易日历（各只的 K 线日期合起来）从第 60 根起到截止日，最后 30%；所有股票按这同一个日期切。
+- **五个数**：每只各自逐日扫描（同一套规则、同一档倾向、同一个方向；最小价位和费用按各自的代码），样本外里取不重叠的，
+  全池合起来算笔数、胜率、平均每笔；逐日的放 `detail.daily`。年化、最大回撤是池里每只各自照规则做（不重叠、每笔满仓复利）
+  的平均，样本外没有一笔的按一直空仓算——不是一个组合的曲线（同一天几只一起拿着时，组合的回撤会比这个小），说明里写了。
+- **对照**：同一个池、样本外同一段里，每只每天收盘进场、持有同样根数（全池不重叠那批的平均持有根数）的平均每笔，扣同样的费用。
+- **另给的**：`detail.distinct_weeks`（有样本的不同周数）、`detail.stocks`（面板里几只、用到几只、样本外有行情的、有样本的）、
+  `detail.top_stocks`（样本最多的 5 只）、`detail.pool`（id、名字、名单多少只、数据版本）、`detail.notes`（两条局限 + 年化的算法）。
+- **在后台算**：`PoolStats.lookup` 只读 `pa.db` 的 `pa_pool_stats`（按"池 + 数据版本 + 周期 + 倾向 + 方向 + 截止日"），
+  没有就排进后台线程（真正启动服务时才开线程；测试里调 `run_pending()`），这次只看单只的，结果的 notes 里写"正在后台算"。
+  同一件不排两次；算出错的也存下来（说明里写原因），数据仓重新下载、数据版本变了就重算。风险额度不影响每笔的结果，
+  股票池统计固定按默认的 1% 出计划。
+- 量过：一只 1950 根日 K 保守档扫描约 0.1 秒，300 只的池在后台半分钟上下。
+- 接进分析：`pipeline.analyze(..., pool_lookup=)`、`evidence_for(..., pool_lookup=)`；两个助手工具也用同一个。
+  闸门三的接法见第一部分"形态统计的五个数按不重叠的算"。
+
 ## 参考了 Talyx 的什么
 
 只读了 TalyxTerminal（Apache-2.0）的 `docs/architecture.md`（`gh api` 读的，没有克隆、没有看代码），用到的是做法，代码是按这个项目自己的结构写的：

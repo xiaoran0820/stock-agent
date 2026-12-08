@@ -1,11 +1,13 @@
 """价格行为模块自己的库（`<数据目录>/pa.db`，方案 8.1：模块的数据存在自己的文件里，不改 `stockagent/store.py`）。
 
-两张表：
+三张表：
 - pa_runs：每次分析的完整结果（和接口当时返回的一样）。上限 MAX_PA_RUNS 条，超了删最老的；
   同一个 key（股票 + 周期 + 数据日期 + 请求摘要）只留一条，再分析一次就更新那一条（id 不变、时间改成现在）。
   outcome 是事后跟踪的结果，按需刷新（分析同一只股票时、查跟踪时），经验库只读这一列，不联网。
 - pa_predictions：下一根 / 下一段的预测和后来的实际结果，算命中率用。同一只股票、同一个周期、同一天、同一种算法只留一条
   （四档倾向的预测是一样的，不重复计数）。上限 MAX_PREDICTIONS 条。删分析记录不删预测：命中率要攒得住。
+- pa_pool_stats：股票池的形态统计（`pool.py`，后台算好存在这里，分析时只读）。按"池 + 数据版本 + 周期 + 倾向 + 方向 + 截止日"
+  一条，上限 MAX_POOL_STATS 条，超了删最老的。
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from pathlib import Path
 
 MAX_PA_RUNS = 500
 MAX_PREDICTIONS = 5000
+MAX_POOL_STATS = 300
 FINAL_OUTCOMES = ("stopped", "target", "invalidated", "expired")
 
 SCHEMA = """
@@ -38,6 +41,10 @@ CREATE TABLE IF NOT EXISTS pa_predictions (
     base_brier REAL, resolved_at REAL,
     PRIMARY KEY (symbol, timeframe, as_of, kind, method));
 CREATE INDEX IF NOT EXISTS idx_pa_pred_time ON pa_predictions(created_at);
+CREATE TABLE IF NOT EXISTS pa_pool_stats (
+    key TEXT PRIMARY KEY, pool TEXT NOT NULL, version TEXT NOT NULL, timeframe TEXT NOT NULL, stance TEXT NOT NULL,
+    direction TEXT NOT NULL, until TEXT NOT NULL, computed_at REAL NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_pa_pool_time ON pa_pool_stats(computed_at);
 """
 
 
@@ -194,9 +201,25 @@ class PaStore:
         return int(row["n"]) if row else 0
 
 
+    # ---- 股票池的形态统计 -------------------------------------------------------
+    def get_pool_stat(self, key: str) -> dict | None:
+        row = self._one("SELECT data FROM pa_pool_stats WHERE key=?", (key,))
+        return json.loads(row["data"]) if row else None
+
+    def save_pool_stat(self, key: str, *, pool: str, version: str, timeframe: str, stance: str, direction: str,
+                       until: str, data: dict) -> None:
+        with self._lock:
+            self._run("INSERT INTO pa_pool_stats(key, pool, version, timeframe, stance, direction, until, computed_at, data)"
+                      " VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET computed_at=excluded.computed_at,"
+                      " data=excluded.data",
+                      (key, pool, version, timeframe, stance, direction, until, time.time(),
+                       json.dumps(data, ensure_ascii=False)))
+            self._run("DELETE FROM pa_pool_stats WHERE key NOT IN "
+                      "(SELECT key FROM pa_pool_stats ORDER BY computed_at DESC LIMIT ?)", (MAX_POOL_STATS,))
+
+
 _ROW_SQL = ("SELECT id, symbol, name, market, timeframe, as_of, created_at, mode, stance, action, order_type, direction, "
             "trend, cycle_position, has_plan, outcome FROM pa_runs")
-
 
 def _pred(row: dict) -> dict:
     out = dict(row)

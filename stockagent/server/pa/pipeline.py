@@ -24,7 +24,7 @@ from ...markets import MARKET_TZ, Symbol, TradingRules, day_bar_final, default_r
 from ..features.kline import KlineFeatures, Snapshot, snapshot_dict
 from ..quant import runner
 from ..quant.evidence import (
-    CORE_STRATEGIES, DEFAULT_THRESHOLD, Evidence, EvidenceThreshold, build_core_strategy_evidences,
+    CORE_STRATEGIES, DEFAULT_THRESHOLD, Evidence, EvidenceThreshold, build_core_strategy_evidences, validate_evidence,
 )
 from ..quant.strategies import STRATEGIES
 from . import checks as checks_mod
@@ -223,6 +223,31 @@ def pattern_evidence(bars: Bars, feats: KlineFeatures, direction: str, stance: S
         subject=f"price_action_{direction}_{stance.id}", computed_at=_computed_at(bars), data_source=_data_source(bars))
     label = f"价格行为规则 · {texts.LABELS['direction'][direction]} · {stance.label} · 这只股票的形态统计"
     return _evidence_item(ev, label, ctx, threshold, extra)
+
+
+def pool_evidence(raw: dict, direction: str, stance: Stance, as_of: str, idx: int,
+                  threshold: EvidenceThreshold) -> dict:
+    """后台算好的股票池形态统计（`pool.py`）做成一条证据。"""
+    pool = raw["pool"]
+    ev = validate_evidence({
+        "evidence_id": _ev_id(as_of, idx), "kind": "pattern_stat", "subject": f"price_action_{direction}_{stance.id}_pool",
+        "symbol_scope": raw["symbol_scope"], "sample_size": raw["sample_size"], "win_rate": raw["win_rate"],
+        "avg_return_pct": raw["avg_return_pct"], "annualized_pct": raw["annualized_pct"],
+        "max_drawdown_pct": raw["max_drawdown_pct"], "out_of_sample": True, "computed_at": raw["computed_at"],
+        "data_source": raw["data_source"],
+    })
+    label = f"价格行为规则 · {texts.LABELS['direction'][direction]} · {stance.label} · 股票池「{pool['name']}」的形态统计"
+    return _evidence_item(ev, label, dict(raw["context"]), threshold, {**raw["detail"], "pool": pool})
+
+
+def _pool_patterns(pool_lookup, bars: Bars, tf: str, direction: str, st: Stance, as_of: str, idx: int,
+                   threshold: EvidenceThreshold) -> tuple[list[dict], str | None]:
+    """问一下股票池的形态统计（只读存好的，不等、不联网）。返回 (证据, 说明)。"""
+    if pool_lookup is None:
+        return [], None
+    raw, note = pool_lookup(symbol=bars.sym.canonical, market=bars.sym.market, timeframe=tf, stance=st,
+                            direction=direction, as_of=as_of)
+    return ([pool_evidence(raw, direction, st, as_of, idx, threshold)] if raw else []), note
 
 
 def evidence_threshold() -> EvidenceThreshold:
@@ -549,9 +574,11 @@ def request_key(symbol: str, timeframe: str, as_of: str, risk_pct: float, mode: 
 
 def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None, stance: str | None = None,
             store: PaStore | None = None, save: bool = True, now: datetime | None = None,
-            bars: Bars | None = None, mode: str = "program", mode_note: str | None = None) -> dict:
+            bars: Bars | None = None, mode: str = "program", mode_note: str | None = None,
+            pool_lookup=None) -> dict:
     """程序模式的一次分析。`mode` 是结果里写的模式：要 AI 模式但用不了时，接口传 "ai_degraded" 和一句说明，
-    存进库的记录和返回的一样（去重的键也按它算，AI 能用以后再分析不会撞上降级的那条）。"""
+    存进库的记录和返回的一样（去重的键也按它算，AI 能用以后再分析不会撞上降级的那条）。
+    `pool_lookup`：查股票池形态统计的函数（`pool.PoolStats.lookup`），没有就只看单只的。"""
     if mode not in ("program", "ai_degraded"):
         raise PaError("mode 只能是 program 或 ai_degraded")
     tf = normalize_timeframe(timeframe)
@@ -600,8 +627,12 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
     # 证据
     evidence = core_evidence(bars, as_of, threshold)
     patterns: list[dict] = []
+    pool_note = None
     if can_plan:
         patterns.append(pattern_evidence(bars, feats, direction, st, risk, as_of, len(CORE_STRATEGIES) + 1, threshold))
+        pooled, pool_note = _pool_patterns(pool_lookup, bars, tf, direction, st, as_of, len(CORE_STRATEGIES) + 2,
+                                           threshold)
+        patterns.extend(pooled)
         evidence.extend(patterns)
 
     # 闸门
@@ -682,6 +713,8 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
         notes.append(f"这一{'周' if tf == '1w' else '个月'}还没过完，最后一根{bars.unit} K 不算")
     if bars.degraded and bars.quality_note:
         notes.append(bars.quality_note)
+    if pool_note:
+        notes.append(pool_note)
     if is_index:
         notes.append("指数不能直接交易，这里只给诊断和证据")
     if direction == "short" and not short_allowed:
@@ -718,8 +751,9 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
 
 
 def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = None, risk_pct: float | None = None,
-                 now: datetime | None = None, bars: Bars | None = None) -> dict:
-    """`GET /api/evidence`：三个自有策略 + 价格行为规则做多（港股、美股再加做空）的形态统计。"""
+                 now: datetime | None = None, bars: Bars | None = None, pool_lookup=None) -> dict:
+    """`GET /api/evidence`：三个自有策略 + 价格行为规则做多（港股、美股再加做空）的形态统计（单只的；
+    有存好的股票池统计也一起给）。"""
     tf = normalize_timeframe(timeframe)
     st = get_stance(stance)
     risk = normalize_risk(risk_pct)
@@ -731,10 +765,16 @@ def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = Non
     threshold = evidence_threshold()
     evidence = core_evidence(bars, as_of, threshold)
     idx = len(CORE_STRATEGIES) + 1
+    pool_notes: list[str] = []
     for direction in ("long", "short") if bars.sym.market != "CN" else ("long",):
         evidence.append(pattern_evidence(bars, feats, direction, st, risk, as_of, idx, threshold))
         idx += 1
-    notes = [f"截至 {as_of} 收盘的{bars.unit} K", *texts.EVIDENCE_NOTES]
+        pooled, note = _pool_patterns(pool_lookup, bars, tf, direction, st, as_of, idx, threshold)
+        evidence.extend(pooled)
+        idx += len(pooled)
+        if note and note not in pool_notes:
+            pool_notes.append(note)
+    notes = [f"截至 {as_of} 收盘的{bars.unit} K", *texts.EVIDENCE_NOTES, *pool_notes]
     if bars.sym.market == "CN":
         notes.append("A 股普通账户不能做空，只算做多方向")
     return plain({"symbol": bars.sym.canonical, "name": bars.name, "timeframe": tf, "as_of": as_of, "stance": st.public(),
