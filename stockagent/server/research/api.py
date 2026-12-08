@@ -1,0 +1,90 @@
+"""量化研究模块的路由：/api/research/…（挂法见 server/registry.py 开头的说明）。
+
+耗时的事（下载、因子评估、回测、扫描……）都登记成后台任务，接口马上返回任务；页面用
+`GET /api/research/jobs/{id}` 看进度、取结果，`POST /api/research/jobs/{id}/cancel` 叫停。
+"""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Query
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+
+from ..app import opt_list_field
+from .common import ResearchError
+from .service import Research
+from .warehouse import MAX_CUSTOM
+
+
+class DownloadBody(BaseModel):
+    pool: str = Field(default="", max_length=60)
+    start: str = Field(default="", max_length=10)
+    name: str = Field(default="", max_length=40)
+    symbols: list[str] | None = opt_list_field(MAX_CUSTOM + 50)
+
+
+def _guard(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except ResearchError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+def _csv(text: str, filename: str) -> PlainTextResponse:
+    return PlainTextResponse(text, media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def register(deps):
+    research = Research(deps.settings.data_dir)
+    app = deps.app
+    app.state.research = research                # 测试里拿得到；别的模块不要直接用它（走 deps.events）
+
+    @app.get("/api/research/meta")
+    def meta():
+        return research.meta()
+
+    # ------------------------------------------------------------ 数据仓 ----
+    @app.get("/api/research/pools")
+    def pools():
+        return {"catalog": research.meta()["pools"], "stored": research.warehouse.status()}
+
+    @app.post("/api/research/pools/download")
+    def pools_download(body: DownloadBody):
+        return _guard(research.start_download, body.pool, body.start, body.name, body.symbols)
+
+    @app.get("/api/research/pools/{pool_id}/symbols")
+    def pools_symbols(pool_id: str):
+        return _guard(research.warehouse.symbols_view, pool_id[:60])
+
+    @app.delete("/api/research/pools/{pool_id}")
+    def pools_delete(pool_id: str):
+        return _guard(research.warehouse.delete_pool, pool_id[:60])
+
+    @app.get("/api/research/export/bars")
+    def export_bars(symbol: str = Query(..., max_length=20)):
+        text = _guard(research.warehouse.export_symbol_csv, symbol)
+        return _csv(text, f"{symbol}.csv")
+
+    @app.get("/api/research/export/panel")
+    def export_panel(pool: str = Query(..., max_length=60), field: str = Query("close", max_length=20)):
+        text = _guard(research.warehouse.export_panel_csv, pool, field)
+        return _csv(text, f"{pool}-{field}.csv")
+
+    # ------------------------------------------------------------ 任务 ----
+    @app.get("/api/research/jobs")
+    def jobs(kind: str | None = Query(None, max_length=30)):
+        return {"jobs": [j.public() for j in research.jobs.list(kind)]}
+
+    @app.get("/api/research/jobs/{job_id}")
+    def job_view(job_id: str):
+        job = research.jobs.get(job_id[:20])
+        if job is None:
+            raise HTTPException(404, "没有这个任务（服务重启以后，之前的任务不再保留）")
+        return job.public(with_result=True)
+
+    @app.post("/api/research/jobs/{job_id}/cancel")
+    def job_cancel(job_id: str):
+        return {"cancelled": research.jobs.cancel(job_id[:20])}
+
+    return {"features": ["research"], "close": research.close}
