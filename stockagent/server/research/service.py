@@ -322,6 +322,11 @@ class Research:
         """因子或模型的评估：IC、分层、换手、衰减（模型的打分全是样本外的，从第一次训练以后算起）。"""
         panel, notes = self.sample(spec["pool"], spec["end"])
         score, first, fit = self.signal_scores(spec, panel, job)
+        return self.finish_signal(job, spec, panel, notes, score, first, fit)
+
+    def finish_signal(self, job: Job | None, spec: dict, panel: Panel, notes: list[str], score: np.ndarray,
+                      first: int, fit: dict | None) -> dict:
+        """有了打分以后的评估：本机算的打分，或者在 Colab 上训练好导回的（colab_jobs.py）。"""
         i0 = max(first, panel.first_on_or_after(spec["start"]) if spec["start"] else 0)
         if i0 > len(panel.dates) - 30:
             raise ResearchError("能评估的日子不到 30 天（模型要先攒够训练用的天数；或者开始日期太晚）")
@@ -383,6 +388,11 @@ class Research:
     def run_backtest(self, job: Job | None, spec: dict) -> dict:
         panel, notes = self.sample(spec["pool"], spec["end"])
         score, first, fit = self.signal_scores(spec["signal"], panel, job)
+        return self.finish_backtest(job, spec, panel, notes, score, first, fit)
+
+    def finish_backtest(self, job: Job | None, spec: dict, panel: Panel, notes: list[str], score: np.ndarray,
+                        first: int, fit: dict | None) -> dict:
+        """有了打分以后的回测：本机算的打分，或者在 Colab 上训练好导回的（colab_jobs.py）。"""
         out = strategy_mod.run(panel, score, first, spec, fit, job)
         out["notes"] = notes + out["notes"]
         self._attach_code(out, spec["signal"], panel, job)

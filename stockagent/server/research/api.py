@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from ..app import opt_list_field
 from . import pycode, qapi
+from .colab_jobs import ColabJobs
 from .common import ResearchError
 from .library import AUTO_EVERY
 from .service import Research
@@ -64,6 +65,11 @@ class CodeBody(BaseModel):
     params: dict | None = None
     use: str = Field(default="backtest", max_length=20)               # factor：只能是 score()；backtest：score() 或 weights()
     run: bool = False
+
+
+class ColabBody(BaseModel):
+    what: str = Field(default="model", max_length=20)
+    spec: dict = Field(default_factory=dict)
 
 
 class LibraryEdit(BaseModel):
@@ -120,6 +126,11 @@ def register(deps):
 
     deps.events.subscribe("research.warehouse", lend_warehouse)
 
+    # 训练放到 Colab 上跑（方案 8.9，colab_jobs.py）：运行环境注册得比这里晚，建好 Colab 以后发 runtime.colab，
+    # 在那时登记导回的处理函数（导回走运行环境的 POST /api/runtime/colab/import）。
+    colab_jobs = ColabJobs(research)
+    deps.events.subscribe("runtime.colab", lambda payload: colab_jobs.attach((payload or {}).get("colab")))
+
     def code_gate(request: Request, *found) -> None:
         """规格里有 Python 代码时先过运行环境的门槛（只认本机、核对来源、带口令）。后台任务不再查请求，
         但运行环境的开关关着时照样跑不了（pycode.Runner）。"""
@@ -130,9 +141,30 @@ def register(deps):
             raise HTTPException(409, "运行环境模块没起来，跑不了 Python 代码（「模块」里看原因）")
         rt.check(request)
 
+    def colab_gate(request: Request) -> None:
+        """导出到 Colab、看导出过的任务：和运行环境自己的 Colab 接口一个门槛（只认本机、核对来源、带口令；
+        不要求运行环境开着——导出导回都不在本机跑代码）。"""
+        rt = runtime()
+        if rt is None:
+            raise HTTPException(409, "运行环境模块没起来，导不出 Colab 笔记本（「模块」里看原因）")
+        rt.check(request, need_enabled=False)
+        colab_jobs.attach(getattr(rt, "colab", None))          # 兜底：事件没收到时也登记得上
+
     @app.get("/api/research/meta")
     def meta():
         return research.meta()
+
+    # ------------------------------------------------------------ Colab ----
+    @app.get("/api/research/colab")
+    def colab_list(request: Request):
+        colab_gate(request)
+        return {"exports": colab_jobs.list(), "what": colab_jobs.what_view()}
+
+    @app.post("/api/research/colab/export")
+    def colab_export(request: Request, body: ColabBody):
+        """把一次训练导出成 Colab 笔记本（what：model 模型评估 / backtest 用模型打分的回测）。返回任务号和下载地址。"""
+        colab_gate(request)
+        return _guard(colab_jobs.export, {"what": body.what, "spec": body.spec})
 
     # ------------------------------------------------------------ 数据仓 ----
     @app.get("/api/research/pools")
