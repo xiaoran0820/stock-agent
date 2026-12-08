@@ -390,7 +390,8 @@ def test_screen_runs_are_saved_listed_tracked_and_deleted(env, board):
 
 def test_signals_for_one_stock_and_the_watchlist(env):
     client = env()
-    assert client.get("/api/status").json()["features"] == ["screen", "signals"]
+    # 原有的两项排在最前面；后面是各模块自己报的（server/registry.py），多了哪些由 tests/test_registry.py 管
+    assert client.get("/api/status").json()["features"][:2] == ["screen", "signals"]
     one = client.get("/api/signals", params={"symbol": "600000"})
     assert one.status_code == 200
     out = one.json()
