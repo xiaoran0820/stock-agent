@@ -18,6 +18,7 @@ from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
 from .holdout import MIN_HOLDOUT_DAYS, Holdouts, cut_before
 from .jobs import Job, JobRunner
+from .runs import Runs, fingerprint
 from .tries import Tries
 from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
 
@@ -45,7 +46,22 @@ class Research:
         self.warehouse = Warehouse(self.root, self.db, **kw)
         self.holdouts = Holdouts(self.db)
         self.tries = Tries(self.db)
+        self.runs = Runs(self.db, self.root)
         self.jobs = JobRunner(lanes)
+
+    RUN_KINDS = ("factor", "model", "allocation", "backtest", "sweep", "walk", "robust", "holdout")
+
+    def _submit(self, kind: str, title: str, fn, params: dict | None = None) -> Job:
+        """研究任务：做完以后记成一次运行（runs.py）。"""
+        return self.jobs.submit(kind, title, fn, params=params, on_done=self._record_run)
+
+    def _pinned(self) -> set[str]:
+        return set()
+
+    def _record_run(self, job: Job) -> None:
+        if job.state == "done" and job.kind in self.RUN_KINDS and isinstance(job.result, dict):
+            self.runs.save(job.id, job.kind, job.title, job.result, place=job.result.get("place") or "local",
+                           pinned=self._pinned())
 
     def close(self) -> None:
         self.jobs.close()
@@ -125,7 +141,7 @@ class Research:
         pool = v["spec"]["pool"]
         self.holdout_sample(pool)                          # 没设留出期、留出期里数据太少的话马上报错
         skey = specs.spec_key(v["spec"])
-        job = self.jobs.submit("holdout", f"在留出期验证（{v['kind']}）：{v['purpose'][:30]}",
+        job = self._submit("holdout", f"在留出期验证（{v['kind']}）：{v['purpose'][:30]}",
                                lambda job: self.run_validate(job, v), params={"pool": pool, "purpose": v["purpose"]})
         return {"job": job.public(), "before": self.holdouts.counts(pool, skey)}
 
@@ -190,6 +206,7 @@ class Research:
         out["holdout"] = counts
         out["spec"] = spec
         out["kind"] = kind
+        out["data"] = fingerprint(panel)
         return out
 
     # ---- 因子 ----
@@ -224,6 +241,7 @@ class Research:
         result["notes"] = notes + result["notes"]
         result["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         result["spec"] = spec
+        result["data"] = fingerprint(panel)
         return result
 
     def start_signal(self, body: dict, kind: str) -> dict:
@@ -233,7 +251,7 @@ class Research:
             title, what = "因子评估：" + spec["formula"][:40], spec["formula"]
         else:
             title, what = f"模型评估：{model_mod.KIND_NAMES[spec['model']]}，{len(spec['features'])} 个特征", spec["features"]
-        job = self.jobs.submit(kind, title, lambda job: self.run_signal(job, spec),
+        job = self._submit(kind, title, lambda job: self.run_signal(job, spec),
                                params={"pool": spec["pool"], "what": what})
         return {"job": job.public()}
 
@@ -251,13 +269,14 @@ class Research:
         out["notes"] = notes + out["notes"]
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
+        out["data"] = fingerprint(panel)
         return out
 
     def start_allocation(self, body: dict) -> dict:
         spec = specs.allocation_spec(body or {})
         panel = self.warehouse.panel(spec["pool"])
         allocation_mod.pick(panel, spec["symbols"])          # 股票不在池里、池太大的话马上报错
-        job = self.jobs.submit("allocation", f"资产配置：{len(spec['methods'])} 种办法",
+        job = self._submit("allocation", f"资产配置：{len(spec['methods'])} 种办法",
                                lambda job: self.run_allocation(job, spec), params={"pool": spec["pool"]})
         return {"job": job.public()}
 
@@ -272,6 +291,7 @@ class Research:
         out["tries"] = self.tries.count(skey)
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
+        out["data"] = fingerprint(panel)
         return out
 
     def start_backtest(self, body: dict) -> dict:
@@ -279,7 +299,7 @@ class Research:
         self.warehouse.panel(spec["pool"])
         sig = spec["signal"]
         what = sig["formula"] if sig["kind"] == "factor" else f"{len(sig['features'])} 个特征的模型"
-        job = self.jobs.submit("backtest", f"组合回测：{what[:40]}，持有 {spec['hold']} 只",
+        job = self._submit("backtest", f"组合回测：{what[:40]}，持有 {spec['hold']} 只",
                                lambda job: self.run_backtest(job, spec), params={"pool": spec["pool"]})
         return {"job": job.public()}
 
@@ -301,6 +321,7 @@ class Research:
         out["tries"] = self.tries.count(specs.strategy_key(base))
         out["holdout"] = self.holdouts.counts(base["pool"], specs.spec_key(base))
         out["spec"] = {k: v for k, v in spec.items() if k != "combos"}
+        out["data"] = fingerprint(panel)
         return out
 
     def start_sweep(self, body: dict, walk: bool = False) -> dict:
@@ -309,7 +330,7 @@ class Research:
         self.warehouse.panel(base["pool"])
         title = ("滚动验证" if walk else "参数扫描") + f"：{len(spec['combos'])} 组" + (
             "（" + " × ".join(a["label"] for a in spec["axes"]) + "）" if spec["axes"] else "")
-        job = self.jobs.submit("walk" if walk else "sweep", title, lambda job: self.run_sweep(job, spec),
+        job = self._submit("walk" if walk else "sweep", title, lambda job: self.run_sweep(job, spec),
                                params={"pool": base["pool"], "cells": len(spec["combos"])})
         return {"job": job.public()}
 
@@ -337,22 +358,26 @@ class Research:
         out["tries"] = self.tries.count(skey)
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
+        out["data"] = fingerprint(panel)
         return out
 
     def start_robust(self, body: dict) -> dict:
         rs = robust_mod.robust_spec(body or {})
         self.warehouse.panel(rs["spec"]["pool"])
         cells = len(rs["sweep"]["combos"])
-        job = self.jobs.submit("robust", f"稳健性检查：持有 {rs['spec']['hold']} 只，扫描 {cells} 组",
+        job = self._submit("robust", f"稳健性检查：持有 {rs['spec']['hold']} 只，扫描 {cells} 组",
                                lambda job: self.run_robust(job, rs), params={"pool": rs["spec"]["pool"], "cells": cells})
         return {"job": job.public()}
 
     def export_job(self, job_id: str, part: str) -> tuple[str, str]:
         """把一个做完的任务结果里的一部分导出成 CSV：(文本, 文件名)。"""
         job = self.jobs.get(job_id)
-        if job is None or job.state != "done" or not isinstance(job.result, dict):
-            raise ResearchError("这个任务没有做完，或者服务重启过（结果不再保留）")
-        return export_part(job.result, part), f"{job.kind}-{job.id}-{part}.csv"
+        if job is not None and job.state == "done" and isinstance(job.result, dict):
+            return export_part(job.result, part), f"{job.kind}-{job.id}-{part}.csv"
+        run = self.runs.get(job_id) if all(c in "0123456789abcdef" for c in job_id) else None
+        if run is None:
+            raise ResearchError("这个任务没有做完，或者没有这次运行")
+        return export_part(run["result"], part), f"{run['kind']}-{run['id']}-{part}.csv"
 
     # ---- 说明 ----
     def meta(self) -> dict:

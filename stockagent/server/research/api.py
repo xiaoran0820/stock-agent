@@ -154,6 +154,19 @@ def register(deps):
             raise HTTPException(404, "没有这个任务（服务重启以后，之前的任务不再保留）")
         return job.public(with_result=True)
 
+    # ------------------------------------------------------------ 运行记录 ----
+    @app.get("/api/research/runs")
+    def runs_list(kind: str | None = Query(None, max_length=20), pool: str | None = Query(None, max_length=60),
+                  strategy_key: str | None = Query(None, max_length=20), limit: int = Query(100, ge=1, le=500)):
+        return {"runs": research.runs.list(kind, pool, strategy_key, limit)}
+
+    @app.get("/api/research/runs/{run_id}")
+    def run_view(run_id: str):
+        run = _guard(research.runs.get, run_id[:32])
+        if run is None:
+            raise HTTPException(404, "没有这次运行（最多留最近 300 次，成果库引用着的一直留着）")
+        return run
+
     @app.get("/api/research/jobs/{job_id}/export")
     def job_export(job_id: str, part: str = Query(..., max_length=20)):
         text, name = _guard(research.export_job, job_id[:20], part)
