@@ -460,6 +460,53 @@ def _diagnosis(bars: Bars, snap: Snapshot, as_of: str, events: list[str]) -> dic
     return validate_diagnosis(d).to_dict()
 
 
+def _scope_name(p: dict) -> str:
+    if p.get("symbol_scope") == "single":
+        return "这只股票的形态统计"
+    pool = (p.get("detail") or {}).get("pool") or {}
+    return f"股票池「{pool.get('name') or pool.get('id') or '?'}」的形态统计"
+
+
+def _below_baseline(p: dict) -> bool:
+    base = (p.get("context") or {}).get("baseline_avg_return_pct")
+    return base is None or float(p["avg_return_pct"]) < float(base)
+
+
+def evidence_gate(patterns: list[dict], threshold: EvidenceThreshold, rr: float, has_plan: bool,
+                  st: Stance) -> tuple[bool, str, dict | None, float | None]:
+    """闸门三看哪条证据（方案 5.6 最后一条，leader 12-08 定）：单只的和股票池的形态统计都摆出来；
+    够样本（≥ 门槛笔数）的都不能低于对照，而且至少有一条达标，才算过。样本不够的那条不参与判定（数字照样给人看）。
+    实际依据的那条：达标的里面单只的在前、股票池的在后，取第一条；交易者方程用它的胜率（不重叠的）。
+    返回 (过没过, 说明, 依据的那条, 交易者方程的 R)。"""
+    if not patterns:
+        return False, "没有形态统计", None, None
+    enough = [p for p in patterns if p["sample_size"] >= threshold.min_sample_size]
+    if threshold.require_beat_baseline:
+        below = [p for p in enough if _below_baseline(p)]
+        if below:
+            parts = []
+            for p in below:
+                base = (p.get("context") or {}).get("baseline_avg_return_pct")
+                parts.append(f"{_scope_name(p)}样本外不重叠的 {p['sample_size']} 笔平均每笔 {p['avg_return_pct']:+.2f}%，"
+                             + (f"低于对照 {base:+.2f}%" if base is not None else "没有对照"))
+            return False, "够样本的形态统计不能低于对照：" + "；".join(parts), None, None
+    qualified = [p for p in patterns if p["qualified"]]
+    if not qualified:
+        parts = [f"{_scope_name(p)}：" + (p.get("fail_reason") or "").split("未达标: ", 1)[-1] for p in patterns]
+        return False, "形态统计没达标（" + "；".join(parts) + "）", None, None
+    cited = qualified[0]
+    if not has_plan:
+        return False, "没有计划，算不了交易者方程", cited, None
+    edge = _edge(cited["win_rate"], rr)
+    win = cited["win_rate"] * 100
+    if edge < st.min_edge:
+        return False, (f"交易者方程（按{_scope_name(cited)}的胜率）：胜率 {win:.0f}% × 盈亏比 {rr:.2f} − {100 - win:.0f}%"
+                       f" = {edge:+.2f}R，「{st.label}」要求至少 {st.min_edge:g}R"), cited, edge
+    base = cited["context"]["baseline_avg_return_pct"]
+    return True, (f"{_scope_name(cited)}达标（样本外不重叠的 {cited['sample_size']} 笔，平均 {cited['avg_return_pct']:+.2f}%，"
+                  f"对照 {base:+.2f}%）；交易者方程 {edge:+.2f}R"), cited, edge
+
+
 def _edge(win_rate: float, rr: float) -> float:
     """交易者方程：胜率 × 盈亏比 − (1 − 胜率)，单位 R。"""
     return round(win_rate * rr - (1 - win_rate), 3)
@@ -552,10 +599,10 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
 
     # 证据
     evidence = core_evidence(bars, as_of, threshold)
-    pattern = None
+    patterns: list[dict] = []
     if can_plan:
-        pattern = pattern_evidence(bars, feats, direction, st, risk, as_of, len(CORE_STRATEGIES) + 1, threshold)
-        evidence.append(pattern)
+        patterns.append(pattern_evidence(bars, feats, direction, st, risk, as_of, len(CORE_STRATEGIES) + 1, threshold))
+        evidence.extend(patterns)
 
     # 闸门
     rr = plan.rr_ratio if plan else 0.0
@@ -566,20 +613,9 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
         rr_note = f"盈亏比 {rr:.2f} 低于「{st.label}」这一档的下限 {st.min_rr:g}"
     elif plan is not None:
         rr_note = f"盈亏比 {rr:.2f}，「{st.label}」这一档的下限是 {st.min_rr:g}"
-    ev_ok, ev_note = False, ""
-    if pattern is not None:
-        edge = _edge(pattern["win_rate"], rr) if plan else None
-        if not pattern["qualified"]:
-            ev_note = "形态统计没达标：" + (pattern["fail_reason"] or "").split("未达标: ", 1)[-1]
-        elif edge is None:
-            ev_note = "没有计划，算不了交易者方程"
-        elif edge < st.min_edge:
-            ev_note = (f"交易者方程：胜率 {pattern['win_rate'] * 100:.0f}% × 盈亏比 {rr:.2f} − {100 - pattern['win_rate'] * 100:.0f}%"
-                       f" = {edge:+.2f}R，「{st.label}」要求至少 {st.min_edge:g}R")
-        else:
-            ev_ok = True
-            ev_note = (f"形态统计达标（样本外 {pattern['sample_size']} 笔，平均 {pattern['avg_return_pct']:+.2f}%，"
-                       f"对照 {pattern['context']['baseline_avg_return_pct']:+.2f}%）；交易者方程 {edge:+.2f}R")
+    ev_ok, ev_note, cited = False, "", None
+    if patterns:
+        ev_ok, ev_note, cited, _ = evidence_gate(patterns, threshold, rr, plan is not None, st)
     risk_note = (f"仓位上限按你设的单笔风险额度 {risk:g}% 算出（{plan.position_size_pct:g}%），不会超"
                  if plan else "没有计划")
     if is_index:
@@ -613,7 +649,8 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
         "entry": plan.entry if trade else 0.0, "stop_loss": plan.stop_loss if trade else 0.0,
         "take_profit": plan.take_profit if trade else 0.0, "rr_ratio": plan.rr_ratio if trade else 0.0,
         "position_size_pct": plan.position_size_pct if trade else 0.0, "confidence": snap.confidence,
-        "evidence_ids": [pattern["evidence_id"]] if pattern else [], "diagnosis_ref": diag_ref,
+        "evidence_ids": ([cited["evidence_id"]] if trade and cited else [p["evidence_id"] for p in patterns]),
+        "diagnosis_ref": diag_ref,
         "notes": trace.reason,
     }
     verdict = validate_decision(raw_decision, evidence_store=evidence_store, diagnosis_refs={diag_ref},

@@ -121,7 +121,8 @@ def test_pattern_scan_never_looks_ahead(stance):
         assert all(tr.exit_idx <= t for tr in full.trades)
 
 
-def test_pattern_evidence_counts_signal_days_and_independent_trades():
+def test_pattern_evidence_counts_independent_trades():
+    """方案 5.6（leader 12-08 定）：五个数都按不重叠的那批算，逐日的放 daily；对照的持有根数也按不重叠的。"""
     df = frame(1, n=1600)
     feats = KlineFeatures(df)
     rules = default_rules(parse_symbol("00700.HK"))
@@ -129,10 +130,21 @@ def test_pattern_evidence_counts_signal_days_and_independent_trades():
     ev, ctx, extra = stats.pattern_evidence(scan, feats, "long", rules, evidence_id="ev_1", subject="x",
                                             computed_at="2026-12-08T00:00:00+08:00", data_source="合成")
     oos = [tr for tr in scan.trades if tr.signal_idx >= scan.split]
-    assert ev.sample_size == len(oos) and ev.out_of_sample and ev.kind == "pattern_stat"
-    assert extra["independent"]["sample_size"] <= ev.sample_size
     solo = scan.independent(oos)
+    assert len(solo) < len(oos), "这份合成行情上逐日的样本应当有重叠"
     assert all(b.signal_idx >= a.exit_idx for a, b in zip(solo, solo[1:]))
+    assert ev.sample_size == len(solo) and ev.out_of_sample and ev.kind == "pattern_stat"
+    assert ev.win_rate == round(sum(1 for t in solo if t.ret_pct > 0) / len(solo), 4)
+    assert ev.avg_return_pct == round(float(np.mean([t.ret_pct for t in solo])), 2)
+    assert ctx["holding_days"] == stats.mean_hold(solo)
+    assert extra["counting"] == "independent" and "independent" not in extra
+    daily = extra["daily"]
+    assert daily["sample_size"] == len(oos) and daily["sample_size"] > ev.sample_size
+    assert daily["win_rate"] == round(sum(1 for t in oos if t.ret_pct > 0) / len(oos), 4)
+    assert sum(extra["exits"].values()) == ev.sample_size and sum(daily["exits"].values()) == len(oos)
+    ins = [tr for tr in scan.trades if tr.signal_idx < scan.split]
+    assert extra["in_sample"]["sample_size"] == len(scan.independent(ins))
+    assert extra["in_sample"]["daily_sample_size"] == len(ins)
     assert scan.signals == len(scan.trades) + scan.unfilled + scan.open_at_end
     assert set(ctx) == {"baseline_avg_return_pct", "buy_hold_pct", "holding_days"}
 

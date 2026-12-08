@@ -245,3 +245,74 @@ def test_evidence_for_markets():
     core = [e for e in cn["evidence"] if e["kind"] != "pattern_stat"]
     assert len(core) == 3 and all(e["context"] and "baseline_avg_return_pct" in e["context"] for e in core)
     assert any("不能做空" in n for n in cn["notes"])
+
+
+# ------------------------------------------------- 闸门三看哪条（方案 5.6 最后一条）----
+
+def _pat(scope, n, avg, base, win=0.6, name="沪深300"):
+    """形态统计证据的样子（只放闸门三要看的几项）；达不达标按默认门槛算。"""
+    item = {"evidence_id": f"ev_{scope}_{n}", "symbol_scope": scope, "sample_size": n, "win_rate": win,
+            "avg_return_pct": avg, "annualized_pct": 0.0, "max_drawdown_pct": 0.0, "out_of_sample": True,
+            "context": {"baseline_avg_return_pct": base},
+            "detail": {"pool": {"id": "hs300", "name": name}} if scope != "single" else {}}
+    reasons = []
+    if n < 30:
+        reasons.append(f"sample_size={n} < 30")
+    if base is None or avg < base:
+        reasons.append("平均每笔低于对照")
+    item["qualified"] = not reasons
+    item["fail_reason"] = None if not reasons else f"{item['evidence_id']} 未达标: " + "，".join(reasons)
+    return item
+
+
+def test_gate_three_uses_the_pool_when_one_stock_is_too_thin():
+    from stockagent.server.quant.evidence import DEFAULT_THRESHOLD
+    st = get_stance("conservative")
+    single, pool = _pat("single", 21, 5.0, 0.1, win=0.7), _pat("sector", 400, 1.2, 0.2, win=0.55)
+    ok, note, cited, edge = pl.evidence_gate([single, pool], DEFAULT_THRESHOLD, 2.5, True, st)
+    assert ok and cited is pool and "股票池「沪深300」" in note and "400 笔" in note
+    assert edge == pytest.approx(0.55 * 2.5 - 0.45, abs=1e-3)               # 交易者方程用依据那条的胜率
+
+    # 样本不够的那条不参与判定：单只的低于对照也不拦
+    thin_bad = _pat("single", 21, -3.0, 0.1)
+    assert pl.evidence_gate([thin_bad, pool], DEFAULT_THRESHOLD, 2.5, True, st)[0]
+
+
+def test_gate_three_every_well_sampled_one_must_beat_the_baseline():
+    from stockagent.server.quant.evidence import DEFAULT_THRESHOLD, EvidenceThreshold
+    st = get_stance("conservative")
+    single_bad, pool = _pat("single", 40, -0.5, 0.1), _pat("sector", 400, 1.2, 0.2)
+    ok, note, cited, _ = pl.evidence_gate([single_bad, pool], DEFAULT_THRESHOLD, 2.5, True, st)
+    assert not ok and cited is None and "不能低于对照" in note and "这只股票的形态统计" in note
+    # 用户关掉"不低于对照"以后不查这一条（股票池那条照样达标）
+    loose = EvidenceThreshold(require_beat_baseline=False)
+    single_bad["qualified"] = True
+    assert pl.evidence_gate([single_bad, pool], loose, 2.5, True, st)[0]
+
+
+def test_gate_three_prefers_the_stock_itself_and_explains_failures():
+    from stockagent.server.quant.evidence import DEFAULT_THRESHOLD
+    st = get_stance("conservative")
+    single, pool = _pat("single", 35, 2.0, 0.1, win=0.6), _pat("market", 500, 1.0, 0.2, win=0.5)
+    ok, _, cited, _ = pl.evidence_gate([single, pool], DEFAULT_THRESHOLD, 2.5, True, st)
+    assert ok and cited is single
+
+    thin = _pat("single", 12, 2.0, 0.1)
+    ok, note, cited, _ = pl.evidence_gate([thin], DEFAULT_THRESHOLD, 2.5, True, st)
+    assert not ok and cited is None and "没达标" in note and "12 < 30" in note
+
+    ok, note, cited, edge = pl.evidence_gate([single], DEFAULT_THRESHOLD, 2.5, False, st)
+    assert not ok and "没有计划" in note and edge is None
+    ok, note, cited, edge = pl.evidence_gate([_pat("single", 35, 2.0, 0.1, win=0.2)], DEFAULT_THRESHOLD, 2.5, True, st)
+    assert not ok and "交易者方程" in note and edge < st.min_edge
+    assert pl.evidence_gate([], DEFAULT_THRESHOLD, 2.5, True, st)[0] is False
+
+
+def test_trade_cites_the_evidence_it_relied_on(monkeypatch):
+    fake_pattern(monkeypatch, n=60, win=0.8, avg=3.0, base=0.1)
+    r = pl.analyze("600519", bars=up_bars(), save=False)
+    pattern_ids = [e["evidence_id"] for e in r["evidence"] if e["kind"] == "pattern_stat"]
+    if r["decision"]["action"] == "trade":
+        assert r["decision"]["evidence_ids"] == pattern_ids[:1]
+    else:
+        assert r["decision"]["evidence_ids"] == pattern_ids

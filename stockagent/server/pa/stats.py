@@ -210,42 +210,58 @@ def baseline(c: np.ndarray, start: int, last: int, hold: int, direction: str, ru
     return round(float(np.mean(rets)), 2)
 
 
+def _summary(trades: list[Trade]) -> dict:
+    """一批交易的笔数、胜率、平均每笔、平均 R、出场方式。"""
+    n = len(trades)
+    return {"sample_size": n,
+            "win_rate": round(sum(1 for t in trades if t.ret_pct > 0) / n, 4) if n else 0.0,
+            "avg_return_pct": round(float(np.mean([t.ret_pct for t in trades])), 2) if n else 0.0,
+            "avg_r": round(float(np.mean([t.r for t in trades])), 2) if n else None,
+            "exits": {k: sum(1 for t in trades if t.exit_kind == k) for k in ("stop", "target", "time")}}
+
+
+def mean_hold(trades: list[Trade]) -> int:
+    """对照用的持有根数：这批交易从成交到出场的平均根数（没有交易时取最长持有的一半）。"""
+    return max(1, int(round(float(np.mean([t.exit_idx - t.fill_idx for t in trades]))))) if trades else HOLD_BARS // 2
+
+
 def pattern_evidence(scan: Scan, feats: KlineFeatures, direction: str, rules: TradingRules, *, evidence_id: str,
                      subject: str, computed_at: str, data_source: str) -> tuple:
-    """形态统计的证据（只统计样本外）和对照。返回 (Evidence, context, 额外的统计)。"""
+    """形态统计的证据（只统计样本外）和对照。返回 (Evidence, context, 额外的统计)。
+
+    五个数（笔数、胜率、平均每笔、年化、最大回撤）都按**不重叠的**算（方案 5.6，leader 12-08 定）：一个人照规则做、
+    一笔没结束不开下一笔时实际会做的那些。相邻几天的逐日样本常是同一段行情、甚至同一根成交，不是独立的，
+    拿它去过"30 笔"的门槛是虚的。逐日的数放在 `daily` 里照样给。对照的持有根数也按不重叠的那批算。"""
     oos = [tr for tr in scan.trades if tr.signal_idx >= scan.split]
     ins = [tr for tr in scan.trades if tr.signal_idx < scan.split]
-    n = len(oos)
-    rets = [tr.ret_pct for tr in oos]
-    wins = sum(1 for r in rets if r > 0)
+    solo = scan.independent(oos)
+    solo_in = scan.independent(ins)
+    main = _summary(solo)
     d0 = date.fromisoformat(feats.dates[min(scan.split, scan.last)])
     d1 = date.fromisoformat(feats.dates[scan.last])
     years = (d1 - d0).days / 365.25
-    solo = scan.independent(oos)
-    ann, mdd = _equity_stats([tr.ret_pct for tr in solo], years)      # 逐日的样本有重叠，复利只按不重叠的算
-    hold = max(1, int(round(float(np.mean([tr.exit_idx - tr.fill_idx for tr in oos]))))) if oos else HOLD_BARS // 2
+    ann, mdd = _equity_stats([tr.ret_pct for tr in solo], years)
+    hold = mean_hold(solo)
     c = feats.c
     s = 1.0 if direction == "long" else -1.0
     base = baseline(c, scan.split, scan.last, hold, direction, rules)
     buy_hold = round(s * (c[scan.last] / c[min(scan.split, scan.last)] - 1) * 100, 2)
     ev = validate_evidence({
         "evidence_id": evidence_id, "kind": "pattern_stat", "subject": subject, "symbol_scope": "single",
-        "sample_size": n, "win_rate": round(wins / n, 4) if n else 0.0,
-        "avg_return_pct": round(float(np.mean(rets)), 2) if n else 0.0,
+        "sample_size": main["sample_size"], "win_rate": main["win_rate"], "avg_return_pct": main["avg_return_pct"],
         "annualized_pct": ann, "max_drawdown_pct": mdd, "out_of_sample": True,
         "computed_at": computed_at, "data_source": data_source,
     })
     context = {"baseline_avg_return_pct": base, "buy_hold_pct": buy_hold, "holding_days": hold}
+    daily = _summary(oos)
     extra = {
         "window": {"start": feats.dates[min(scan.split, scan.last)], "end": feats.dates[scan.last]},
-        "in_sample": {"sample_size": len(ins), "win_rate": round(sum(1 for t in ins if t.ret_pct > 0) / len(ins), 4) if ins else 0.0,
-                      "avg_return_pct": round(float(np.mean([t.ret_pct for t in ins])), 2) if ins else 0.0,
+        "counting": "independent",
+        "in_sample": {**{k: v for k, v in _summary(solo_in).items() if k in ("sample_size", "win_rate", "avg_return_pct")},
+                      "daily_sample_size": len(ins),
                       "start": feats.dates[scan.t0], "end": feats.dates[max(scan.t0, scan.split - 1)]},
-        "avg_r": round(float(np.mean([t.r for t in oos])), 2) if oos else None,
-        "exits": {k: sum(1 for t in oos if t.exit_kind == k) for k in ("stop", "target", "time")},
-        "independent": {"sample_size": len(solo),
-                        "win_rate": round(sum(1 for t in solo if t.ret_pct > 0) / len(solo), 4) if solo else 0.0,
-                        "avg_return_pct": round(float(np.mean([t.ret_pct for t in solo])), 2) if solo else 0.0},
+        "avg_r": main["avg_r"], "exits": main["exits"],
+        "daily": daily,
         "signals": scan.signals, "unfilled": scan.unfilled, "open_at_end": scan.open_at_end,
     }
     return ev, context, extra
