@@ -1,0 +1,417 @@
+"""图表模块的路由：/api/chart/…（挂法见 server/registry.py 开头的说明）。
+
+数据存在 `data_dir/chart.db`（`store.py`）。警报由定时任务每 30 秒查一次（只在真正启动服务时跑），
+触发时记日志、发 `chart.alert_fired` 事件（助手模块据此推送），页面轮询 `/api/chart/alerts/log` 弹提示。
+只是提醒，没有任何下单的能力。
+"""
+
+from __future__ import annotations
+
+import json
+
+from fastapi import Body, HTTPException, Query
+from fastapi.responses import JSONResponse, Response
+
+from ...data import service as ds
+from ..quant import signals as signals_mod
+from ..quant import strategies as strat
+from . import alerts as al
+from . import bars as bars_mod
+from . import charttypes as ct
+from . import extras
+from . import formula as fm
+from . import library as lib
+from . import series
+from .library import ChartError
+from .store import KINDS, MAX_DRAWINGS, UNDO_STEPS, ChartStore, StaleError
+
+LAYOUT_KEY = "layout"
+TOOL_ROWS = 60               # 助手读指标时最多给最近多少根
+TOOL_INDICATORS = 8
+
+DISCLAIMER = ("图表里的指标、画线、警报和条件扫描都是按写明的规则算的，只是看盘和提醒的工具，"
+              "不是推荐，也不预测涨跌；这里没有任何下单的能力。")
+
+
+def _guard(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except StaleError as exc:
+        return JSONResponse({"error": str(exc), "current": exc.current}, status_code=409)
+    except (ChartError, strat.StrategyError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+def meta() -> dict:
+    return {
+        "indicators": lib.catalog(), "categories": list(lib.CATEGORIES),
+        "not_done": [{"name": n, "why": w} for n, w in lib.NOT_DONE],
+        "chart_types": [{"id": i, "name": n, "group": g} for i, n, g in ct.TYPES],
+        "periods": [{"id": p, "name": bars_mod.PERIOD_NAMES[p], "minute": bars_mod.is_minute(p),
+                     "default_count": bars_mod.DEFAULT_COUNT[p], "max_count": bars_mod.MAX_COUNT[p]}
+                    for p in bars_mod.PERIODS],
+        "minutes_ready": bars_mod.minutes_ready(),
+        "drawings": {"kinds": [{"id": k, "name": n, "points": p} for k, (n, p) in KINDS.items()],
+                     "undo_steps": UNDO_STEPS, "max": MAX_DRAWINGS},
+        "alerts": {"operands": al.OPERANDS, "ops": al.OPS, "frequencies": al.FREQUENCIES,
+                   "line_kinds": sorted(al.LINE_KINDS), "max_conditions": al.MAX_CONDITIONS,
+                   "check_seconds": al.CHECK_SECONDS},
+        "formula": {"doc": fm.DOC, "max_len": fm.MAX_LEN, "max_outputs": fm.MAX_OUTPUTS},
+        "export": {"formats": list(extras.EXPORT_FORMATS), "note": extras.PARQUET_NOTE},
+        "markers": {"kinds": list(extras.MARKER_KINDS),
+                    "strategies": [{"id": n, "name": strat.STRATEGIES[n].title}
+                                   for n in signals_mod.signal_strategies()],
+                    "signal_disclaimer": signals_mod.DISCLAIMER},
+        "limits": {"indicators": series.MAX_INDICATORS, "compare": extras.MAX_COMPARE, "scan": extras.SCAN_MAX},
+        "disclaimer": DISCLAIMER,
+    }
+
+
+def _alert_view(a: dict) -> dict:
+    out = dict(a)
+    try:
+        out["texts"] = [al.describe(c) for c in a.get("conditions") or []]
+    except (KeyError, TypeError):
+        out["texts"] = []
+    return out
+
+
+def _check_drawing_refs(store: ChartStore, alert: dict) -> None:
+    """警报用到的线要在这只股票、这个周期的图上，而且是能算出价位的那几种。"""
+    refs = [o for c in alert["conditions"] for o in (c["left"], c.get("right"), c.get("right2"))
+            if o and o.get("kind") == "drawing"]
+    if not refs:
+        return
+    items = {d["id"]: d for d in store.drawings(alert["symbol"], alert["period"])["items"]}
+    for o in refs:
+        d = items.get(o["id"])
+        if d is None:
+            raise ChartError("选的线不在这只股票这个周期的图上")
+        if d["kind"] not in al.LINE_KINDS:
+            raise ChartError("这种线（竖线、文字、量尺等）不能当警报的条件")
+
+
+def _check_template(store: ChartStore, payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise ChartError("模板要是一个对象")
+    inds = payload.get("indicators") or []
+    entries = series.parse_indicators(inds, store)
+    bad = [e for e in entries if e["type"] == "error"]
+    if bad:
+        raise ChartError(f"模板里有指标不对：{bad[0]['error']}")
+    out = {"indicators": inds}
+    if payload.get("chart_type") is not None:
+        if payload["chart_type"] not in series.CHART_TYPES:
+            raise ChartError("图表类型不对")
+        out["chart_type"] = payload["chart_type"]
+    for key in ("styles", "chart_options"):
+        if payload.get(key) is not None:
+            if not isinstance(payload[key], dict):
+                raise ChartError("样式要是一个对象")
+            out[key] = payload[key]
+    return out
+
+
+def _check_formula(payload: dict) -> dict:
+    if not isinstance(payload, dict):
+        raise ChartError("公式要是一个对象")
+    comp = fm.compile_formula(payload.get("code"), payload.get("params"))
+    placement = payload.get("placement") if payload.get("placement") in ("price", "pane") else "pane"
+    return {"code": payload.get("code"), "params": comp.params, "outputs": comp.outputs, "placement": placement}
+
+
+def _tools(store: ChartStore, engine: al.AlertEngine, watchlist) -> list[dict]:
+    def t_indicators(args: dict):
+        inds = args.get("indicators") or []
+        if not isinstance(inds, list) or not 1 <= len(inds) <= TOOL_INDICATORS:
+            raise ChartError(f"indicators 要 1 到 {TOOL_INDICATORS} 个")
+        rows = max(1, min(int(args.get("rows") or 20), TOOL_ROWS))
+        req = {"symbol": args.get("symbol"), "period": args.get("period") or "day", "count": max(rows, 10),
+               "adjust": args.get("adjust") or "qfq",
+               "indicators": [{"uid": f"i{k}", **x} for k, x in enumerate(inds) if isinstance(x, dict)]}
+        b, df, entries = series.frame_for(req, store)
+        from_ = max(0, len(df) - rows)
+        out = {"symbol": b.sym.canonical, "name": b.name, "period": b.period, "adjust": b.adjust,
+               "dates": bars_mod.frame_dates(df.iloc[from_:], b.period),
+               "close": series._clean(df["close"].iloc[from_:], 4), "indicators": [],
+               "note": "只含已经定下来的 K 线（今天还没收盘定下来的那根不算）。" + (b.note or "")}
+        for e in entries:
+            res = series.compute_indicator(e, df, from_, {"period": b.period})
+            if res.get("error"):
+                out["indicators"].append({"error": res["error"]})
+            elif "outputs" in res:
+                out["indicators"].append({"name": res["name"], "params": res["params"],
+                                          "lines": {o["label"]: o["values"] for o in res["outputs"]}})
+            else:
+                out["indicators"].append({"name": res["name"], "profile": res.get("profile")})
+        return out
+
+    def t_list_alerts(args: dict):
+        status = args.get("status") or None
+        items = [_alert_view(a) for a in store.alerts(status)]
+        keep = ("id", "symbol", "name", "period", "status", "frequency", "expires_at", "texts", "message", "state")
+        return {"alerts": [{k: a.get(k) for k in keep} for a in items][:100],
+                "recent_fires": store.alert_log(0, 20), "last_check": engine.last_run,
+                "note": "警报只是到了条件就提醒，不会下单。"}
+
+    def t_create_alert(args: dict):
+        alert = al.check_alert(args, {f["id"]: f for f in store.formulas()})
+        _check_drawing_refs(store, alert)
+        saved = store.add_alert(alert)
+        return {"alert": _alert_view(saved), "note": "已经建好。这只是到了条件就提醒（页面弹出、记日志），不会下单。"}
+
+    def t_drawings(args: dict):
+        canonical = ds.resolve(str(args.get("symbol") or "")).canonical
+        layers = store.all_drawings(canonical)
+        return {"symbol": canonical,
+                "layers": {layer: [{"id": d["id"], "kind": d["kind"], "kind_name": KINDS[d["kind"]][0],
+                                    "points": d["points"], "text": d.get("text")} for d in items]
+                           for layer, items in layers.items()}}
+
+    def t_scan(args: dict):
+        return extras.scan(args, watchlist(), store, engine.feed)
+
+    cond_schema = {"type": "object", "description": "{left: 操作数, op, right: 操作数}；操作数如 {kind:'price'}、"
+                   "{kind:'value', value:10}、{kind:'indicator', id:'rsi', params:{}, output:'rsi1'}、{kind:'change_pct'}"}
+    return [
+        {"name": "chart_read_indicators", "title": "读指标的数值",
+         "description": "按图表模块的指标库（45 种，算法和参数见 /api/chart/meta）算一只股票最近几根已经收盘的 K 线上的指标值。"
+                        "indicators 例：[{id:'macd'}, {id:'rsi', params:{n1:6}}]。只读行情，不是推荐。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "symbol": {"type": "string"}, "period": {"type": "string", "enum": ["day", "week", "month"]},
+             "indicators": {"type": "array", "items": {"type": "object"}, "minItems": 1, "maxItems": TOOL_INDICATORS},
+             "rows": {"type": "integer", "minimum": 1, "maximum": TOOL_ROWS},
+             "adjust": {"type": "string", "enum": ["qfq", "none"]}}, "required": ["symbol", "indicators"]},
+         "handler": t_indicators},
+        {"name": "chart_list_alerts", "title": "看价格提醒",
+         "description": "列出图表里设的价格提醒（条件、频率、状态）和最近触发的记录。提醒只是到了条件弹出来、记日志，不会下单。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "status": {"type": "string", "enum": ["active", "paused", "triggered", "expired"]}}},
+         "handler": t_list_alerts},
+        {"name": "chart_create_alert", "title": "设一个价格提醒",
+         "description": "给一只股票设提醒：1~5 个条件同时满足时提醒（价格穿过某个价位、涨跌幅、成交量、量比、指标条件）。"
+                        "op 可选：" + "、".join(f"{k}（{v}）" for k, v in al.OPS.items()) + "。"
+                        "frequency：once / once_per_bar / once_per_bar_close / every。只是提醒，不会下单。",
+         "effects": ["write"],
+         "input_schema": {"type": "object", "properties": {
+             "symbol": {"type": "string"}, "period": {"type": "string"},
+             "conditions": {"type": "array", "items": cond_schema, "minItems": 1, "maxItems": al.MAX_CONDITIONS},
+             "frequency": {"type": "string", "enum": list(al.FREQUENCIES)},
+             "expires_at": {"type": "number", "description": "到期时间（Unix 秒），不填就一直有效"},
+             "name": {"type": "string", "maxLength": 40}, "message": {"type": "string", "maxLength": 200}},
+             "required": ["symbol", "conditions"]},
+         "handler": t_create_alert},
+        {"name": "chart_read_drawings", "title": "看图上画的线",
+         "description": "一只股票在各个周期的图上画的线（趋势线、水平线、通道、斐波那契回撤、文字等）的位置。只读。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"]},
+         "handler": t_drawings},
+        {"name": "chart_scan", "title": "按条件扫一遍",
+         "description": "在一组股票（不给 symbols 就用自选股，最多 30 只）最新一根已经收盘的 K 线上判断 1~5 个条件，"
+                        "列出哪些符合条件。符合条件只是说按写明的规则成立，不是推荐，也不预测涨跌。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "symbols": {"type": "array", "items": {"type": "string"}, "maxItems": extras.SCAN_MAX},
+             "period": {"type": "string", "enum": ["day", "week", "month"]},
+             "conditions": {"type": "array", "items": cond_schema, "minItems": 1, "maxItems": al.MAX_CONDITIONS}},
+             "required": ["conditions"]},
+         "handler": t_scan},
+    ]
+
+
+def register(deps):
+    store = ChartStore(deps.settings.data_dir / "chart.db")
+    engine = al.AlertEngine(store, publish=deps.events.publish)
+    app = deps.app
+    app.state.chart_store = store                 # 测试里拿得到；别的模块不要直接用（走 deps.events）
+    app.state.chart_alerts = engine
+    deps.scheduler.every(al.CHECK_SECONDS, engine.check, "chart.alerts")
+
+    def formulas_map() -> dict:
+        return {f["id"]: f for f in store.formulas()}
+
+    def watchlist() -> list[dict]:
+        return deps.store.watchlist() if deps.store is not None else []
+
+    @app.get("/api/chart/meta")
+    def chart_meta():
+        return meta()
+
+    @app.post("/api/chart/series")
+    def chart_series(payload: dict = Body(...)):
+        return _guard(series.build, payload, store)
+
+    # ------------------------------------------------------------ 画线 ----
+    @app.get("/api/chart/drawings")
+    def drawings(symbol: str = Query(..., max_length=20), layer: str = Query("day", max_length=40)):
+        return _guard(store.drawings, symbol, layer)
+
+    @app.get("/api/chart/drawings/all")
+    def drawings_all(symbol: str = Query(..., max_length=20)):
+        return _guard(lambda: {"symbol": symbol, "layers": store.all_drawings(symbol)})
+
+    @app.post("/api/chart/drawings")
+    def drawings_apply(payload: dict = Body(...)):
+        return _guard(store.apply, payload.get("symbol"), payload.get("layer"), payload.get("base"),
+                      payload.get("ops"))
+
+    @app.post("/api/chart/drawings/undo")
+    def drawings_undo(payload: dict = Body(...)):
+        return _guard(store.step, payload.get("symbol"), payload.get("layer"), "undo")
+
+    @app.post("/api/chart/drawings/redo")
+    def drawings_redo(payload: dict = Body(...)):
+        return _guard(store.step, payload.get("symbol"), payload.get("layer"), "redo")
+
+    # ------------------------------------------------------------ 警报 ----
+    @app.get("/api/chart/alerts")
+    def alerts_list(status: str | None = Query(None, max_length=20)):
+        return {"alerts": [_alert_view(a) for a in store.alerts(status)], "last_check": engine.last_run,
+                "last_log_id": store.last_log_id(), "check_seconds": al.CHECK_SECONDS, "live": bool(deps.live)}
+
+    def _create(payload: dict):
+        alert = al.check_alert(payload, formulas_map())
+        _check_drawing_refs(store, alert)
+        return _alert_view(store.add_alert(alert))
+
+    @app.post("/api/chart/alerts")
+    def alerts_create(payload: dict = Body(...)):
+        return _guard(_create, payload)
+
+    def _update(aid: str, payload: dict):
+        if store.alert(aid) is None:
+            raise ChartError("这个警报不在了")
+        alert = al.check_alert(payload, formulas_map())
+        _check_drawing_refs(store, alert)
+        engine.reset(aid)
+        return _alert_view(store.update_alert(aid, alert, status="active", state={}))
+
+    @app.put("/api/chart/alerts/{aid}")
+    def alerts_update(aid: str, payload: dict = Body(...)):
+        return _guard(_update, aid[:40], payload)
+
+    @app.delete("/api/chart/alerts/{aid}")
+    def alerts_delete(aid: str):
+        engine.reset(aid[:40])
+        return {"deleted": store.delete_alert(aid[:40])}
+
+    def _set_status(aid: str, status: str):
+        if store.alert(aid) is None:
+            raise ChartError("这个警报不在了")
+        engine.reset(aid)
+        return _alert_view(store.update_alert(aid, status=status, state={} if status == "active" else None))
+
+    @app.post("/api/chart/alerts/{aid}/pause")
+    def alerts_pause(aid: str):
+        return _guard(_set_status, aid[:40], "paused")
+
+    @app.post("/api/chart/alerts/{aid}/resume")
+    def alerts_resume(aid: str):
+        return _guard(_set_status, aid[:40], "active")
+
+    @app.get("/api/chart/alerts/log")
+    def alerts_log(after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
+                   alert_id: str | None = Query(None, max_length=40)):
+        return {"items": store.alert_log(after, limit, alert_id), "last_id": store.last_log_id()}
+
+    @app.post("/api/chart/alerts/check")
+    def alerts_check():
+        fired = engine.check()
+        return {"fired": fired, "last_check": engine.last_run}
+
+    # ------------------------------------------------------------ 模板、公式、笔记、布局 ----
+    @app.get("/api/chart/templates")
+    def templates():
+        return {"items": store.templates()}
+
+    @app.post("/api/chart/templates")
+    def templates_save(payload: dict = Body(...)):
+        return _guard(lambda: store.save_template(payload.get("name"), _check_template(store, payload.get("payload")),
+                                                  payload.get("id")))
+
+    @app.delete("/api/chart/templates/{tid}")
+    def templates_delete(tid: str):
+        return {"deleted": store.delete_template(tid[:40])}
+
+    @app.get("/api/chart/formulas")
+    def formulas():
+        return {"items": store.formulas(), "doc": fm.DOC}
+
+    @app.post("/api/chart/formulas")
+    def formulas_save(payload: dict = Body(...)):
+        return _guard(lambda: store.save_formula(payload.get("name"), _check_formula(payload), payload.get("id")))
+
+    @app.post("/api/chart/formulas/check")
+    def formulas_check(payload: dict = Body(...)):
+        return _guard(_check_formula, payload)
+
+    @app.delete("/api/chart/formulas/{fid}")
+    def formulas_delete(fid: str):
+        return {"deleted": store.delete_formula(fid[:40])}
+
+    @app.get("/api/chart/notes")
+    def notes(symbol: str = Query(..., max_length=20)):
+        return _guard(lambda: {"items": store.notes(symbol)})
+
+    @app.post("/api/chart/notes")
+    def notes_save(payload: dict = Body(...)):
+        return _guard(store.save_note, payload.get("symbol"), payload.get("t"), payload.get("text"), payload.get("id"))
+
+    @app.delete("/api/chart/notes/{nid}")
+    def notes_delete(nid: str):
+        return {"deleted": store.delete_note(nid[:40])}
+
+    @app.get("/api/chart/layout")
+    def layout():
+        return {"layout": store.get_kv(LAYOUT_KEY)}
+
+    @app.put("/api/chart/layout")
+    def layout_save(payload: dict = Body(...)):
+        _guard(store.set_kv, LAYOUT_KEY, payload)
+        return {"saved": True}
+
+    # ------------------------------------------------------------ 对比、导出、标记、扫描、盘口 ----
+    @app.post("/api/chart/compare")
+    def compare(payload: dict = Body(...)):
+        return _guard(extras.compare, payload)
+
+    @app.post("/api/chart/export")
+    def export(payload: dict = Body(...), format: str = Query("csv", max_length=8)):  # noqa: A002
+        got = _guard(extras.export, payload, format, store)
+        if isinstance(got, Response):
+            return got
+        name, body, media = got
+        return Response(body, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/chart/markers")
+    def markers(symbol: str = Query(..., max_length=20), period: str = Query("day", max_length=10),
+                kinds: str = Query("dividend,note", max_length=80), strategy: str | None = Query(None, max_length=30),
+                params: str | None = Query(None, max_length=2000), count: int | None = Query(None, ge=10, le=4000),
+                adjust: str = Query("qfq", max_length=4), until: str | None = Query(None, max_length=16)):
+        try:
+            p = json.loads(params) if params else None
+        except ValueError:
+            raise HTTPException(400, "params 要是 JSON") from None
+        if p is not None and not isinstance(p, dict):
+            raise HTTPException(400, "params 要是一个对象")
+        return _guard(extras.markers, symbol, period, kinds.split(","), store, strategy, p, count, adjust, until)
+
+    @app.post("/api/chart/scan")
+    def scan(payload: dict = Body(...)):
+        return _guard(extras.scan, payload, watchlist(), store, engine.feed)
+
+    @app.get("/api/chart/orderbook")
+    def orderbook(symbol: str = Query(..., max_length=20)):
+        return _guard(extras.orderbook, symbol)
+
+    @app.get("/api/chart/minute-distribution")
+    def minute_distribution(symbol: str = Query(..., max_length=20)):
+        return _guard(extras.minute_distribution, symbol)
+
+    @app.post("/api/chart/profile")
+    def profile(payload: dict = Body(...)):
+        return _guard(extras.profile, payload)
+
+    return {"features": ["chart"], "tools": _tools(store, engine, watchlist), "close": store.close}
