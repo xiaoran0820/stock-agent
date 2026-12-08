@@ -196,7 +196,7 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist) -> list[dict]:
                    "{kind:'value', value:10}、{kind:'indicator', id:'rsi', params:{}, output:'rsi1'}、{kind:'change_pct'}"}
     return [
         {"name": "chart_read_indicators", "title": "读指标的数值",
-         "description": "按图表模块的指标库（45 种，算法和参数见 /api/chart/meta）算一只股票最近几根已经收盘的 K 线上的指标值。"
+         "description": "按图表模块的指标库（有哪些、算法和参数见 /api/chart/meta）算一只股票最近几根已经收盘的 K 线上的指标值。"
                         "indicators 例：[{id:'macd'}, {id:'rsi', params:{n1:6}}]。只读行情，不是推荐。",
          "effects": ["read"],
          "input_schema": {"type": "object", "properties": {

@@ -85,6 +85,7 @@ const ICONS = {
   panel: "M4 5h16v14H4zM14.5 5v14",
   plug: "M9 3.5v4M15 3.5v4M7 7.5h10v3.5a5 5 0 0 1-10 0zM12 16v4.5",
   more: "M6 12h.01M12 12h.01M18 12h.01",
+  chart: "M7 4v3M7 14v5M5.5 7h3v7h-3zM11 18.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M18 9.5a1.5 1.5 0 1 0 3 0 1.5 1.5 0 1 0-3 0M13.4 17.3l5.2-6.6",   // 图表工作台：一根 K 线和一条画的线
 };
 
 export function icon(name, extra = {}) {

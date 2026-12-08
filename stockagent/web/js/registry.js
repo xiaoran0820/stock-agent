@@ -42,6 +42,8 @@ export const MODULES = [
   // 窄屏从顶上的「更多」、命令面板、行情详情的按钮进来
   { id: "pa", label: "价格行为", icon: "pa", need: "pa", backend: "pa", load: () => import("./pa/view.js"), css: ["/css/pa.css"],
     keywords: "jgxw pa price action 价格行为 计划 证据 预测 关键位 交易倾向", actions: paActions },
+  // 图表工作台（tx-chart，后端 server/chart，iPhone 版没有）：多图、画线、指标、警报、回放、订单流；不进窄屏标签栏
+  { id: "chart", label: "图表", icon: "chart", need: "chart", backend: "chart", load: () => import("./chart/view.js"), css: ["/css/chart.css"], keywords: "tb chart 图表 画线 指标 公式 警报 提醒 回放 多图 对比 足迹图 订单流 盘口" },
   { id: "news", label: "快讯", icon: "news", view: NewsView, tab: true, keywords: "kx news 新闻 7x24" },
   { id: "runtime", label: "运行环境", icon: "panel", need: "runtime", backend: "runtime", load: () => import("./runtime/view.js"), css: ["/css/runtime.css"], keywords: "yxhj bjb python notebook jupyter ipynb 笔记本 代码 colab" },
 ];

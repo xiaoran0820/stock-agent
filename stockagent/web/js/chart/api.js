@@ -1,0 +1,153 @@
+// 图表模块的接口（后端 server/chart/api.py）。一般的请求走 ../api.js 的 request（写操作带防跨站的请求头）。
+//
+// 请求里有 Python 写的指标时（取图、导出），还要带运行环境的口令：请求头 X-Runtime-Token，GET /api/runtime/token 领，
+// 服务重启就作废（403 且 code = "token" 时重领一次再试），规矩见 docs/tx-runtime-notes.md 第 1 节。
+// 运行环境的页面也有一份同样的领法（js/runtime/api.js）；模块之间不互相 import 前端代码，这里自己领。
+
+import { ApiError, request } from "../api.js";
+
+const TOKEN_HEADER = "X-Runtime-Token";
+let tokenPromise = null;
+
+function runtimeToken() {
+  if (!tokenPromise) {
+    tokenPromise = fetch("/api/runtime/token", { credentials: "same-origin" })
+      .then(async (r) => {
+        const d = await r.json().catch(() => null);
+        if (!r.ok) throw new ApiError((d && d.error) || "运行环境没有给口令，跑不了 Python 指标", r.status);
+        return d.token;
+      })
+      .catch((e) => { tokenPromise = null; throw e; });
+  }
+  return tokenPromise;
+}
+
+/** 发一个要带运行口令的请求。raw：成功时返回 Response（导出文件用）。 */
+async function sendWithToken(method, path, body, raw, retried = false) {
+  const headers = { "X-Requested-With": "stockagent", "Content-Type": "application/json", [TOKEN_HEADER]: await runtimeToken() };
+  let resp;
+  try {
+    resp = await fetch(path, { method, credentials: "same-origin", headers, body: JSON.stringify(body) });
+  } catch (e) {
+    throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0);
+  }
+  if (resp.ok && raw) return resp;
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    if (resp.status === 403 && data && data.code === "token" && !retried) {
+      tokenPromise = null;
+      return sendWithToken(method, path, body, raw, true);
+    }
+    if (resp.status === 401) window.dispatchEvent(new Event("auth-required"));
+    throw new ApiError((data && data.error) || `请求失败（${resp.status}）`, resp.status);
+  }
+  return data;
+}
+
+const qs = (params) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") u.set(k, v);
+  return u.toString();
+};
+
+/** 指标列表里有没有 Python 写的（直接写的，或者存下来的 Python 公式）。 */
+export function hasPython(indicators, formulas) {
+  return (indicators || []).some((x) => x.python !== undefined
+    || (x.formula_id && formulas && (formulas.get(x.formula_id) || {}).lang === "python"));
+}
+
+/** 画线的接口：拿着旧版本号来改会得到 409，回应里带着最新的一份（current）。 */
+async function drawingsPost(path, body) {
+  const resp = await fetch(path, { method: "POST", credentials: "same-origin",
+    headers: { "X-Requested-With": "stockagent", "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .catch(() => { throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0); });
+  const data = await resp.json().catch(() => null);
+  if (resp.status === 409 && data && data.current) {
+    const e = new ApiError(data.error || "图上的线在别处改过", 409);
+    e.current = data.current;
+    throw e;
+  }
+  if (!resp.ok) throw new ApiError((data && data.error) || `请求失败（${resp.status}）`, resp.status);
+  return data;
+}
+
+export const chartApi = {
+  meta: () => request("GET", "/api/chart/meta"),
+  series: (body, python = false) => (python ? sendWithToken("POST", "/api/chart/series", body)
+    : request("POST", "/api/chart/series", body)),
+
+  drawings: (symbol, layer) => request("GET", `/api/chart/drawings?${qs({ symbol, layer })}`),
+  applyDrawings: (symbol, layer, base, ops) => drawingsPost("/api/chart/drawings", { symbol, layer, base, ops }),
+  undoDrawings: (symbol, layer) => drawingsPost("/api/chart/drawings/undo", { symbol, layer }),
+  redoDrawings: (symbol, layer) => drawingsPost("/api/chart/drawings/redo", { symbol, layer }),
+
+  alerts: () => request("GET", "/api/chart/alerts"),
+  createAlert: (body) => request("POST", "/api/chart/alerts", body),
+  updateAlert: (id, body) => request("PUT", `/api/chart/alerts/${encodeURIComponent(id)}`, body),
+  deleteAlert: (id) => request("DELETE", `/api/chart/alerts/${encodeURIComponent(id)}`),
+  pauseAlert: (id) => request("POST", `/api/chart/alerts/${encodeURIComponent(id)}/pause`),
+  resumeAlert: (id) => request("POST", `/api/chart/alerts/${encodeURIComponent(id)}/resume`),
+  alertLog: (after = 0, limit = 100) => request("GET", `/api/chart/alerts/log?${qs({ after, limit })}`),
+
+  templates: () => request("GET", "/api/chart/templates"),
+  saveTemplate: (name, payload, id) => request("POST", "/api/chart/templates", { name, payload, id }),
+  deleteTemplate: (id) => request("DELETE", `/api/chart/templates/${encodeURIComponent(id)}`),
+
+  formulas: () => request("GET", "/api/chart/formulas"),
+  saveFormula: (body) => request("POST", "/api/chart/formulas", body),
+  checkFormula: (body) => request("POST", "/api/chart/formulas/check", body),
+  deleteFormula: (id) => request("DELETE", `/api/chart/formulas/${encodeURIComponent(id)}`),
+
+  notes: (symbol) => request("GET", `/api/chart/notes?${qs({ symbol })}`),
+  saveNote: (symbol, t, text, id) => request("POST", "/api/chart/notes", { symbol, t, text, id }),
+  deleteNote: (id) => request("DELETE", `/api/chart/notes/${encodeURIComponent(id)}`),
+
+  layout: () => request("GET", "/api/chart/layout"),
+  saveLayout: (layout) => request("PUT", "/api/chart/layout", layout),
+
+  compare: (body) => request("POST", "/api/chart/compare", body),
+  markers: (params) => request("GET", `/api/chart/markers?${qs(params)}`),
+  scan: (body) => request("POST", "/api/chart/scan", body),
+  dom: (symbol) => request("GET", `/api/chart/dom?${qs({ symbol })}`),
+  heatmap: (params) => request("GET", `/api/chart/heatmap?${qs(params)}`),
+  profile: (body) => request("POST", "/api/chart/profile", body),
+
+  /** 导出：返回 { blob, filename }。 */
+  async exportFile(body, format, python = false) {
+    const path = `/api/chart/export?${qs({ format })}`;
+    let resp;
+    if (python) resp = await sendWithToken("POST", path, body, true);
+    else {
+      resp = await fetch(path, { method: "POST", credentials: "same-origin",
+        headers: { "X-Requested-With": "stockagent", "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .catch(() => { throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0); });
+      if (!resp.ok) {
+        const d = await resp.json().catch(() => null);
+        throw new ApiError((d && d.error) || `导出没成功（${resp.status}）`, resp.status);
+      }
+    }
+    const cd = resp.headers.get("Content-Disposition") || "";
+    const m = /filename="([^"]+)"/.exec(cd);
+    return { blob: await resp.blob(), filename: m ? m[1] : `chart.${format}` };
+  },
+
+  /** 价格行为模块的最近一次分析（画计划线用）。没有这个模块或者没分析过时返回 null。 */
+  async paLatest(symbol) {
+    const list = await request("GET", `/api/pa/runs?${qs({ symbol, limit: 1 })}`);
+    const row = (list.runs || [])[0];
+    if (!row || !row.id) return null;
+    return request("GET", `/api/pa/runs/${encodeURIComponent(row.id)}`);
+  },
+};
+
+/** 把一个 Blob 存成文件（浏览器的下载）。 */
+export function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
