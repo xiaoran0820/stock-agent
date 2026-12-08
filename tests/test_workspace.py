@@ -151,6 +151,22 @@ def test_duplicate_names_and_copies(client):
     assert client.post("/api/workspace/workspaces/w_nothere/duplicate").status_code == 404
 
 
+def test_duplicate_takes_what_is_on_screen(client):
+    """页面上有没保存的改动时，副本照眼前的样子：给了的 layout / args 用给的，没给的照存着的；给的照样校验。"""
+    w = client.post("/api/workspace/workspaces", json={"name": "研究", "layout": LAYOUT,
+                                                       "args": {"pa": "00700.HK"}, "settings": {"updown": "green-up"}}).json()
+    now = {"type": "group", "id": "g1", "tabs": ["pa", "chart"], "active": "chart"}
+    a = client.post(f"/api/workspace/workspaces/{w['id']}/duplicate",
+                    json={"layout": now, "args": {"chart": "sh600519", "market": "不在布局里"}}).json()
+    assert a["layout"] == now and a["args"] == {"chart": "sh600519"}
+    assert a["settings"] == {"updown": "green-up"}          # 没给，照原来的
+    b = client.post(f"/api/workspace/workspaces/{w['id']}/duplicate", json={"layout": now}).json()
+    assert b["args"] == {"pa": "00700.HK"}                  # 原来的地址里还在布局里的留着
+    bad = client.post(f"/api/workspace/workspaces/{w['id']}/duplicate", json={"layout": {"type": "group", "id": "g1", "tabs": []}})
+    assert bad.status_code == 400
+    assert client.get(f"/api/workspace/workspaces/{w['id']}").json() == w   # 原来的不动
+
+
 def test_limit(tmp_path):
     store = ws.WorkspaceStore(tmp_path)
     one = {"type": "group", "id": "g1", "tabs": ["pa"]}
@@ -188,3 +204,20 @@ def test_bad_records_are_skipped_and_reported(tmp_path):
     store = ws.WorkspaceStore(tmp_path)
     assert [w["id"] for w in store.list()] == ["w_1"] and store.get("w_1")["rev"] == 4
     assert "2 个工作区的格式不对" in store.notice
+
+
+def test_empty_workspace(client):
+    """面板都关掉了、或者刚新建还没加模块：布局是 null，照样能存、能改回来、能复制。"""
+    r = client.post("/api/workspace/workspaces", json={"name": "空的"})
+    assert r.status_code == 201
+    w = r.json()
+    assert w["layout"] is None and w["args"] == {}
+    one = {"type": "group", "id": "g1", "tabs": ["pa"], "active": "pa"}
+    w = client.put(f"/api/workspace/workspaces/{w['id']}", json={"rev": 1, "layout": one, "args": {"pa": "00700.HK"}}).json()
+    assert w["layout"]["tabs"] == ["pa"] and w["args"] == {"pa": "00700.HK"}
+    w = client.put(f"/api/workspace/workspaces/{w['id']}", json={"rev": 2, "layout": None}).json()
+    assert w["layout"] is None and w["args"] == {}           # 面板没了，地址也去掉
+    copy = client.post(f"/api/workspace/workspaces/{w['id']}/duplicate", json={"layout": None}).json()
+    assert copy["layout"] is None
+    store = ws.WorkspaceStore(client.data_dir)                # 重启以后读回来也是空的那个
+    assert [x["layout"] for x in store.list() if x["id"] == w["id"]] == [None]

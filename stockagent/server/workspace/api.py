@@ -6,7 +6,7 @@
 | POST | `/workspaces` | 新建 `{name, layout, args?, settings?}` |
 | GET | `/workspaces/{id}` | 一个 |
 | PUT | `/workspaces/{id}` | 改 `{rev, name?, layout?, args?, settings?}`；别处先改过时 409，带着现在的 `current` |
-| POST | `/workspaces/{id}/duplicate` | 创建副本 `{name?}` |
+| POST | `/workspaces/{id}/duplicate` | 创建副本 `{name?, layout?, args?, settings?}`（给了的照给的，没给的照原来存着的） |
 | DELETE | `/workspaces/{id}` | 删除 |
 
 写操作要带 `X-Requested-With`（全局的 server/auth.py 管）。请求体按 dict 收、自己校验，不用 pydantic 的模型

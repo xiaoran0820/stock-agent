@@ -8,7 +8,7 @@
     {"type": "split", "dir": "row" | "col", "sizes": [比例…], "children": [节点…]}      左右分（row）或上下分（col）
     {"type": "group", "id": "g1", "tabs": [模块 id…], "active": 模块 id}                一组标签，显示其中一个
 同一个模块在整个布局里只出现一次（页面对象只有一个）。模块 id 认不认得这里不管：用户装的模块可能还没装回来，
-前端在那个面板里说明情况。
+前端在那个面板里说明情况。布局是 null 的是空的工作区（面板都关掉了，或者刚新建、还没加模块）。
 
 几条规矩：
 - 写文件先写临时文件再换名，写到一半断电也不会留下半个文件；
@@ -82,8 +82,11 @@ def clean_name(value: Any) -> str:
     return name
 
 
-def clean_layout(value: Any) -> dict:
-    """检查布局并整理：比例归一、每块不小于 MIN_SIZE；同一个模块只能出现一次。"""
+def clean_layout(value: Any) -> dict | None:
+    """检查布局并整理：比例归一、每块不小于 MIN_SIZE；同一个模块只能出现一次。None 是空的工作区（面板都关掉了，
+    或者刚新建、还没加模块）。"""
+    if value is None:
+        return None
     seen_modules: set[str] = set()
     seen_groups: set[str] = set()
 
@@ -155,14 +158,16 @@ def _normalize(sizes: list[float]) -> list[float]:
     return out
 
 
-def layout_modules(layout: dict) -> list[str]:
+def layout_modules(layout: dict | None) -> list[str]:
     """布局里的模块，从左上到右下。"""
+    if not layout:
+        return []
     if layout.get("type") == "group":
         return list(layout["tabs"])
     return [m for c in layout.get("children", []) for m in layout_modules(c)]
 
 
-def clean_args(value: Any, layout: dict) -> dict:
+def clean_args(value: Any, layout: dict | None) -> dict:
     """各面板停在的地址参数（#/<模块>/<参数> 里的参数）。只留布局里有的模块。"""
     if value is None:
         return {}
@@ -258,13 +263,16 @@ class WorkspaceStore:
             return dict(new)
 
     def duplicate(self, wid: str, body: Any) -> dict:
+        """创建副本。名字不给就是"原名 副本"（重了加编号）；layout / args / settings 给了就用给的
+        （页面上那个工作区有没保存的改动时，副本照眼前的样子来），没给的照存着的那份。"""
         body = body if isinstance(body, dict) else {}
         with self._lock:
             src = self._find(wid)
             name = body.get("name")
             if name is None:
                 name = _copy_name(src["name"], {w["name"] for w in self._items})
-            return self.create({"name": name, "layout": src["layout"], "args": src["args"], "settings": src["settings"]})
+            pick = {k: body[k] if k in body else src[k] for k in ("layout", "args", "settings")}
+            return self.create({"name": name, **pick})
 
     def delete(self, wid: str) -> None:
         with self._lock:
