@@ -8,6 +8,7 @@ from typing import Callable
 
 from . import factor as factor_mod
 from . import formula as formula_mod
+from . import model as model_mod
 from . import specs
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
@@ -85,36 +86,51 @@ class Research:
         info = formula_mod.check(formula, params or {})
         return dict(info, doc=formula_mod.DOC)
 
-    def factor_scores(self, spec: dict, panel: Panel):
-        return formula_mod.evaluate(panel, spec["formula"], spec["params"])
+    def signal_scores(self, spec: dict, panel: Panel, job: Job | None = None) -> tuple:
+        """打分表（日期 × 股票）、第一天有打分的位置、模型的训练记录（因子没有，是 None）。"""
+        if spec["kind"] == "factor":
+            if job:
+                job.progress(stage="算公式", message="在算每天每只股票的值")
+            return formula_mod.evaluate(panel, spec["formula"], spec["params"]), 0, None
+        fit = model_mod.run(panel, spec, job)
+        return fit["score"], fit["first"], fit
 
-    def run_factor(self, job: Job | None, spec: dict) -> dict:
+    def run_signal(self, job: Job | None, spec: dict) -> dict:
+        """因子或模型的评估：IC、分层、换手、衰减（模型的打分全是样本外的，从第一次训练以后算起）。"""
         panel, notes = self.sample(spec["pool"], spec["end"])
-        if job:
-            job.progress(stage="算公式", message="在算每天每只股票的值")
-        score = self.factor_scores(spec, panel)
-        i0 = panel.first_on_or_after(spec["start"]) if spec["start"] else 0
+        score, first, fit = self.signal_scores(spec, panel, job)
+        i0 = max(first, panel.first_on_or_after(spec["start"]) if spec["start"] else 0)
+        if i0 > len(panel.dates) - 30:
+            raise ResearchError("能评估的日子不到 30 天（模型要先攒够训练用的天数；或者开始日期太晚）")
         if job:
             job.check()
             job.progress(stage="评估", message="在算 IC、分层收益、换手、衰减")
         result = factor_mod.evaluate(panel.slice(i0, len(panel.dates) - 1), score[i0:], horizon=spec["horizon"],
                                      groups=spec["groups"], execution=spec["execution"], cost_bps=spec["cost_bps"])
+        if fit is not None:
+            result["model"] = model_mod.describe(spec, fit, result["summary"]["ic_mean"])
+            notes = notes + fit["notes"]
         result["notes"] = notes + result["notes"]
         result["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         result["spec"] = spec
         return result
 
-    def start_factor(self, body: dict) -> dict:
-        spec = specs.factor_spec(body)
+    def start_signal(self, body: dict, kind: str) -> dict:
+        spec = specs.signal_spec(dict(body or {}, kind=kind))
         self.warehouse.panel(spec["pool"])                     # 没下载的话马上报错，不进队列
-        job = self.jobs.submit("factor", "因子评估：" + spec["formula"][:40], lambda job: self.run_factor(job, spec),
-                               params={"pool": spec["pool"], "formula": spec["formula"]})
+        if kind == "factor":
+            title, what = "因子评估：" + spec["formula"][:40], spec["formula"]
+        else:
+            title, what = f"模型评估：{model_mod.KIND_NAMES[spec['model']]}，{len(spec['features'])} 个特征", spec["features"]
+        job = self.jobs.submit(kind, title, lambda job: self.run_signal(job, spec),
+                               params={"pool": spec["pool"], "what": what})
         return {"job": job.public()}
 
-    def factor_snapshot(self, body: dict, day: str) -> dict:
-        spec = specs.factor_spec(body)
+    def snapshot(self, body: dict, day: str) -> dict:
+        """某一天的打分从高到低，以及之后的收益（已经知道的话）。"""
+        spec = specs.signal_spec(body)
         panel, _ = self.sample(spec["pool"], spec["end"])
-        score = self.factor_scores(spec, panel)
+        score, _, _ = self.signal_scores(spec, panel)
         return factor_mod.snapshot(panel, score, day, spec["horizon"], spec["execution"])
 
     # ---- 说明 ----

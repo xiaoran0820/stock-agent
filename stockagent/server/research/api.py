@@ -88,11 +88,15 @@ def register(deps):
 
     @app.post("/api/research/factor/evaluate")
     def factor_evaluate(body: SpecBody):
-        return _guard(research.start_factor, body.spec)
+        return _guard(research.start_signal, body.spec, "factor")
 
-    @app.post("/api/research/factor/snapshot")
-    def factor_snapshot(body: SpecBody):
-        return _guard(research.factor_snapshot, body.spec, body.date)
+    @app.post("/api/research/model/evaluate")
+    def model_evaluate(body: SpecBody):
+        return _guard(research.start_signal, body.spec, "model")
+
+    @app.post("/api/research/snapshot")
+    def signal_snapshot(body: SpecBody):
+        return _guard(research.snapshot, body.spec, body.date)
 
     # ------------------------------------------------------------ 任务 ----
     @app.get("/api/research/jobs")

@@ -71,9 +71,10 @@ def synthetic_panel(n_symbols: int = 12, start: date = date(2018, 1, 1), end: da
     opn[1:] = close[:-1] * np.exp(rng.normal(0, vol / 5, (t - 1, n)))
     high = np.maximum(opn, close) * 1.005
     low = np.minimum(opn, close) * 0.995
+    volume = np.round(1e6 * np.exp(rng.normal(0, 0.3, (t, n))))     # 最后才抽，前面的数不受影响
     zeros = np.zeros((t, n), dtype=bool)
     symbols = [f"S{j:03d}.US" if market == "US" else f"{600000 + j:06d}.SH" for j in range(n)]
     panel = Panel("synthetic", market, symbols, [f"合成{j}" for j in range(n)], np.full(n, lots), dates, opn, high,
-                  low, close, np.full((t, n), 1e6), np.ones((t, n)), zeros, zeros.copy(), zeros.copy(), zeros.copy(),
+                  low, close, volume, np.ones((t, n)), zeros, zeros.copy(), zeros.copy(), zeros.copy(),
                   ["合成数据（测试用）"], "synthetic")
     return panel, score

@@ -97,6 +97,7 @@ def test_formula_never_reads_the_future():
                "+ skew(ret, 30) + where(close > highest(close, 30), 1, 0) + cs_demean(std(ret, 20))")
     full = fm.evaluate(panel, formula)
     cut = 600
+    assert np.isfinite(full[:cut + 1]).mean() > 0.8                     # 比的是真算出来的数，不是一片空
     changed = Panel(panel.pool, panel.market, panel.symbols, panel.names, panel.lots, panel.dates,
                     panel.open.copy(), panel.high.copy(), panel.low.copy(), panel.close.copy(), panel.volume.copy(),
                     panel.factor, panel.up_open, panel.dn_open, panel.up_close, panel.dn_close)
@@ -199,7 +200,7 @@ def test_factor_job_respects_holdout(tmp_path):
     codes = [f"{600000 + k:06d}" for k in range(12)]
     pool = run_download(r, symbols=codes, start="2016-01-01").result["pool"]
     spec = {"pool": pool, "formula": "-pct_change(close, {n})", "params": {"n": 20}, "horizon": 5, "groups": 3}
-    out = r.start_factor(spec)
+    out = r.start_signal(spec, "factor")
     job = r.jobs.get(out["job"]["id"])
     assert job.wait(30) and job.state == "done", job.error
     res = job.result
@@ -207,7 +208,7 @@ def test_factor_job_respects_holdout(tmp_path):
     assert res["spec"]["params"] == {"n": 20}
 
     r.holdouts.set(pool, "2020-01-01")
-    job2 = r.jobs.get(r.start_factor(spec)["job"]["id"])
+    job2 = r.jobs.get(r.start_signal(spec, "factor")["job"]["id"])
     assert job2.wait(30) and job2.state == "done", job2.error
     res2 = job2.result
     assert res2["settings"]["end"] < "2020-01-01"                       # 留出期的数据没进来
@@ -217,10 +218,10 @@ def test_factor_job_respects_holdout(tmp_path):
     assert res2["ic"]["dates"][-1] < "2019-12-31"
 
     with pytest.raises(ResearchError, match="没给值"):
-        r.start_factor({"pool": pool, "formula": "-pct_change(close, {n})"})
+        r.start_signal({"pool": pool, "formula": "-pct_change(close, {n})"}, "factor")
     with pytest.raises(ResearchError, match="没有这个股票池"):
-        r.start_factor({"pool": "nope", "formula": "close"})
-    snap = r.factor_snapshot(spec, "2018-06-01")
+        r.start_signal({"pool": "nope", "formula": "close"}, "factor")
+    snap = r.snapshot(spec, "2018-06-01")
     assert snap["count"] == 12
 
 

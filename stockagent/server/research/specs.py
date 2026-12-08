@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from .common import ResearchError, digest, parse_day
 from .formula import placeholders
+from .model import KINDS, MAX_FEATURES, WINDOWS
 
 MAX_FORMULA = 600
 
@@ -71,13 +72,9 @@ def _params(formula: str, params) -> dict:
     return out
 
 
-def factor_spec(body: dict) -> dict:
-    formula = _text(body.get("formula"), "公式", MAX_FORMULA)
-    spec = {
-        "kind": "factor",
-        "pool": _text(body.get("pool"), "股票池", 60),
-        "formula": formula,
-        "params": _params(formula, body.get("params")),
+def _evaluation(body: dict) -> dict:
+    """因子、模型共用的评估设置。"""
+    out = {
         "horizon": _int(body.get("horizon"), "持有天数", 1, 60, 5),
         "groups": _int(body.get("groups"), "分层数", 2, 20, 5),
         "execution": _choice(body.get("execution"), "成交方式", ("next_open", "close"), "next_open"),
@@ -85,9 +82,51 @@ def factor_spec(body: dict) -> dict:
         "start": _day(body.get("start"), "开始日期"),
         "end": _day(body.get("end"), "结束日期"),
     }
-    if spec["start"] and spec["end"] and spec["start"] >= spec["end"]:
+    if out["start"] and out["end"] and out["start"] >= out["end"]:
         raise ResearchError("开始日期要早于结束日期")
+    return out
+
+
+def factor_spec(body: dict) -> dict:
+    formula = _text(body.get("formula"), "公式", MAX_FORMULA)
+    spec = {"kind": "factor", "pool": _text(body.get("pool"), "股票池", 60), "formula": formula,
+            "params": _params(formula, body.get("params"))}
+    spec.update(_evaluation(body))
     return spec
+
+
+def model_spec(body: dict) -> dict:
+    feats = body.get("features")
+    if not isinstance(feats, list) or not feats:
+        raise ResearchError("模型至少要有一个特征（因子公式）")
+    if len(feats) > MAX_FEATURES:
+        raise ResearchError(f"特征最多 {MAX_FEATURES} 个")
+    feats = [_text(f, f"第 {i + 1} 个特征", MAX_FORMULA) for i, f in enumerate(feats)]
+    if len(set(feats)) < len(feats):
+        raise ResearchError("特征有重复的")
+    spec = {
+        "kind": "model", "pool": _text(body.get("pool"), "股票池", 60), "features": feats,
+        "params": _params("\n".join(feats), body.get("params")),
+        "model": _choice(body.get("model"), "模型", KINDS, "ridge"),
+        "window": _choice(body.get("window"), "训练窗口", WINDOWS, "rolling"),
+        "train_days": _int(body.get("train_days"), "训练用的天数", 60, 3000, 500),
+        "retrain_every": _int(body.get("retrain_every"), "多少天重新训练一次", 1, 250, 20),
+        "l2": _float(body.get("l2"), "正则强度", 0, 100, 0.01),
+    }
+    spec.update(_evaluation(body))
+    return spec
+
+
+def signal_spec(body: dict) -> dict:
+    """因子或模型：看 kind（没写时有 features 就当模型）。"""
+    if not isinstance(body, dict):
+        raise ResearchError("规格要是一个对象")
+    kind = body.get("kind") or ("model" if "features" in body else "factor")
+    if kind == "factor":
+        return factor_spec(body)
+    if kind == "model":
+        return model_spec(body)
+    raise ResearchError("打分只能来自因子（factor）或模型（model）")
 
 
 def spec_key(spec: dict) -> str:
