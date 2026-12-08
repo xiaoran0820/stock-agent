@@ -11,9 +11,14 @@
     `docs/user-guide.zh-CN.md`（工作区、图表、回测、Agent 几节）、`sdk/ui/src/ui/styles.ts` 的组件规则、
     `.github/assets/` 下的五张界面截图、仓库的文件清单。
   - 界面会话读了什么、取了哪些值，见 `docs/terminal-ui-notes.md`。
+  - 2026-12-08 晚 leader 又读了：`README.md` 的功能列表和 Roadmap、`docs/user-guide.zh-CN.md` 的社区、数据源、图表、量化、
+    笔记本、Agent 几节、`modules/chart/README.md`、`modules/market/README.md`、`modules/quant/README.md` 里和订单流、
+    数据录制、数据源、笔记本有关的段落（搜出来的，没有通读）、`modules/market/docs/mt5.md`、
+    `modules/chart/backend/orderflow.py` 开头 70 行、仓库的文件清单。用途：核对它到底有没有实盘下单（没有，
+    见 `docs/terminal-plan.md` 8.6），以及写 8.7 那一节的功能说明。
   - 2026-12-08 追加的四个功能会话（行情、图表、量化、Agent）各自读它对应的模块，读了什么、用了什么写在
     `docs/tx-market-notes.md`、`docs/tx-chart-notes.md`、`docs/tx-quant-notes.md`、`docs/tx-agent-notes.md` 的
-    "参考了 Talyx 的什么"一节；做完以后 leader 汇总到这里。
+    "参考了 Talyx 的什么"一节；之后加的运行环境会话记在 `docs/tx-runtime-notes.md`。做完以后 leader 汇总到这里。
 - 用了什么：
   - **界面的设计语言**：颜色、字号、尺寸、圆角、动效时间这些令牌的取值，组件的样子（胶囊按钮、描细边的分段选择、
     橙色下划线的标签页、紧凑的等宽数字表），外壳的布局（顶栏、面板、右侧的 Agent 面板、命令面板）。
