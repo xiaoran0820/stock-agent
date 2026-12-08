@@ -319,6 +319,23 @@ OpenAI 兼容格式用服务商默认的，原因见 `oneshot`）。量过：程
 - 核对模型的回答时程序自己出了错（不该有，但模型的回答是外来的输入）：记日志，给程序模式的结果，原因写"核对模型的回答时程序出错"。
 - 12-09 跑测试时这台 Mac 的负载在 100 以上（别的项目在训练），`test_pa_ai.py` 墙钟时间十几分钟，不是卡住了。
 
+## 逐字检查补全（2026-12-09 早上，方案第 3 节）
+
+方案第 3 节：新加的工具说明、提示词、接口返回的文字都要过逐字检查（`tests/test_tools_screen_signals.py` 的
+`_no_recommending`：没有"建议买入 / 建议卖出 / 目标价 / 必涨 / 稳赚"，"推荐"前面只能是"不是""不当"）。
+之前已经查了：价格行为的 meta、提示词、两个工具、程序模式的结果和精简版（`test_pa_api.test_words`），
+AI 模式的提示词和发给模型的话（`test_pa_ai.test_prompts_keep_the_wording_rules`），MCP 的说明（`test_agent_api.test_words`）。
+这次补上三处：
+
+- 股票池那条证据（标签、说明、局限、数据来源）和四种提示（在后台算、没下载、读出错、没算出来）：
+  `test_pa_pool.test_pool_texts_keep_the_wording_rules`。
+- AI 模式返回的结果和给助手的精简版，十种情形（两阶段都过、盈亏比不够、盈亏比比程序高、补上依据、仓位超上限、模型不做、
+  闸门一没过、信心取低的、两个阶段各一种降级）：`test_pa_ai.test_results_keep_the_wording_rules`。
+- 真实应用里工具目录列出的每个工具（共用的 16 个和各模块报的）、MCP 的 `tools/list`：
+  `test_agent_api.test_every_listed_tool_keeps_the_wording_rules`。它也管别的模块报的工具说明，挂了先看是谁的文字，告诉它的主人。
+
+核对过管用：临时往免责声明和价格行为工具的说明里塞"目标价"，三条都挂。
+
 ## 参考了 Talyx 的什么
 
 只读了 TalyxTerminal（Apache-2.0）的 `docs/architecture.md`（`gh api` 读的，没有克隆、没有看代码），用到的是做法，代码是按这个项目自己的结构写的：

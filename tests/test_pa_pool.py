@@ -250,6 +250,41 @@ def test_analysis_shows_the_pool_evidence(wh):
     assert "股票池" in " ".join(ev["notes"])
 
 
+def test_pool_texts_keep_the_wording_rules(wh):
+    """股票池那条证据（标签、说明、局限、数据来源）和几种提示（在后台算、没下载、读出错、没算出来）都过逐字检查（方案第 3 节）。"""
+    from .test_tools_screen_signals import _no_recommending
+    from stockagent.server.pa import api as pa_api
+
+    save_stock(wh, CODES[0], 6)
+    ps, _ = stats_for(wh)
+    bars = bars_for(frame(seed=6, n=N), CODES[0])
+    said: list = [pl.analyze(CODES[0], bars=bars, save=False, stance="extreme", pool_lookup=ps.lookup)]  # 还在后台算
+    ps.run_pending()
+    r = pl.analyze(CODES[0], bars=bars, save=False, stance="extreme", pool_lookup=ps.lookup)
+    assert [e["symbol_scope"] for e in r["evidence"] if e["kind"] == "pattern_stat"] == ["single", "sector"]
+    said += [r, pa_api.brief(r), pl.evidence_for(CODES[0], bars=bars, stance="extreme", pool_lookup=ps.lookup)]
+    said.append(ask(ps, symbol="601318.SH")[1])                          # 没下载包含它的池
+
+    class Broken:
+        def __getattr__(self, name):
+            return getattr(wh, name)
+
+        def panel(self, pool_id):
+            raise RuntimeError("坏了")
+
+    class Unreadable:
+        def pools(self):
+            raise RuntimeError("读不了")
+
+    bad, _ = stats_for(Broken())
+    ask(bad)
+    bad.run_pending()
+    said += [ask(bad)[1], ask(stats_for(Unreadable())[0])[1]]           # 没算出来、读出错
+    assert all(isinstance(x, (dict, str)) and x for x in said)
+    for x in said:
+        _no_recommending(json.dumps(x, ensure_ascii=False, default=str))
+
+
 def test_routes_and_tools_use_the_pool(tmp_path, monkeypatch):
     """走真实的应用，不替换取数据仓的那一步：数据仓经研究模块自己的事件订阅拿到（只读外壳，面板写不了，照样算得出来）；
     接口和助手工具都带上股票池的统计；分析的请求里不等它（排进后台，测试里手动跑）。"""

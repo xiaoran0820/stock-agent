@@ -541,6 +541,36 @@ def test_prompts_keep_the_wording_rules(llm, tmp_path, patterns):
         _no_recommending(t)
 
 
+def test_results_keep_the_wording_rules(llm, tmp_path, patterns):
+    """AI 模式返回的结果（程序改了哪几处、降级原因、闸门说明、两块预测、给助手的精简版）都过逐字检查（方案第 3 节）。"""
+    from stockagent.server.pa import api as pa_api
+
+    base = program()
+    p = base["plan"]
+    e, s = p["entry"], p["stop_loss"]
+    low, high = round(e + 0.8 * (e - s), 2), round(e + (p["rr_ratio"] + 0.5) * (e - s), 2)
+    core = [x["evidence_id"] for x in base["evidence"] if x["kind"] != "pattern_stat" and x["qualified"]]
+    bad = trade_answer(base, rr_ratio=round(p["rr_ratio"] + 1, 2))
+    cases = [
+        (diag_answer(base), trade_answer(base)),
+        (diag_answer(base), trade_answer(base, take_profit=low, rr_ratio=round((low - e) / (e - s), 2))),   # 盈亏比不够
+        (diag_answer(base), trade_answer(base, take_profit=high, rr_ratio=round((high - e) / (e - s), 2))),
+        (diag_answer(base), trade_answer(base, evidence_ids=core[:1] or pattern_ids(base))),
+        (diag_answer(base), trade_answer(base, position_size_pct=100.0)),                                 # 仓位超上限
+        (diag_answer(base), decline_answer(base)),
+        (diag_answer(base, trend="range", cycle_position="consolidation"),),                              # 闸门一
+        (diag_answer(base, confidence=0.99), trade_answer(base)),
+        ("不是 JSON", "还是不对", "也不对"),                                                               # 第一阶段降级
+        (diag_answer(base), bad, bad, bad),                                                               # 第二阶段降级
+    ]
+    for answers in cases:
+        queue(llm, *answers)
+        r = run(llm, tmp_path)
+        assert llm.completions == [], answers                                   # 每种情形问了预想的次数
+        _no_recommending(json.dumps(r, ensure_ascii=False))
+        _no_recommending(json.dumps(pa_api.brief(r), ensure_ascii=False))
+
+
 def test_parse_json_tolerates_fences_and_chatter():
     assert ai.parse_json('```json\n{"a": 1}\n```') == ({"a": 1}, None)
     assert ai.parse_json('好的，结果如下：{"a": {"b": 2}} 以上') == ({"a": {"b": 2}}, None)

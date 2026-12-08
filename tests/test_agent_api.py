@@ -402,6 +402,17 @@ def test_external_calls_cannot_write(tmp_path):
     assert out.is_error and "只读" in out.data["error"] and store.watchlist() == before
 
 
+def test_every_listed_tool_keeps_the_wording_rules(client):
+    """工具目录里每个工具（共用的和各模块报的）的题目、说明、参数说明，MCP 列出来的也一样，都过逐字检查（方案第 3 节）。"""
+    listed = client.get("/api/tools").json()["tools"]
+    assert len(listed) > len(tools.TOOLS)                           # 各模块报的也在里面
+    for t in listed:
+        _no_recommending(json.dumps({k: t[k] for k in ("name", "title", "description", "input_schema")},
+                                    ensure_ascii=False))
+    for t in rpc(client, "tools/list").json()["result"]["tools"]:
+        _no_recommending(json.dumps(t, ensure_ascii=False))
+
+
 def test_words():
     _no_recommending(mcp.INSTRUCTIONS)
     assert "策略是纪律，不是预测" in mcp.INSTRUCTIONS and "批准" in mcp.INSTRUCTIONS
