@@ -310,6 +310,10 @@ class Bots:
         service.finish_hooks.append(self.on_finish)
         service.purposes.append(self.purpose)
         service.chat.on_delete.insert(0, self.on_conversation_deleted)   # 要赶在 service.forget 清掉设置之前
+        memory = getattr(service, "memory", None)
+        if memory is not None:                             # Bot 在自己那段对话里记的记忆归它自己（第 7 项）
+            memory.bot_of = lambda cid: (self.bot_of_conversation(cid) or {}).get("id", "")
+            memory.bot_name = lambda bid: (self.db.one("SELECT name FROM bots WHERE id=?", (bid,)) or {}).get("name", "")
 
     def close(self) -> None:
         self._closed.set()
@@ -521,6 +525,9 @@ class Bots:
             members = [m for m in loads(group["members"], []) if m.get("bot_id") != row["id"]]
             self.db.run("UPDATE bot_groups SET members=? WHERE id=?", (dumps(members), group["id"]))
         self._drop_subscriptions(row["id"])
+        memory = getattr(self.svc, "memory", None)
+        if memory is not None:
+            memory.drop_bot(row["id"])                                 # 它自己的记忆一起删
         return True                                                    # 那段对话留着：用户自己决定删不删
 
     def _drop_subscriptions(self, oid: str) -> None:

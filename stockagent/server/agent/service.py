@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,10 @@ from .changes import Changes, watchlist_diff, watchlist_handlers
 from .convs import ConvSettings
 from .db import FILE_NAME, AgentDB
 from .inputs import Inputs
+from .knowledge import Knowledge
+from .memory import Memory
 from .notify import Notifier
+from .persona import Persona, Skills
 from .usage import Usage
 
 log = logging.getLogger(__name__)
@@ -53,6 +57,7 @@ REMOTE_CODE = ("这一轮不是在这台电脑上发起的（别的设备，或�
                "要让别的设备也能用，请在这台电脑上打开「运行环境 → 设置 → 允许别的设备使用」。")
 ORIGINS = ("local", "remote")   # 这一轮是谁发起的：本机的页面 / 本机的定时任务算 local；别的设备算 remote
 ROLE_REFUSED = "这一轮只能用规定的几样工具（群组里的角色有限制），这个工具用不了。"
+HIDDEN_REFUSED = "这个工具现在用不了（用户在设置里关掉了，或者还没有内容）。"
 
 
 def code_of(args: Any) -> str:
@@ -124,6 +129,13 @@ class AgentService:
         self.tool_rules: list = []      # fn(conversation) -> set[str] | None：这一轮只能用哪些工具（群组的角色）；None = 不限
         self.finish_hooks: list = []    # fn(info, outcome)：一轮结束以后（Bot 记运行结果）
         self.purposes: list = []        # fn(cid) -> str：用量账本里这段对话记成什么（"Bot：名字"）；都没有就是"对话"
+        self.hidden: list = []          # fn(conversation) -> set[str]：这一轮不给模型的工具（记忆关掉了、还没有技能……）
+        self._current = threading.local()  # 正在执行的工具属于哪段对话（记忆、知识库按对话分 Bot 自己的和共用的）
+        # 第 7 项：个性化、记忆、知识库、技能（各自往 prompt_parts、catalog、hidden、changes 里挂）
+        self.persona = Persona(self)
+        self.memory = Memory(self)
+        self.knowledge = Knowledge(self)
+        self.skills = Skills(self)
 
     def remote_code_allowed(self) -> bool:
         """不在这台电脑上发起的一轮能不能跑代码、能不能在别的设备上批准跑代码（方案 8.10）。查不出来按不能。"""
@@ -164,6 +176,20 @@ class AgentService:
                 allowed = set(names) if allowed is None else allowed & set(names)
         return allowed
 
+    def current_conversation(self) -> str:
+        """这个线程上正在执行的工具调用属于哪段对话；不在一次调用里（定时任务直接调工具）时是空的。"""
+        return getattr(self._current, "cid", "")
+
+    def hidden_names(self, conversation: dict) -> set[str]:
+        """这一轮不给模型的工具（几条取并集）。出错的那条按没有算（这几样都是"没内容就不给"，给了也只是查不到）。"""
+        out: set[str] = set()
+        for fn in self.hidden:
+            try:
+                out |= set(fn(conversation) or ())
+            except Exception:                                  # noqa: BLE001
+                log.exception("工具隐藏 %s 出错", getattr(fn, "__name__", fn))
+        return out
+
     # ------------------------------------------------------------ 工具目录 ----
     def _module_hooks(self, name: str):
         entry = self.catalog.get(name)
@@ -179,6 +205,8 @@ class AgentService:
         allowed = self.allowed_names(conv)
         if allowed is not None and name not in allowed:
             return self._not_run(entry, args, ToolResult({"error": ROLE_REFUSED}, is_error=True))
+        if name in self.hidden_names(conv):
+            return self._not_run(entry, args, ToolResult({"error": HIDDEN_REFUSED}, is_error=True))
         over = self.usage.check(info.profile.provider, info.profile.model) or self.conversation_refusal(cid)
         if over:                                               # 这一轮里花到了上限：不再执行，也不再请求模型
             if not info.stop.is_set():
@@ -210,11 +238,14 @@ class AgentService:
                                                              is_error=True))
             approved = True
         before = self.store.watchlist() if entry.name == "update_watchlist" else None
+        self._current.cid = cid
         try:
             result = self.execute(entry, args, info.ctx)
         except Exception as exc:                               # noqa: BLE001 —— 工具出错不能打断对话
             log.exception("工具 %s 出错", name)
             result = ToolResult({"error": f"工具内部错误（{type(exc).__name__}），请换个参数再试"}, is_error=True)
+        finally:
+            self._current.cid = ""
         if risk:
             self._record(cid, turn_id, tool_id, entry, args, result, before)
         if isinstance(result.data, dict) and "_change" in result.data:
@@ -348,7 +379,7 @@ class AgentService:
     def offered_tools(self, info: Any) -> list:
         settings = self.convs.get(str(info.conversation["id"]))
         allowed = self.allowed_names(info.conversation)
-        return [e.tool() for e in self.catalog.offered(settings["plan_mode"])
+        return [e.tool() for e in self.catalog.offered(settings["plan_mode"], self.hidden_names(info.conversation))
                 if allowed is None or e.name in allowed]
 
     def finish(self, info: Any, outcome: str) -> None:

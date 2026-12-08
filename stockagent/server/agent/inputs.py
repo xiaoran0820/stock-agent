@@ -13,7 +13,8 @@
 @ 引用：股票（代码按 markets.parse_symbol 校验）、回测类记录（artifacts 表）、选股记录（screen_runs 表）。
 发给模型时在这句话后面附一段【引用】：股票给名字和代码；记录给标题和一份压缩过的内容（列表只留前几项）。
 
-/ 命令：/plan、/model、/think、/permission、/undo、/help（中文名也认）。认不出的命令当普通文字发给模型。
+/ 命令：/plan、/model、/think、/permission、/undo、/help（中文名也认）。「/技能名 要说的话」：这一轮带上那个技能的全文
+（第 7 项，见 persona.py）。都认不出的当普通文字发给模型。
 """
 
 from __future__ import annotations
@@ -439,7 +440,10 @@ def run_command(service: Any, cid: str, name: str, arg: str) -> dict:
     """执行一条 / 命令，返回 {command, message, settings}。不开始新的一轮，也不记进对话。"""
     settings = service.convs.get(cid)
     if name == "help":
-        return {"command": name, "message": "可用的命令", "commands": HELP}
+        skills = getattr(service, "skills", None)
+        listed = [{"name": "/" + r["name"], "args": "[要说的话]", "text": r["description"]}
+                  for r in (skills._enabled() if skills is not None else [])]
+        return {"command": name, "message": "可用的命令", "commands": HELP + listed}
     if name == "plan":
         on = {"开": True, "on": True, "关": False, "off": False}.get(arg.lower(), None if arg else not settings["plan_mode"])
         if on is None:
@@ -487,6 +491,11 @@ def send(service: Any, cid: str, text: str, attachment_ids: list | None = None, 
         service._conversation(cid)
         return run_command(service, cid, *command)
     shown, extra, model_text, turn_data, ids = service.inputs.prepare(cid, text, attachment_ids, refs, allow_images())
+    skills = getattr(service, "skills", None)
+    used = skills.expand(text) if skills is not None else None
+    if used is not None:                                   # 「/技能名 …」：这一轮带上技能的全文
+        model_text = skills.block(used[0]) + "\n\n" + model_text
+        extra = {**(extra or {}), "skill": used[0]["name"]}
     if origin:
         turn_data = {**(turn_data or {}), "origin": origin}
     sent = service.chat.send(cid, shown, extra=extra, model_text=model_text, turn_data=turn_data)

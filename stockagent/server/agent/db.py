@@ -58,6 +58,11 @@ class AgentDB:
         with self._lock:
             return int(self._db.execute(sql, args).lastrowid or 0)
 
+    def many(self, sql: str, rows: list[tuple]) -> None:
+        """同一句执行多次（知识库的倒排表一次插几百行）。"""
+        with self._lock:
+            self._db.executemany(sql, rows)
+
     @contextmanager
     def tx(self) -> Iterator[None]:
         """一组写操作要么全做、要么全不做。可以嵌套（里层的不另开事务）。"""

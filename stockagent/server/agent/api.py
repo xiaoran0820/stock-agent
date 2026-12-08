@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 
 from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...brain import oneshot
+from ...chat import ChatError
 from ...brain.direct import DirectBrain
 from .. import auth
 from ..app import dump, opt_list_field
@@ -21,7 +24,11 @@ from .bots import TICK_SECONDS, BotError, Bots
 from .changes import ChangeError
 from .convs import THINKING, ConvError
 from .hooks import AgentHooks
+from .inputs import MAX_TEXT_BYTES, decode_text
+from .knowledge import MAX_DOC_CHARS, KnowledgeError
+from .memory import MAX_MEMORIES, MAX_TEXT, MemoryError_
 from .notify import RUN_STATES, SUB_KINDS, NotifyError
+from .persona import SKILL_PRESETS, PersonaError
 from .service import CODE_NOTE, PLAN_GO, AgentService
 from .usage import CURRENCIES, UsageError
 
@@ -91,6 +98,42 @@ class ChannelBody(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     enabled: bool | None = None
     values: dict | None = None          # 各项的值：没给 / null = 不改，"" = 清空（只收字符串和数字）
+
+
+class PersonaBody(BaseModel):
+    call: str | None = Field(default=None, max_length=40)
+    style: str | None = Field(default=None, max_length=20)
+    instructions: str | None = Field(default=None, max_length=4000)
+    memory: bool | None = None                                  # 记忆的开关
+
+
+class MemoryBody(BaseModel):
+    text: str | None = Field(default=None, max_length=1000)
+    pinned: bool | None = None
+    bot_id: str | None = Field(default=None, max_length=40)     # 新建时：记在哪个 Bot 名下（空 = 共用的）
+
+
+class CollectionBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    note: str | None = Field(default=None, max_length=400)
+    writable: bool | None = None
+    enabled: bool | None = None
+
+
+class DocBody(BaseModel):
+    collection_id: str | None = Field(default=None, max_length=80)
+    title: str | None = Field(default=None, max_length=200)
+    text: str | None = Field(default=None, max_length=MAX_DOC_CHARS + 1000)
+    name: str | None = Field(default=None, max_length=200)                      # 上传的文件名
+    data: str | None = Field(default=None, max_length=(MAX_TEXT_BYTES * 4) // 3 + 8)   # 上传的文件（base64）
+
+
+class SkillBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=400)
+    body: str | None = Field(default=None, max_length=16_000)
+    markdown: str | None = Field(default=None, max_length=20_000)               # 粘贴的 SKILL.md
+    enabled: bool | None = None
 
 
 class SubBody(BaseModel):
@@ -552,6 +595,132 @@ def register(deps) -> dict:
     def agent_bot_runs(limit: int = Query(100, ge=1, le=500), owner_kind: str | None = Query(None, max_length=10),
                        owner_id: str | None = Query(None, max_length=40)):
         return {"runs": bots.runs(limit, owner_kind, owner_id)}
+
+    # ---------------------------------------------------------- 第 7 项：个性化、记忆、知识库、技能 ----
+    def _own(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (MemoryError_, KnowledgeError, PersonaError) as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    def _persona_view() -> dict:
+        return {**service.persona.get(), "memory": service.memory.enabled()}
+
+    @app.get("/api/agent/persona")
+    def agent_persona():
+        return _persona_view()
+
+    @app.put("/api/agent/persona")
+    def agent_persona_update(body: PersonaBody):
+        _own(service.persona.update, call=body.call, style=body.style, instructions=body.instructions)
+        if body.memory is not None:
+            service.memory.set_enabled(body.memory)
+        return _persona_view()
+
+    @app.get("/api/agent/memories")
+    def agent_memories(q: str = Query("", max_length=200), bot_id: str | None = Query(None, max_length=40)):
+        return {"memories": service.memory.list(q, bot_id, MAX_MEMORIES), "enabled": service.memory.enabled(),
+                "limits": {"count": MAX_MEMORIES, "chars": MAX_TEXT}}
+
+    @app.post("/api/agent/memories")
+    def agent_memory_add(body: MemoryBody):
+        bot_id = (body.bot_id or "").strip()
+        if bot_id and bots.db.one("SELECT id FROM bots WHERE id=?", (bot_id,)) is None:
+            raise HTTPException(400, "没有这个 Bot")
+        return _own(service.memory.add, body.text, pinned=body.pinned is not False, bot_id=bot_id, source="user")
+
+    @app.patch("/api/agent/memories/{mid}")
+    def agent_memory_update(mid: str, body: MemoryBody):
+        return _own(service.memory.update, mid[:40], text=body.text, pinned=body.pinned)
+
+    @app.delete("/api/agent/memories/{mid}")
+    def agent_memory_delete(mid: str):
+        if not service.memory.delete(mid[:40]):
+            raise HTTPException(404, "没有这条记忆")
+        return {"ok": True}
+
+    @app.get("/api/agent/knowledge")
+    def agent_knowledge():
+        return {"collections": service.knowledge.collections(),
+                "limits": {"doc_chars": MAX_DOC_CHARS, "file_bytes": MAX_TEXT_BYTES}}
+
+    @app.post("/api/agent/knowledge/collections")
+    def agent_kb_collection_add(body: CollectionBody):
+        return _own(service.knowledge.create_collection, body.name, body.note or "", writable=bool(body.writable),
+                    enabled=body.enabled is not False)
+
+    @app.patch("/api/agent/knowledge/collections/{cid}")
+    def agent_kb_collection_update(cid: str, body: CollectionBody):
+        return _own(service.knowledge.update_collection, cid[:40], name=body.name, note=body.note,
+                    writable=body.writable, enabled=body.enabled)
+
+    @app.delete("/api/agent/knowledge/collections/{cid}")
+    def agent_kb_collection_delete(cid: str):
+        return {"ok": True, "deleted_docs": _own(service.knowledge.delete_collection, cid[:40])}
+
+    @app.get("/api/agent/knowledge/docs")
+    def agent_kb_docs(collection_id: str | None = Query(None, max_length=40)):
+        return {"docs": _own(service.knowledge.docs, collection_id)}
+
+    @app.post("/api/agent/knowledge/docs")
+    def agent_kb_doc_add(body: DocBody):
+        """粘贴的（title + text）或上传的文本文件（name + data，base64；标题默认是文件名）。"""
+        text, source, title = body.text, "paste", body.title
+        if body.data:
+            try:
+                raw = base64.b64decode(body.data, validate=True)
+            except (binascii.Error, ValueError):
+                raise HTTPException(400, "文件的内容不是合法的 base64") from None
+            if len(raw) > MAX_TEXT_BYTES:
+                raise HTTPException(400, f"文件太大（上限 {MAX_TEXT_BYTES // 1_000_000} MB）")
+            try:
+                text = decode_text(raw)
+            except (ValueError, ChatError) as exc:                  # InputError 是 ChatError
+                raise HTTPException(400, f"{exc}。只收文本文件（.txt、.md、.csv……）：PDF、Word 请先转成文字") from None
+            source = "file"
+            title = title or (body.name or "").rsplit("/", 1)[-1]
+        return _own(service.knowledge.add_doc, body.collection_id or None, title, text, source=source)
+
+    @app.get("/api/agent/knowledge/docs/{did}")
+    def agent_kb_doc(did: str):
+        return _own(service.knowledge.doc, did[:40])
+
+    @app.patch("/api/agent/knowledge/docs/{did}")
+    def agent_kb_doc_update(did: str, body: DocBody):
+        return _own(service.knowledge.update_doc, did[:40], title=body.title, text=body.text,
+                    collection=body.collection_id)
+
+    @app.delete("/api/agent/knowledge/docs/{did}")
+    def agent_kb_doc_delete(did: str):
+        if not service.knowledge.delete_doc(did[:40]):
+            raise HTTPException(404, "没有这份文档")
+        return {"ok": True}
+
+    @app.get("/api/agent/knowledge/search")
+    def agent_kb_search(q: str = Query("", max_length=200), collection_id: str | None = Query(None, max_length=40),
+                        limit: int = Query(20, ge=1, le=20)):
+        """页面上的搜索：关着的文件夹也查（助手查不到它们）。"""
+        return {"results": _own(service.knowledge.search, q, collection_id, limit, only_enabled=False)}
+
+    @app.get("/api/agent/skills")
+    def agent_skills():
+        return {"skills": service.skills.list(), "presets": SKILL_PRESETS}
+
+    @app.post("/api/agent/skills")
+    def agent_skill_add(body: SkillBody):
+        return _own(service.skills.create, body.name, body.description, body.body, markdown=body.markdown,
+                    enabled=body.enabled is not False)
+
+    @app.patch("/api/agent/skills/{sid}")
+    def agent_skill_update(sid: str, body: SkillBody):
+        return _own(service.skills.update, sid[:40], name=body.name, description=body.description, body=body.body,
+                    enabled=body.enabled)
+
+    @app.delete("/api/agent/skills/{sid}")
+    def agent_skill_delete(sid: str):
+        if not service.skills.delete(sid[:40]):
+            raise HTTPException(404, "没有这个技能")
+        return {"ok": True}
 
     @app.get("/api/agent/refs")
     def agent_refs(q: str = Query("", max_length=40), limit: int = Query(12, ge=1, le=30)):
