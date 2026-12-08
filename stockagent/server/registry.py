@@ -38,6 +38,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import logging
 import threading
@@ -330,10 +331,35 @@ def register_all(deps: Deps, modules: list[tuple[str, str, str]] | None = None) 
         deps.scheduler.stop()
         registry.close()
 
-    # 新旧两种 Starlette（1.x 和旧依赖组合里的 0.50）都认路由器上的这张表；add_event_handler 在 1.x 里已经没有了
-    hooks = getattr(deps.app.router, "on_shutdown", None)
-    if isinstance(hooks, list):
-        hooks.append(_shutdown)
+    _on_shutdown(deps.app, _shutdown)
     if deps.live:
         deps.scheduler.start()
     return registry
+
+
+def _on_shutdown(app: Any, fn: Callable[[], Any]) -> None:
+    """应用关闭时调用 fn：把应用的 lifespan 包一层，退出时调。
+
+    以前是往 `app.router.on_shutdown` 那张表里加。2026-12-09 核对过它其实管用（FastAPI 自己的 APIRouter 还留着这张表，
+    fastapi 0.165 / starlette 1.10 和旧依赖组合的 0.125 / 0.50 上，真实的应用用 TestClient、用 uvicorn 起停，收尾都被调到）；
+    但 Starlette 1.x 自己的 Router 已经没有这张表了，哪天 FastAPI 也去掉，或者有人给 `FastAPI()` 传了 `lifespan=`，
+    它就悄悄不管用：关服务时定时任务不停、各模块的 `close` 不跑，而且没有任何报错。lifespan 是新旧两边都认的正式接口，
+    包它不受这两件事影响；`tests/test_registry.py` 拿真实的应用核对关闭时 `close` 被调到。"""
+    router = app.router
+    inner = getattr(router, "lifespan_context", None)
+    if not callable(inner):
+        log.error("这个版本的框架上挂不了关闭时的收尾：关服务时定时任务不会停、各模块的 close 不会跑")
+        return
+
+    @contextlib.asynccontextmanager
+    async def lifespan(scope_app: Any):
+        async with inner(scope_app) as state:
+            try:
+                yield state
+            finally:
+                try:
+                    fn()
+                except Exception:                                   # noqa: BLE001
+                    log.exception("关闭时的收尾出错")
+
+    router.lifespan_context = lifespan

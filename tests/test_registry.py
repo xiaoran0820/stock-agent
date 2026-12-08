@@ -128,6 +128,50 @@ def test_close_is_called_on_shutdown(monkeypatch):
     assert sys.modules["fake_close.api"].closed == [1]
 
 
+def test_shutdown_reaches_modules_in_the_real_app(monkeypatch, tmp_path):
+    """真实的应用关闭时：定时任务停、模块的 close 被调到。框架升级以后这一步要是悄悄不管用了（Starlette 1.x 的 Router
+    已经没有 on_shutdown 那张表），这里会报，而不是关服务时什么都不收尾还没人知道。"""
+    _package(monkeypatch, "fake_tail", "closed = []\ndef register(deps):\n    return {'close': lambda: closed.append(1)}\n")
+    settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+                        environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
+    app = create_app(settings)
+    reg = app.state.modules
+    deps = registry.Deps(app=app, settings=settings, store=None, ctx=None, profiles=None, brain=None, chat=None, registry=reg)
+    assert reg.add(deps, "tail", "要收尾的", "fake_tail").ok
+    stopped = []
+    monkeypatch.setattr(registry.Scheduler, "stop", lambda self: stopped.append(True))
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as client:
+        assert client.get("/api/status").status_code == 200
+        assert sys.modules["fake_tail.api"].closed == [] and stopped == []
+    assert sys.modules["fake_tail.api"].closed == [1] and stopped == [True]
+
+
+def test_shutdown_still_runs_when_the_app_has_its_own_lifespan(monkeypatch):
+    """应用自己带 lifespan 时（FastAPI 这时不再理 on_shutdown 那张表），收尾照样跑，应用自己的 lifespan 也照样跑完。"""
+    import contextlib
+
+    seen = []
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        seen.append("up")
+        yield
+        seen.append("down")
+
+    _package(monkeypatch, "fake_close2", "closed = []\ndef register(deps):\n    return {'close': lambda: closed.append(1)}\n")
+    _package(monkeypatch, "fake_close3", """
+def register(deps):
+    def close():
+        raise RuntimeError("收尾时出错")
+    return {"close": close}
+""")
+    deps = _deps(app=FastAPI(lifespan=lifespan))
+    registry.register_all(deps, [("bad", "收尾出错的", "fake_close3"), ("c", "要收尾的", "fake_close2")])
+    with TestClient(deps.app):
+        assert seen == ["up"] and sys.modules["fake_close2.api"].closed == []
+    assert sys.modules["fake_close2.api"].closed == [1] and seen == ["up", "down"]     # 一个模块收尾出错不耽误别的
+
+
 def test_every_registered_module_starts(tmp_path):
     """登记在 MODULES 里、包里已经有 api.py 的模块，在真实的应用里都得起得来。哪个模块挂了，这里指名道姓。"""
     settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
