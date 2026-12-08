@@ -334,3 +334,79 @@ def test_routes_go_through_the_runtime_gate_and_handlers_are_registered(tmp_path
         assert "没有在真的 Colab 上跑过" in listed["what"]["not_run_on_colab"]
         resp = client.post("/api/research/colab/export", json=body, headers=full)
         assert resp.status_code == 400 and "没有这个股票池" in resp.text      # 门槛过了：接着才是没下载这个池
+
+
+# ---------------------------------------------------------------- 深度学习模板（只在 Colab 上跑） ----
+
+DEEP_NET = {"hidden": [8], "epochs": 2, "batch": 256, "engine": "numpy", "seed": 7}
+
+
+def test_a_deep_model_goes_to_colab_and_comes_back(tmp_path, setup):
+    """numpy 的实现走一整圈（PyTorch 那条路这台电脑上没装、没跑过）。"""
+    from stockagent.server.research import deep
+    r, pool, col, jobs = setup
+    body = dict(MODEL, pool=pool, model="mlp", net=DEEP_NET)
+    with pytest.raises(ResearchError, match="只在 Colab 上跑"):
+        r.start_signal(dict(body), "model")                          # 本机不训练深度学习
+    exp = jobs.export({"what": "model", "spec": body})
+    assert exp["kind"] == "quant_dl" and any(d.startswith("网络：多层感知机，隐藏层 8") for d in exp["describe"])
+    nb, uploads = exported(col, exp)
+    out = run_notebook(tmp_path, nb, uploads=uploads)
+    assert out["ok"], out["stderr"][-3000:]
+    col.import_result(Path(out["downloads"][0]).read_bytes())
+    run = colab_run(r, "model")
+    got = r.runs.result(run["id"])
+    assert got["lookahead"]["ok"] is True and got["model"]["kind"] == "mlp"
+    assert all(x["loss"] is not None for x in got["model"]["refits"] if x["trained"])
+
+    spec = deep.signal_spec(body)                                    # 本进程里直接训练同一个规格：数一模一样
+    panel, notes = r.sample(pool)
+    fit = deep.run(panel, spec)
+    same_numbers(got, plain(r.finish_signal(None, spec, panel, notes, fit["score"], fit["first"], fit)))
+    assert any(n.startswith("深度学习模板：多层感知机") for n in got["notes"])
+
+    assert r.library.save_request({"name": "网", "run": run["id"]})["kind"] == "result"
+    with pytest.raises(ResearchError, match="只能存成「结果」"):
+        r.library.save_request({"name": "网", "run": run["id"], "kind": "model"})
+
+
+def test_deep_training_only_uses_the_past():
+    from datetime import date
+
+    from stockagent.server.research import deep
+    from stockagent.server.research.synthetic import synthetic_panel
+    panel, _ = synthetic_panel(14, date(2018, 1, 1), date(2019, 12, 31), seed=3)
+    for window in ("rolling", "expanding"):
+        spec = deep.signal_spec({"pool": "p", "features": ["-pct_change(close, 5)", "std(ret, 10)"], "train_days": 120,
+                                 "retrain_every": 15, "horizon": 3, "window": window, "net": DEEP_NET})
+        base = deep.run(panel, spec)["score"]
+        cut = 380
+        changed = panel.slice(0, len(panel.dates) - 1)
+        rng = np.random.default_rng(9)
+        for name in ("open", "high", "low", "close", "volume"):
+            arr = getattr(changed, name).copy()
+            arr[cut + 1:] *= rng.uniform(0.5, 1.5, arr[cut + 1:].shape)
+            setattr(changed, name, arr)
+        other = deep.run(changed, spec)["score"]
+        assert np.isfinite(base[:cut + 1]).sum() > 1000
+        assert np.array_equal(base[:cut + 1], other[:cut + 1], equal_nan=True), window
+        assert not np.allclose(base[cut + 5:], other[cut + 5:], equal_nan=True)
+
+
+def test_the_numpy_network_learns_and_torch_is_asked_for_by_name():
+    from stockagent.server.research import deep
+    rng = np.random.default_rng(0)
+    xs = rng.uniform(-0.5, 0.5, (3000, 3))
+    ys = xs @ np.array([0.6, -0.4, 0.2]) + 0.3 * np.maximum(xs[:, 0], 0)
+    net = deep.net_spec({"hidden": [16, 8], "epochs": 40, "batch": 128, "lr": 0.01, "engine": "numpy"})
+    layers, loss = deep.fit_numpy(xs, ys, net, seed=1)
+    assert loss < 0.02 * float(np.var(ys))                            # 学得会：误差不到方差的 2%
+    assert [w.shape for w, _ in layers] == [(3, 16), (16, 8), (8, 1)]
+    again, _ = deep.fit_numpy(xs, ys, net, seed=1)
+    assert all(np.array_equal(a[0], b[0]) for a, b in zip(layers, again))          # 同样的种子，同样的网络
+    with pytest.raises(ResearchError, match="没有 PyTorch"):                       # 这台电脑上没装 PyTorch
+        deep.fit_torch(xs, ys, dict(net, engine="torch"), seed=1)
+    for bad, match in (({"hidden": []}, "隐藏层"), ({"hidden": [4, 4, 4, 4]}, "隐藏层"), ({"hidden": [True]}, "隐藏层"),
+                       ({"engine": "jax"}, "算法实现"), ({"epochs": 0}, "训练轮数")):
+        with pytest.raises(ResearchError, match=match):
+            deep.net_spec(bad)

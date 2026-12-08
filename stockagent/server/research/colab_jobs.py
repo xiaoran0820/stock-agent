@@ -8,6 +8,7 @@
 - quant_model：模型评估（岭回归 / 逻辑回归的滚动训练），和用模型打分的组合回测。Colab 上只做训练：整段数据一遍，
   再把数据截在 55%、75%、92% 处各一遍；评估、回测是导回以后在本机拿 Colab 算的打分算的（这两步快，而且和本机跑的
   是同一段代码，数一样）。
+- quant_dl：深度学习模板（deep.py，多层感知机），只在 Colab 上跑；别的和 quant_model 一样。
 
 导回时（运行环境先核对任务号、代码 / 参数 / 数据的指纹、每个结果文件，对不上就拒收，这里不再管）
 - 本机的数据要和导出时一样：同一个股票池、同样的日期和价格（导出以后新加的日子不算）。重新下载过、更新改了以前的
@@ -25,16 +26,18 @@ import uuid
 
 import numpy as np
 
-from . import colab_entry, specs
+from . import colab_entry, deep, specs
 from . import model as model_mod
 from .common import ResearchError, now_iso
 from .library import CHECK_POINTS, lookahead
 from .pycode import data_digest
 from .runs import fingerprint
 
-KINDS = {"quant_model": "模型训练"}
+KINDS = {"quant_model": "模型训练", "quant_dl": "深度学习（只在 Colab 上跑）"}
 WHAT = {"model": "模型评估", "backtest": "组合回测"}
-MODEL_ENTRY = "stockagent.server.research.colab_entry:run_model"
+ENTRY = {"quant_model": "stockagent.server.research.colab_entry:run_model",
+         "quant_dl": "stockagent.server.research.deep:run_colab"}
+SOURCES = {"quant_model": ["stockagent.server.research.colab_entry"], "quant_dl": ["stockagent.server.research.deep"]}
 IMPORT_HINT = "回到看盘助手的「研究」页，在「Colab」里点「导回结果」选这个压缩包（运行环境页的「导回」也行）。"
 HOW = ["下载笔记本（.ipynb；数据大的另有一个数据压缩包，一起下载）。",
        "打开 colab.research.google.com，File 菜单里选 Upload notebook，选这个笔记本。",
@@ -42,7 +45,7 @@ HOW = ["下载笔记本（.ipynb；数据大的另有一个数据压缩包，一
        "最后一格把结果打成「任务号-result.zip」并下载；回到这里点「导回结果」选它。"]
 NOT_RUN_ON_COLAB = ("这条路还没有在真的 Colab 上跑过：测试里是在本机一个干净的进程里把导出的笔记本一格一格跑的"
                     "（google.colab 用替身），导回以后和本机直接算的数对得上。第一次在 Colab 上跑请留意每一格的输出。")
-REFIT_KEYS = ("index", "date", "rows", "from", "to", "intercept", "weights", "converged", "trained", "train_ic")
+REFIT_KEYS = ("index", "date", "rows", "from", "to", "intercept", "weights", "converged", "trained", "loss", "train_ic")
 MAX_REFITS = 20_000
 
 
@@ -64,7 +67,8 @@ class ColabJobs:
         if colab is None or colab is self.colab:
             return
         self.colab = colab
-        colab.on_import("quant_model", self.import_model)
+        for kind in KINDS:
+            colab.on_import(kind, self.import_model)
 
     def _need(self):
         if self.colab is None:
@@ -83,27 +87,31 @@ class ColabJobs:
         from ..runtime.colab import Job, collect_sources      # 运行环境只让 import 这两个名字（docs/tx-runtime-notes.md 9.1）
         colab = self._need()
         spec, signal = self._model_spec(what, raw)
+        kind = "quant_dl" if deep.is_deep(signal) else "quant_model"
         panel, notes = self.r.sample(spec["pool"], spec["end"])
         self._precheck(panel, signal)
         blob = colab_entry.pack_panel(panel)
-        code, _ = collect_sources(["stockagent.server.research.colab_entry"])
+        code, _ = collect_sources(SOURCES[kind])
         meta = {"what": what, "spec": spec, "data": fingerprint(panel), "digest": data_digest(panel), "notes": notes,
                 "panel_sha256": hashlib.sha256(blob).hexdigest()}
         exp = colab.export_job(Job(
-            kind="quant_model", title=f"Colab 训练｜{self._title(what, spec)}", code=code, entry=MODEL_ENTRY,
+            kind=kind, title=f"Colab 训练｜{self._title(what, spec)}", code=code, entry=ENTRY[kind],
             params={"signal": signal, "checks": list(CHECK_POINTS)}, data={colab_entry.PANEL_FILE: blob},
             describe=self._describe(panel, signal, notes), meta=meta, import_hint=IMPORT_HINT))
         return self._view(exp)
 
     @staticmethod
     def _model_spec(what: str, raw: dict) -> tuple[dict, dict]:
+        """规格照本机的核对；深度学习模板（model: mlp）照 deep.py 的。"""
+        raw = raw if isinstance(raw, dict) else {}
         if what == "backtest":
-            spec = specs.backtest_spec(raw)
+            sig = raw.get("signal") if isinstance(raw.get("signal"), dict) else {}
+            spec = deep.backtest_spec(raw) if deep.is_deep(sig) else specs.backtest_spec(raw)
             signal = spec["signal"]
             if signal["kind"] != "model":
                 raise ResearchError("放到 Colab 上的是要训练的模型：用公式或 Python 代码打分的回测在本机跑就行")
             return spec, signal
-        spec = specs.signal_spec(dict(raw, kind="model"))
+        spec = deep.signal_spec(raw) if deep.is_deep(raw) else specs.signal_spec(dict(raw, kind="model"))
         return spec, spec
 
     @staticmethod
@@ -137,6 +145,7 @@ class ColabJobs:
         lines = [f"行情：{self._pool_name(panel.pool)}（{fp['symbols']} 只）的日线，{fp['first']} ~ {fp['last']}，"
                  f"{fp['days']} 个交易日（开高低收、成交量、复权因子、涨跌停标记）",
                  f"模型：{model_mod.KIND_NAMES[signal['model']]}，{len(signal['features'])} 个特征：{feats[:200]}",
+                 *([f"网络：{deep.net_text(signal['net'])}"] if deep.is_deep(signal) else []),
                  "在 Colab 上做的：用整段数据滚动训练一遍，再把数据截在 "
                  + "、".join(f"{p:.0%}" for p in CHECK_POINTS) + " 处各重训一遍（导回以后查偷看未来）",
                  "评估、回测是导回以后在本机用 Colab 算的打分算的。不带任何密钥：只有上面的行情、看盘助手的源码和这次的参数。"]
@@ -276,7 +285,9 @@ def _refits(raw) -> list[dict]:
             continue
         rec = {}
         for k in REFIT_KEYS:
-            v = r.get(k)
+            if k not in r:                     # 只留它有的字段（岭回归没有 loss，深度学习没有权重）
+                continue
+            v = r[k]
             if k == "weights":
                 v = [_num(x) for x in v[:model_mod.MAX_FEATURES]] if isinstance(v, list) else None
             elif k in ("converged", "trained"):

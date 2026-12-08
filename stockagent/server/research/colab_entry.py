@@ -98,10 +98,12 @@ def _train_model(panel, spec: dict, label: str) -> dict:
 
 def run_model(params: dict, data_dir: Path, out_dir: Path, progress) -> dict:
     """模型的滚动训练：整段一遍，再截在 params["checks"] 的几个点各一遍。返回训练记录，打分写成文件。"""
-    return _run(params, data_dir, out_dir, progress, _train_model)
+    return run_training(params, data_dir, out_dir, progress, _train_model)
 
 
-def _run(params: dict, data_dir: Path, out_dir: Path, progress, train) -> dict:
+
+def run_training(params: dict, data_dir: Path, out_dir: Path, progress, train) -> dict:
+    """共用的一圈：读面板，train(面板, 规格, 报进度的前缀) 整段一遍、截短几遍，打分写成文件，训练记录放进返回值。"""
     panel = unpack_panel(Path(data_dir) / PANEL_FILE)
     spec = params["signal"]
     t_len = len(panel.dates)

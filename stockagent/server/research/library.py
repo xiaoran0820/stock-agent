@@ -86,6 +86,12 @@ def lookahead(panel, full: dict, compute, points=CHECK_POINTS) -> dict:
             "text": "把数据截在 " + "、".join(f"{p['cutoff']}（{p['point']:.0%}）" for p in done) + " 重算，截断点以前的值都没变。"}
 
 
+def _colab_only(spec: dict) -> bool:
+    """只在 Colab 上跑的模型（深度学习模板，deep.py）：本机重算不了。"""
+    sig = spec.get("signal") if isinstance(spec.get("signal"), dict) else spec
+    return sig.get("model") == "mlp"
+
+
 # ---------------------------------------------------------------- 成果库 ----
 
 class Library:
@@ -160,10 +166,14 @@ class Library:
             if run is None:
                 raise ResearchError("没有这次运行")
             table = ((run["spec"] or {}).get("signal") or {}).get("source") == TABLE_SOURCE
+            colab_only = _colab_only(run["spec"] or {})
             if kind in (None, "", "auto"):
-                kind = "result" if table else RUN_TO_KIND.get(run["kind"], "result")
+                kind = "result" if table or colab_only else RUN_TO_KIND.get(run["kind"], "result")
             if table and kind != "result":
                 raise ResearchError("这次运行的打分是笔记本里给的表：没法重算，也没法查偷看未来，只能存成「结果」（钉住这次运行）")
+            if colab_only and kind != "result":
+                raise ResearchError("这次运行用的是深度学习模板，只在 Colab 上训练，本机重算不了：只能存成「结果」（钉住这次运行，"
+                                    "偷看未来的检查导回时已经做过，结果里写着）")
         if kind not in KINDS:
             raise ResearchError("能存的：" + " / ".join(f"{k}（{v}）" for k, v in KINDS.items()))
         if kind == "result":

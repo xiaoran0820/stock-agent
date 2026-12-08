@@ -111,6 +111,8 @@ def model_spec(body: dict) -> dict:
         raise ResearchError("模型至少要有一个特征（因子公式）")
     if len(feats) > MAX_FEATURES:
         raise ResearchError(f"特征最多 {MAX_FEATURES} 个")
+    if body.get("model") == "mlp":
+        raise ResearchError("深度学习模板（多层感知机）只在 Colab 上跑：「在哪儿跑」选 Colab，导出笔记本到 Colab 上训练")
     feats = [_text(f, f"第 {i + 1} 个特征", MAX_FORMULA) for i, f in enumerate(feats)]
     if len(set(feats)) < len(feats):
         raise ResearchError("特征有重复的")
