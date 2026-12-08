@@ -348,6 +348,7 @@ def backtest(spec: dict | None = None, *, pool: str | None = None, formula: str 
     from . import strategy as strategy_mod
     from .common import ResearchError
     from .runs import fingerprint
+    from .service import add_note, tries_note
     r = _r()
     if spec is None and not pool:
         raise ResearchError("要给 pool=（股票池）")
@@ -375,6 +376,8 @@ def backtest(spec: dict | None = None, *, pool: str | None = None, formula: str 
     skey = specs.strategy_key(s)
     r.tries.record(skey, specs.try_key(s), out["summary"]["strategy"]["sharpe"])
     out["tries"] = r.tries.count(skey)
+    if out["tries"] > 1:
+        add_note(out["notes"], tries_note(out["tries"]))
     out["holdout"] = r.holdouts.counts(pool, specs.spec_key(s))
     out["spec"] = s
     out["data"] = fingerprint(panel)

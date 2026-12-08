@@ -136,7 +136,7 @@ def test_score_table_backtest(qenv):
     assert rv.spec["signal"]["source"] == q.TABLE_SOURCE
     assert rv.result["settings"]["signal"]["text"] == "笔记本里给的打分表「反转」"
     other = q.backtest(pool=pool, score=table, name="反转", hold=4, rebalance=10)   # 同一个名字算同一个策略
-    assert other.result["tries"] == 2
+    assert other.result["tries"] == 2 and any("一共试过 2 组参数" in n for n in other.result["notes"])
     saved = q.library.save("打分表的一次回测", run=rv.id)                          # 只能钉住这次运行
     assert saved["saved"] and saved["item"]["kind"] == "result"
     with pytest.raises(ResearchError, match="只能存成「结果」"):

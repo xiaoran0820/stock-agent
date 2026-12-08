@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from stockagent.server.research import colab_entry, specs
+from stockagent.server.research import colab_entry, colab_jobs, specs
 from stockagent.server.research.colab_jobs import ColabJobs
 from stockagent.server.research.common import ResearchError, jsonable
 from stockagent.server.research.library import CHECK_POINTS
@@ -189,6 +189,7 @@ def test_scores_that_change_when_the_data_is_cut_are_recorded_as_not_passing(tmp
     got = r.runs.result(out["run_id"])
     assert got["lookahead"]["ok"] is False and got["notes"][1].startswith("没过偷看未来的检查")
     assert got["colab"]["python"] == "3.12.0" and "用了 61 秒" in got["notes"][0]
+    assert colab_jobs._minutes(0.193) == "不到 1 秒" and colab_jobs._minutes(150) == "2.5 分钟"
 
 
 def test_data_changed_since_the_export_is_refused(tmp_path, setup, monkeypatch):

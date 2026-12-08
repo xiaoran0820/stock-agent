@@ -448,6 +448,8 @@ def _num(v):
 
 
 def _minutes(seconds: float) -> str:
+    if seconds < 1:
+        return "不到 1 秒"                     # 小的模型在 Colab 上零点几秒就训练完，写"0 秒"像没跑
     if seconds < 90:
         return f"{seconds:.0f} 秒"
     return f"{seconds / 60:.1f} 分钟"

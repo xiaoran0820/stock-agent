@@ -6,7 +6,8 @@ from __future__ import annotations
 import pytest
 
 from stockagent.server.research import specs
-from stockagent.server.research.common import ResearchError, day_str
+from stockagent.server.research.common import CONCLUSION, DISCLAIMER, ResearchError, day_str
+from stockagent.server.research.service import NO_HOLDOUT_NOTE
 
 from .test_research_warehouse import FakeSource, make_research, run_download
 
@@ -38,13 +39,20 @@ def test_setting_the_holdout(tmp_path):
         r.set_holdout(pool, day_str(panel.dates[100]))
     with pytest.raises(ResearchError, match="还没设留出期"):
         r.start_validate({"spec": base(pool), "purpose": "看看"})
+    # 没设留出期：说明里写明是样本内；同一个策略换参数再试，写明一共试了几组（放在纪律那两句前面）
+    res = r.run_backtest(None, specs.backtest_spec(base(pool)))
+    assert NO_HOLDOUT_NOTE in res["notes"] and res["tries"] == 1 and not any("一共试过" in n for n in res["notes"])
+    res = r.run_backtest(None, specs.backtest_spec(base(pool, hold=4)))
+    assert res["tries"] == 2 and res["notes"][-3].startswith("这个策略在这个股票池上一共试过 2 组参数")
+    assert res["notes"][-2:] == [DISCLAIMER, CONCLUSION]
     start = day_str(panel.dates[-250])
     info = r.set_holdout(pool, start, "最后一年不看")
     assert info["holdout"]["start"] == start and info["holdout"]["history"][0]["reason"] == "最后一年不看"
     assert info["data"]["last"] == day_str(panel.dates[-1]) and info["looks"] == []
     # 平时的回测只用留出期以前的数据，并且写明
     res = r.run_backtest(None, specs.backtest_spec(base(pool)))
-    assert res["equity"]["dates"][-1] < start and any("留出期从" in n for n in res["notes"])
+    assert res["equity"]["dates"][-1] < start and any(n.startswith("样本内：留出期从") for n in res["notes"])
+    assert NO_HOLDOUT_NOTE not in res["notes"]
     assert res["holdout"]["set"] and res["holdout"]["pool_looks"] == 0
     # 改起点也记下来
     moved = r.set_holdout(pool, day_str(panel.dates[-300]), "往前挪")

@@ -30,6 +30,9 @@ from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
 
 
 MIN_INSAMPLE_DAYS = 250        # 设留出期时，它以前至少要留多少个交易日给平时的研究
+# 平时的结果是样本内还是样本外，说明里写一句（笔记本 q.run 的说法见 qapi.py，同一个意思）
+NO_HOLDOUT_NOTE = ("样本内：这个股票池没设留出期，用的是全段数据。规格要是看着这段数据挑的，结果在这段上会偏好；"
+                   "想留一段只看一次，先给这个池设留出期。")
 CODE_CACHE = 8                 # Python 代码算的打分、偷看未来的检查各留几份（同样的代码、参数、数据不重算）
 
 
@@ -102,7 +105,9 @@ class Research:
             cut = cut_before(ho)
             if stop is None or stop > cut:
                 stop = cut
-            notes.append(f"留出期从 {ho.isoformat()} 起，这次没有用到（只用 {cut.isoformat()} 及以前的数据）")
+            notes.append(f"样本内：留出期从 {ho.isoformat()} 起，这次没有用到（只用 {cut.isoformat()} 及以前的数据）")
+        else:
+            notes.append(NO_HOLDOUT_NOTE)
         out = panel.until(stop) if stop else panel
         if len(out.dates) < 30:
             raise ResearchError("可用的数据不到 30 个交易日（留出期以前的数据太短，或者还没下载）")
@@ -399,6 +404,8 @@ class Research:
         skey = specs.strategy_key(spec)
         self.tries.record(skey, specs.try_key(spec), out["summary"]["strategy"]["sharpe"])
         out["tries"] = self.tries.count(skey)
+        if out["tries"] > 1:
+            add_note(out["notes"], tries_note(out["tries"]))
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
         out["data"] = fingerprint(panel)
@@ -575,3 +582,17 @@ def export_part(result: dict, part: str) -> str:
         cols["long_short_net"] = g["long_short_net"]
         return _table(cols)
     raise ResearchError("这个结果里没有这一部分")
+
+
+def tries_note(tries: int) -> str:
+    """组合回测换参数试过不止一组时，说明里加的那一句（研究页、助手、笔记本的 q.backtest 一样）。"""
+    return (f"这个策略在这个股票池上一共试过 {tries} 组参数（换参数再算也数进去）：试得越多，"
+            "最好的那组越可能只是运气；稳健性检查里的折算夏普按这个数折算。")
+
+
+def add_note(notes: list[str], line: str) -> None:
+    """加一条说明，放在末尾的"策略是纪律，不是预测"和这个项目自己的结论前面。"""
+    k = len(notes)
+    while k > 0 and notes[k - 1] in (DISCLAIMER, CONCLUSION):
+        k -= 1
+    notes.insert(k, line)

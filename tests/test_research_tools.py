@@ -17,6 +17,8 @@ from stockagent.server.agent_api import catalog
 from stockagent.server.research import jobs as jobs_mod
 from stockagent.server.research import tools as tools_mod
 from stockagent.server.research.common import ResearchError
+from stockagent.server.research.service import NO_HOLDOUT_NOTE
+from stockagent.server.research.warehouse import CUSTOM_SURVIVOR_NOTE, SURVIVOR_NOTE
 
 from .test_research_warehouse import make_research, run_download
 from .test_research_wording import no_recommending
@@ -61,6 +63,8 @@ def test_factor_model_and_backtest_are_recorded_like_the_page(setup):
     out = call(tools, "research_factor", {"pool": pool, "formula": FORMULA, "horizon": 5})
     assert out["kind"] == "因子评估" and out["summary"]["days"] > 100 and "ic_mean" in out["figures"]
     assert out["data"]["pool"] == pool and out["notes"] and "策略是纪律，不是预测" in out["reminder"]
+    # 说明里写明是样本内；自己列的池说"现在列的"，不说"今天的成分股"
+    assert NO_HOLDOUT_NOTE in out["notes"] and CUSTOM_SURVIVOR_NOTE in out["notes"] and SURVIVOR_NOTE not in out["notes"]
     runs = r.runs.list(kind="factor")
     assert [x["id"] for x in runs] == [out["run"]]                          # 和页面上一样记成一次运行
 
@@ -72,6 +76,7 @@ def test_factor_model_and_backtest_are_recorded_like_the_page(setup):
     assert out["yearly"] and "total" in out["costs"]
     again = call(tools, "research_backtest", {"pool": pool, "signal": {"kind": "factor", "formula": FORMULA}, "hold": 4})
     assert again["tries"] == 2                                              # 换参数再试：照样数进去
+    assert any("一共试过 2 组参数" in n for n in again["notes"])
 
     listed = call(tools, "research_runs", {"limit": 5})["runs"]
     assert sorted(x["kind_name"] for x in listed) == sorted(["因子评估", "模型评估", "组合回测", "组合回测"])

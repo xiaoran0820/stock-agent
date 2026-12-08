@@ -52,6 +52,13 @@ UNIVERSE_FILE = Path(__file__).resolve().parents[2] / "backtest" / "rl_universe.
 SECOND_CLASS = ("GOOG", "FOX", "NWS")      # 同一家公司的第二类股票，只取第一类（和 signal_lab 一样）
 
 SURVIVOR_NOTE = ("名单是今天的成分股：退市、被调出的股票不在里面，拿它回测过去有幸存者偏差（偏乐观）。")
+CUSTOM_SURVIVOR_NOTE = ("名单是现在列的：列的时候已经知道这些公司后来怎样，退市的也不在里面，"
+                        "拿它回测过去有幸存者偏差（偏乐观）。")
+
+
+def survivor_note(kind: str | None) -> str:
+    """幸存者偏差的说明：自己列的池不是"成分股"，说法不一样。"""
+    return CUSTOM_SURVIVOR_NOTE if kind == "custom" else SURVIVOR_NOTE
 
 
 @dataclass(frozen=True)
@@ -594,7 +601,7 @@ class Warehouse:
         msg = f"取了 {total - len(failed)} 只" + (f"，{len(failed)} 只没取到（再点一次会重试）" if failed else "")
         job.progress(stage="完成", message=msg)
         return {"pool": pool_id, "fetched": total - len(failed), "failed": failed, "skipped": len(members) - total,
-                "notes": notes + [SURVIVOR_NOTE]}
+                "notes": notes + [survivor_note(pool.get("kind"))]}
 
     def _fetch_with_retries(self, job: Job, sym: str, start: date, k: int, total: int) -> Bars | str:
         """取一只；失败了等一会儿再试。返回 Bars，或者（试完还不行时）数据源的原话。"""
@@ -652,7 +659,7 @@ class Warehouse:
                           "fetched_at": datetime.fromtimestamp(r["fetched_at"]).isoformat(timespec="seconds")
                           if r.get("fetched_at") else None})
         return {"pool": {k: pool.get(k) for k in ("id", "name", "market", "kind", "members_source", "members_at",
-                                                    "start", "missing")}, "symbols": items, "notes": [SURVIVOR_NOTE]}
+                                                    "start", "missing")}, "symbols": items, "notes": [survivor_note(pool.get("kind"))]}
 
     # ---- 读成面板 ----
     def _forget(self, pool_id: str) -> None:
@@ -712,7 +719,7 @@ class Warehouse:
                          ("…" if len(missing) > 8 else ""))
         if pool.get("market") == "HK" and any(not (pool.get("lots") or {}).get(s) for s, _, _ in loaded):
             notes.append("有的港股没取到每手股数，按 100 股算")
-        notes.append(SURVIVOR_NOTE)
+        notes.append(survivor_note(pool.get("kind")))
         names = pool.get("names") or {}
         return Panel(pool["id"], pool["market"], [s for s, _, _ in loaded], [names.get(s, "") for s, _, _ in loaded],
                      lots, dates, mats["open"], mats["high"], mats["low"], mats["close"], mats["volume"], mats["factor"],
