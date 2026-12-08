@@ -1,0 +1,311 @@
+# tx-runtime 的记录：跑 Python、笔记本、装包、从文件装模块
+
+方案在 `docs/terminal-plan.md` 8.7、8.9。这份是 tx-runtime 会话的记录：**先定下来的接口**（第 1~8 节，别的会话照着接）、
+参考了 Talyx 的什么（第 10 节）、做了什么、怎么验的、没做到和没验到的（第 11 节）。
+
+> 状态（随做随改）：接口已定，代码在写。第 11 节记每一项的提交号。
+
+## 0. 一句话
+
+一个**和服务分开的 Python 工作进程**跑调用方给的代码：能超时、能中途停、输出有上限、崩了不连累服务、出错给出行号和调用栈。
+笔记本、Python 指标（tx-chart）、Python 策略和因子（tx-quant）、助手跑代码（tx-agent）都用它。
+**代码以你的用户身份和权限运行，没有沙箱**（Talyx 手册的原话："以你的 Windows 用户身份和权限运行，没有沙箱"）；
+装上的模块也一样，"只安装你信任的模块"。
+
+## 1. 安全开关（所有接入方都要守）
+
+- **默认关**。用户在「设置 → 运行环境」里打开后才有。开关存在 `<data_dir>/runtime/settings.json`（`enabled`、`allow_remote`）。
+  关掉时：停掉所有内核和工作进程，卸下从文件装的模块；再打开时已启用的模块装回来。
+- **只认本机**：跑代码、装包、装模块的接口默认只接受本机的请求——客户端地址是回环地址，**并且** `Host` 是本机地址
+  （localhost / 127.x / ::1 / *.localhost；本机反向代理转来的、`Host` 是外部名字的，算别的设备）。
+  开了口令让别的设备访问时，别的设备调这些接口一律 403，并说明"要在这台电脑上打开「允许别的设备使用」"。
+  `allow_remote` 只能在本机上改。
+- **防别的网页偷偷调用**：这些接口还要
+  1. 核对 `Origin`：写操作（非 GET）必须带 `Origin`，且等于这次请求自己的地址（`http(s)://<Host>`）；GET 带了 `Origin` 也要相等，
+     带了 `Sec-Fetch-Site` 的只认 `same-origin` / `none`；
+  2. 带口令：请求头 `X-Runtime-Token: <口令>`。口令由页面加载时调 `GET /api/runtime/token` 取（每次打开页面取一个，
+     只在这次服务运行期间有效，12 小时过期，同时最多 50 个，多了丢最旧的）。服务重启后旧口令作废，页面收到
+     `{"code": "token"}` 的 403 时重取一次再试。
+  3. 全局已有的规矩照旧：非 GET 带 `X-Requested-With: stockagent`；设了口令要登录。
+- **工作进程的环境变量**：从服务的环境复制，去掉像凭据的变量——名字以 `ANTHROPIC_`、`OPENAI_`、`CLAUDE_`、`AWS_`、`AZURE_`
+  开头的，名字里带 `TOKEN`、`SECRET`、`PASSWORD`、`PASSWD`、`API_KEY`、`APIKEY`、`ACCESS_KEY`、`CREDENTIAL`、`AUTH` 的，
+  以及 `STOCKAGENT_PASSWORD`。应用里存的密钥（AI 接口、数据源、通知渠道）一样都不传。工作进程里还把
+  `stockagent.config._load_dotenv` 换成空的，免得用户代码间接调 `get_settings()` 时把项目的 `.env` 读进环境。
+  （没有沙箱：用户代码要读本机文件照样读得到，这一点在页面上写明。）
+- 页面上如实写（运行环境的设置、笔记本页、装模块的地方各一处）：
+  "代码以你的用户身份和权限运行，没有沙箱：它能读写你能读写的文件、能联网。只运行你信任的代码，只安装你信任的模块。"
+
+**接入方的规矩**：凡是"网页请求 → 最后会跑代码"的路由（比如图表的"运行 Python 指标"），处理函数第一行调
+`rt.check(request)`，和运行环境自己的接口一个门槛。后台任务（定时的警报、助手）跑之前用户已经在页面上点过、存过，
+不经过请求，但开关关着时 `rt.run` 照样拒绝。
+
+## 2. 给后端别的模块的 Python 接口
+
+模块之间不互相 import（`server/registry.py` 开头的规矩），运行环境把服务对象挂在 `app.state` 上：
+
+```python
+rt = getattr(deps.app.state, "runtime", None)      # None = 运行环境模块没起来（/api/modules 里看原因）
+```
+
+| 用法 | 说明 |
+|---|---|
+| `rt.enabled` | 开关开着没有 |
+| `rt.why_not()` | 现在不能跑的原因（一句中文），能跑时是 `None`：开关没开 / 安装包版起不了工作进程 / … |
+| `rt.check(request)` | 网页请求的门槛（第 1 节），不通过抛 `HTTPException(403, …)`，`detail` 是给人看的中文 |
+| `rt.run(code, inputs=None, *, returns=("result",), timeout=30, label="")` | 一次性跑一段代码，返回 `RunResult`（下面） |
+| `rt.session(label="", *, preload_q=False)` | 保留变量的会话，返回 `Session`；用完 `close()`，或者 `with rt.session() as s:` |
+| `rt.Problem` | 平台的问题（开关没开、起不了工作进程、会话已经关了）的异常类，`str(exc)` 是给人看的中文 |
+
+`rt.run` 的参数：
+
+- `code`：源代码，最长 200 KB。在一个全新的进程里跑（预先热好一个备用进程，开销在几十毫秒），跑完进程就扔掉。
+- `inputs`：`{变量名: 值}`，跑之前放进全局变量。值的类型见第 3 节。
+- `returns`：跑完要取回的变量名。默认取 `result`；没定义的名字记在 `res.missing`，不算错。
+- `timeout`：秒，默认 30，最长 600。到点先中断（同 Ctrl+C），2 秒还没停就杀掉进程，`status` 是 `"timeout"`。
+- `label`：谁要跑的（`"chart.indicator"`、`"quant.strategy"`、`"agent"`），记日志、显示在运行环境的状态里。
+
+`RunResult`（`rt.session().execute()` 返回的也是它，多两个字段）：
+
+| 字段 | 说明 |
+|---|---|
+| `status` | `"ok"` / `"error"`（代码抛了异常）/ `"timeout"` / `"interrupted"`（被中断）/ `"crashed"`（工作进程意外退出） |
+| `ok` | `status == "ok"` |
+| `values` | `{名字: 值}`，第 3 节的类型 |
+| `missing` | `returns` 里没定义的名字 |
+| `stdout` / `stderr` | 打印的内容，各保留前 1 MB（`truncated` 为真时后面的没留），超出时末尾有一行说明 |
+| `error` | 出错时：`{"ename", "evalue", "line", "traceback": [行…], "text"}`。`line` 是用户代码里的行号（语法错误也有），`traceback` 只留用户代码那几层，`text` 是拼好的一段，能直接给人看 |
+| `seconds` | 用时 |
+| `outputs`、`execution_count` | 只有会话有：笔记本格式的输出（第 5 节） |
+
+`Session`（笔记本的内核就是它）：
+
+```python
+with rt.session(label="quant.strategy") as s:
+    s.set("bars", df)                       # 放一个变量进去
+    r = s.execute("sig = bars.close.rolling(20).mean()", timeout=60)
+    sig = s.get("sig")                      # 取回来（没有这个变量抛 KeyError）
+    s.variables()                           # [{name, type, shape, size, repr}]
+    s.interrupt(); s.restart()              # 中断正在跑的；重启（变量全没）
+```
+
+`execute` 不传 `timeout` 就一直等（笔记本这样用）；跑的时候想看输出，传 `on_output=lambda output: …`（在别的线程里回调）。
+会话里最后一行是表达式时，它的值作为 `execute_result` 输出（和 Jupyter 一样）。
+
+## 3. 值怎么过进程边界
+
+不用 pickle（服务这边解 pickle 等于在服务进程里执行工作进程给的代码，"崩了不连累服务"就不成立了）。用自己的编码：
+一行 JSON 的头 + 若干段原始字节。两边都只认下面这些类型，解码时只构造数据，不执行任何代码。
+
+| 类型 | 说明 |
+|---|---|
+| `None`、`bool`、`int`、`float`（含 NaN、±inf）、`str`、`bytes` | 原样 |
+| `list`、`tuple`、`set`、`dict`（键可以是这里的任何可哈希类型） | 原样 |
+| `datetime.date`、`datetime.datetime`（带不带时区都行）、`datetime.time`、`datetime.timedelta`、`decimal.Decimal` | 原样 |
+| numpy 数组 | 数值、布尔、`datetime64`、`timedelta64`、定长字符串按原始字节传（不拷贝成列表）；`object` 数组逐个元素编码，最多 10 万个 |
+| numpy 标量 | 变成对应的 Python 值 |
+| pandas `Series`、`DataFrame`、`Index`（含 `RangeIndex`、带时区的 `DatetimeIndex`、`MultiIndex`）、`Timestamp`、`NaT` | 原样；分类列按普通值传 |
+| 别的对象 | 变成 `Unrepresentable(type, text)`（类型名 + `repr` 的前 2000 字）：知道是什么，但拿不回对象本身 |
+
+一次传的数据最多 256 MB，超了报"数据太大"。
+
+## 4. 工作进程怎么起
+
+- **从源码运行**：`[sys.executable, "-I", "-X", "utf8", "-c", "<把项目根目录加进 sys.path，再 import stockagent.server.runtime.worker 的 main>"]`。
+  `-I` 不读 `PYTHON*` 环境变量、不把当前目录放进 `sys.path`。工作目录是 `<data_dir>/runtime/files`（用户自己的文件和公共代码，
+  也加进 `sys.path`）；装过的包（第 6 节）加在 `sys.path` 最后，软件自带的版本优先。
+- **打成安装包**（PyInstaller，`sys.executable` 是应用自己）：用 `[sys.executable, "--kanpan-runtime-worker"]` 起，
+  要安装包的入口 `packaging/desktop/launch.py` 在打开窗口之前认这个参数（改法已发给 leader，见第 11 节）。入口还没认这个参数时，
+  **不起进程**（否则会再开一个窗口），状态里写"这个安装包还不能跑 Python：入口还没接上工作进程"。
+  安装包里没有 pip，第 6 节的装包做不了，页面如实写，请从源码运行（`./run.sh`）。
+- 通信：工作进程的标准输入收请求、一个复制出来的私有管道发回应；它自己的文件描述符 1、2 都指到标准错误，
+  服务这边一直读着（只留最后 64 KB），C 扩展直接写 fd 的输出、`faulthandler` 的崩溃记录在这里，进程意外退出时附在说明里。
+- 中断：服务发一条"中断"消息，工作进程的读线程把 SIGINT 发给自己的主线程（POSIX 用 `pthread_kill`，能把 `time.sleep`
+  这类阻塞叫醒）；Windows 上用 `_thread.interrupt_main()` 再置位 CPython 的 `_PyOS_SigintEvent`（办法取自 Talyx 的
+  `kernel_launch.py`，Apache-2.0）。2 秒还没停，界面给"强制停止"（重启）。
+- 进程组：POSIX 上 `start_new_session=True`，Windows 上 `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`，终端里的 Ctrl+C
+  不会连带打断，也不弹黑窗口。服务退出时（标准输入读到结尾）工作进程自己退出；应用关闭时把还活着的都杀掉。
+- 测试里起的工作进程带一个只在测试里用的开关：进程里本机以外的连接一律拒绝（断网保护拦不到子进程）。
+
+## 5. 笔记本
+
+- 文件：标准的 `.ipynb`（nbformat 4.5），存在 `<data_dir>/runtime/notebooks/<id>.ipynb`，名字记在 `metadata.kanpan.name`。
+  这样拿到 Jupyter、Colab（方案 8.9）都能直接打开。版本号 = 文件内容的 SHA-256 前 16 位，保存时对不上就 409（别处改过）。
+- 页面像 JupyterLab：代码格、Markdown 格，输出（文本、表格、报错、图），侧栏是变量列表；顶上是内核状态
+  （启动中 / 空闲 / 运行中 / 已停止）、中断、重启。停止输入 2 秒自动保存（最多 20 秒存一次，跑格子之前也存）。
+  **单个输出超过 2 MB 不保存**，换成一行"输出太大，没有保存；再跑一次这一格就能看到"。
+- 内核：每个笔记本一个 `Session`，第一次跑格子时启动；跑的格子排队（Jupyter 的规矩），中断时当前格得到
+  `KeyboardInterrupt`，排在后面的不跑（"前面的格子被中断了"）。内核意外退出：写明退出码和最后几行错误输出，变量没了，点重启继续。
+- 输出用 nbformat 的写法：`stream`、`execute_result` / `display_data`（`data` 里按类型）、`error`（`ename`、`evalue`、`traceback`，多一个 `line`）。
+  `data` 里会出现的类型：`text/plain`；`application/vnd.kanpan.table+json`（DataFrame、Series：`{shape, columns: [{name, type, missing}], rows: 前 500 行}`）；
+  `image/png`（base64，matplotlib 的图——要用户自己装 matplotlib，工作进程用 Agg 后端，每格跑完把新画的图收进输出）；
+  `application/vnd.kanpan.chart+json`（内核里自带的 `chart(数据, kind="line")`，不靠任何新依赖，页面用 SVG 画折线 / 柱状）。
+  **不出 HTML 输出**（`_repr_html_`）：页面里渲染别人生成的 HTML 有跨站脚本的风险，表格走上面的 JSON。
+- `input()`：格子里调用时页面在输出末尾给一个输入框；一次性的 `rt.run` 里调用会报错"这里不能用 input()"。
+- `q.*`：内核启动时 `import stockagent.server.research.qapi as q`（tx-quant 写，写好后会通知我）；载入失败时 `q` 不存在，
+  内核状态里写原因。对 `qapi.py` 的要求：import 时不联网、不做重活；**不要调 `config.get_settings()`**（它会读项目的 `.env`），
+  数据目录读环境变量 `STOCKAGENT_DATA_DIR`（工作进程里设成服务的数据目录）。
+- 格子里写 `%pip`、`!pip` 这类的，拒绝并提示"到「装包」页装"（Talyx 也这样）。
+
+## 6. 装包
+
+- 单独的环境：`<data_dir>/runtime/pyenv`，第一次装时用软件自己的解释器 `python -m venv` 建（只在从源码运行时）。
+  里面放一个 `.pth` 指向软件自带的 site-packages，pip 就把软件自带的包当成"已经装了"，不重复下载。
+- 装：`<pyenv>/python -m pip install --constraint <软件自带的版本表> <包…>`。版本表是 `importlib.metadata` 列出的
+  软件自带的每一个包 `名字==版本`，所以**软件自带的版本不会被改**；要改的话 pip 解不出来，报错里写明是哪个包和哪个版本冲突
+  （从 pip 的"The conflict is caused by"那几行里摘出来）。要联网、要运行 pip，**只有用户点了才做**；装的过程看得到、能停。
+- 工作进程把 `<pyenv>` 的 site-packages 加在 `sys.path` 最后。装完以后**正在跑的内核要重启才用得上**，页面列出哪些要重启。
+- 用户要的包记在 `<data_dir>/runtime/requirements.txt`。卸载只卸 `<pyenv>` 里的，软件自带的不让卸。
+- 测试里不真装：跑 pip、建环境的那一步可以换成替身（和 Talyx 的 `packages.py` 一样，把执行命令的函数做成参数）。
+- 安装包版（PyInstaller）：没有 pip，也没有能建环境的解释器，**做不了**，页面上写明。
+
+## 7. 从文件装模块
+
+### 7.1 模块长什么样
+
+```
+hello_echo/                    文件夹名随意；ZIP 里可以多包一层文件夹
+  kanpan.module.json           清单（必须有）
+  backend/                     后端（可选）：一个 Python 包
+    __init__.py
+    api.py                     register(deps)，写法见 server/registry.py 开头
+  web/                         页面（可选）
+    page.js                    export default 页面的类（docs/terminal-ui-notes.md 第 1.2 节）
+    page.css                   （可选）
+```
+
+清单：
+
+```json
+{
+  "manifest": 1,
+  "id": "hello_echo",
+  "name": "示例模块",
+  "version": "1.0.0",
+  "description": "一句话说明",
+  "requires": ["market"],
+  "backend": "backend",
+  "page": {"entry": "web/page.js", "css": ["web/page.css"], "label": "示例", "icon": "module"}
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `manifest` | 清单格式的版本，现在是 1 |
+| `id` | `^[a-z][a-z0-9_]{1,39}$`，不能和自带的模块（`server/registry.py` 的 `MODULES`）或已经装的重名 |
+| `name`、`version`、`description` | 名字（1~40 字）、版本（`1.2.3` 这种）、说明（最多 500 字） |
+| `requires` | 依赖的模块 id（自带的或装的）。依赖没起来时不能启用；被别的模块依赖的不能停用；不许循环 |
+| `backend` | 后端包在模块里的路径（相对路径，默认没有）。装上后按 `kanpan_modules.<id>.<backend>` 导入，`api.py` 的 `register(deps)` 挂路由 |
+| `page` | 页面（可选）：`entry` 入口文件、`css` 样式、`label` 导航上的名字、`icon` 图标名（`ui.js` 的 `ICONS`） |
+
+后端的规矩（装的时候检查）：
+
+- 路由一律 `/api/<id>/…`。挂了别的前缀的，装上后马上卸下，报"接口路径要以 /api/<id>/ 开头"。
+- 数据放 `deps.module_data`（`<data_dir>/modules/<id>/`，装的时候建好）。**卸载只删代码，数据留着**，再装回来还在。
+- `register(deps)` 能返回 `features`、`tools`、`close`，和自带的模块一样。
+- 和软件在**同一个进程**里运行：它出错只影响它自己的接口，但它要是把进程弄崩（比如 C 扩展出错），整个服务会跟着停。
+  这一点和 Talyx 不同（Talyx 每个模块一个进程），页面上写明。
+
+页面的规矩：入口 `export default` 一个页面类（`constructor(app)`、`el`、`show(arg, fresh)`…，和内置页一样）。
+文件从 `/api/runtime/modules/<id>/files/<路径>` 取，所以页面里引用软件自己的东西要写绝对路径：`import { h, pageHead } from "/js/ui.js";`，
+引用模块自己的文件用相对路径（`./helper.js`）。样式只用 `app.css` 的令牌。
+
+### 7.2 装和管
+
+- 从文件夹或 ZIP 装。ZIP 解压前逐条检查：不许绝对路径、盘符、`..`、符号链接，统一按 `/` 和 `\` 都当分隔符拆；
+  文件最多 2000 个、解压后合计最多 50 MB（按实际写出的字节数算，不信 ZIP 头里写的大小）。任何一条不过，**一个文件都不写**，
+  报出是哪一条路径。先解到 `<data_dir>/runtime/modules/.staging-*`，检查清单，再整个挪到 `<data_dir>/runtime/modules/<id>/`。
+- 页面上传：ZIP 直接传（`{"zip": base64}`）；文件夹用 `<input type="file" webkitdirectory>` 选，逐个文件传（`{"files": [{path, data}]}`）。
+  本机的调用方（助手、测试）也可以给路径（`{"path": "/…/hello_echo"}`，文件夹或 .zip）。
+- 启用 / 停用 / 重新加载 / 卸载，装卸都用 `deps.registry.add / remove`。重新加载 = 卸下、清掉 `sys.modules` 里这个模块的代码、再装上。
+- 状态存在 `<data_dir>/runtime/modules.json`。**重启以后已启用的模块自动装回来**（服务启动完成时，按依赖的先后）。
+- 页面上写明："这不是安全沙箱，只安装你信任的模块。"
+
+### 7.3 示例模块
+
+`tests/runtime_fixtures/hello_echo/`：后端挂 `GET /api/hello_echo/ping` 和一个给工具目录的只读工具，页面显示一句话和 ping 的结果。
+测试用它走一遍装（文件夹、ZIP）、用、停、启、重新加载、卸载、重启后自动装回。
+
+## 8. HTTP 接口（`/api/runtime/…`，页面、社区页用）
+
+"全套"= 第 1 节的开关 + 本机 + Origin + 口令。
+
+| 方法 | 路径 | 用途 | 门槛 |
+|---|---|---|---|
+| GET | `/status` | 开关、能不能跑和为什么、Python 版本、是不是安装包版、安全说明的文字、内核和模块概况 | 登录即可 |
+| GET | `/token` | 这次页面用的口令 `{token, header: "X-Runtime-Token"}` | 本机（或已允许远程）+ 同源 |
+| POST | `/settings` | `{enabled?, allow_remote?}` | 本机 + Origin + 口令（打开之前也能调） |
+| POST | `/run` | `{code, inputs?, returns?, timeout?}` 一次性跑 | 全套 |
+| GET / POST | `/notebooks` | 列表 / 新建 `{name}` | 全套 |
+| GET / PUT / DELETE | `/notebooks/{id}` | 读 / 存 `{notebook, version}`（409 = 别处改过）/ 删 | 全套 |
+| POST | `/notebooks/{id}/rename` | `{name}` | 全套 |
+| GET | `/notebooks/{id}/kernel` | 内核状态、变量、正在跑和排队的格子、这次会话里每格最新的输出 | 全套 |
+| POST | `/notebooks/{id}/kernel/execute` | `{cell, code}`，排队，马上返回 | 全套 |
+| POST | `/notebooks/{id}/kernel/{interrupt,restart,stop}` | | 全套 |
+| POST | `/notebooks/{id}/kernel/input` | `{cell, value}`：回答 `input()` | 全套 |
+| GET | `/notebooks/{id}/kernel/events?after=&wait=` | 长轮询：`after` 之后的事件，没有就最多等 `wait` 秒（≤25） | 全套 |
+| GET | `/notebooks/{id}/kernel/variables/{name}` | 一个变量的表格预览 | 全套 |
+| GET | `/packages` | 能不能装、要的包、装了的、正在装的进度、哪些内核要重启 | 全套 |
+| POST | `/packages/install`、`/packages/uninstall`、`/packages/cancel` | `{packages: […]}` | 全套 |
+| GET | `/modules` | 装了的模块：清单、启用没有、起没起来和原因、页面地址、依赖和被谁依赖 | 登录即可 |
+| POST | `/modules/install` | `{path}` / `{zip}` / `{files}`，可加 `replace: true`（换代码、数据留着） | 全套 |
+| POST | `/modules/{id}/{enable,disable,reload}` | | 全套 |
+| DELETE | `/modules/{id}` | 卸载（只删代码） | 全套 |
+| GET | `/modules/{id}/files/{路径}` | 模块的页面文件（`<script type=module>` 带不了请求头，所以不要口令） | 开关开着 + 本机或允许远程 |
+
+内核事件（长轮询返回 `{seq, state, events: […]}`）：
+
+```
+{"seq", "type": "state",   "state": "starting|idle|busy|restarting|dead|none", "message"}
+{"seq", "type": "queued",  "cell", "run"}
+{"seq", "type": "started", "cell", "run", "count"}
+{"seq", "type": "output",  "cell", "run", "output": <nbformat 的一条输出>}
+{"seq", "type": "done",    "cell", "run", "status": "ok|error|interrupted|cancelled", "count", "seconds"}
+{"seq", "type": "variables", "variables": [{name, type, shape, size, repr}]}
+{"seq", "type": "input_request", "cell", "prompt", "password"}   {"seq", "type": "input_done", "cell"}
+```
+
+`/status` 里 `features` 报 `"runtime"`（模块注册表）；页面按它显示入口。
+
+## 9. 给 tx-chart、tx-quant、tx-agent 的接入说明
+
+（接口实现后补全示例和注意事项，见第 2 节；做完会给三个会话各发一句。）
+
+运行环境自己也往工具目录（`register` 返回的 `tools`）里放几样，给助手和外部 AI 用：`runtime_run_python`（一次性跑一段代码，
+`effects` 是 `write`、`delete`、`external`——跑代码什么都可能做）、笔记本的列出 / 读 / 改一格 / 跑一格。开关关着时都返回"运行环境没有打开"。
+要不要先问用户由助手的权限档决定（tx-agent）。
+
+### 9.1 导出到 Colab、导回（方案 8.9，`stockagent/server/runtime/colab.py`）
+
+底座在这里，哪些任务能导、导什么归 tx-quant。打算的接口（做的时候先查 Colab 的官方说明再定细节）：
+
+- `rt.colab.export(job_id, code_files: {路径: 源码}, params: dict, data: {名字: 值或文件}, entry: str) -> {ipynb: bytes, data_files: […], fingerprint}`：
+  生成一个自带一切的 `.ipynb`——源码打进笔记本、参数、小数据直接打进去（大的另给文件，笔记本里有一格让用户上传）、
+  最后一格把结果打成压缩包并下载；**不带任何密钥**（有测试：把应用里存的各种密钥都设上，导出的文件里一个都找不到）。
+- `rt.colab.import_result(zip_bytes) -> {job_id, fingerprint, files}`：核对任务号、代码和数据的指纹，对不上就拒收并说明。
+- 验证：本机另起一个干净的工作进程，把导出的笔记本一格一格跑（`google.colab` 用替身），导回后和本机直接跑的数字对上。
+  **没有在真的 Colab 上跑过**，页面和这里如实写。
+
+## 10. 参考了 Talyx 的什么
+
+读的方法：`gh api repos/TalyxTerminal/TalyxTerminal/contents/<路径> -H "Accept: application/vnd.github.raw"`，不克隆、不下载压缩包。
+
+| 读了 | 取了什么 | 没取什么 |
+|---|---|---|
+| `docs/user-guide.zh-CN.md`（安装、社区、图表的自己写指标、笔记本、软件包、Agent、开发工具、数据和隐私几节） | "没有沙箱""只安装你信任的模块"的说法；社区的"从文件安装（文件夹或 ZIP）、启用、禁用、重新加载、卸载、被依赖的不能禁用、卸载只删代码"；笔记本"超过 2 MB 的单个输出不保存"；装包"不改动自带的版本、冲突时写明是哪个包、装好后重启内核" | 工作区、Bot、开发工具编辑器 |
+| `modules/quant/README.md`（Notebooks、Packages、Research code and data、Environments） | 笔记本的功能清单：变量侧栏、内核状态、`input()`、自动保存的节奏（它是停 4 秒、最多 20 秒、跑格子前存；这里停 2 秒）、Agent 跑一格最多等 120 秒；拒绝 `%pip` | Qlib、NautilusTrader、深度学习环境、uv |
+| `modules/quant/backend/kernels.py` | 内核的状态机（preparing/starting/idle/busy/restarting/dead）、"回复 + 空闲两样都到了才算一格跑完"、中断后关掉输入框、面板跟不上时丢弃并让它重连的思路（这里是长轮询 + 序号，重连时补齐）、意外退出时附上标准错误的最后几行 | ipykernel / jupyter_client / ZeroMQ、ipywidgets 的 comm 转发 |
+| `modules/quant/native/kernel_launch.py` | Windows 上中断：`_thread.interrupt_main()` 再 `SetEvent(_PyOS_SigintEvent())`，能叫醒 `time.sleep`；启动时把启动脚本自己的目录从 `sys.path` 去掉 | 命名事件（这里走管道里的消息） |
+| `modules/quant/native/kernel_startup.py` | 变量列表的字段（名字、类型、形状、大小）、DataFrame 的表格输出（前 500 行、每列类型和缺失数）、调用栈只留用户代码的那几层、拒绝 `%pip` 的提示 | 直方图、成果库的显示 |
+| `modules/quant/backend/notebook_file.py` | `.ipynb`（nbformat 4）读写、单个输出超 2 MB 换成一行说明、按版本号保存防覆盖 | 经 Developer 模块存文件 |
+| `modules/quant/backend/notebook_routes.py` | AI 跑格子的接口形状（等最多 120 秒、超时说"还在跑"）、给 AI 看的输出只留文字（每段最多 4000 字）、`%pip` 的正则 | WebSocket（这里用长轮询，和现有的对话推送一样不引新东西） |
+| `modules/quant/backend/packages.py` | 用户的包和软件自带的版本分开解：自带的版本当约束，要动它就报冲突并点名；装是后台任务；失败的保留原来的；执行命令的函数做成参数好让测试换替身 | uv、锁文件、三个环境 |
+| `docs/architecture.md`、`contracts/manifest_v5.schema.json`、`examples/example_addon/talyx.module.json` | 清单的字段（id 的写法、版本号、依赖、页面）；"依赖没起来不能启用、被依赖的不能禁用、不许循环"；第三方模块"不是安全沙箱" | 每个模块一个进程、生成的契约文件、扩展点 |
+| `tests/platform/test_third_party.py` | 测试要覆盖的几件事：文件夹和 ZIP 都能装；ZIP 里有往外写的路径时一个文件都不写、报出那条路径；卸载只删代码、数据目录还在；卸不掉（Windows 上文件被占用）时保留记录可以再卸 | |
+
+没有整段搬代码；上面取的是做法和数值，出处在这里和代码注释里写明。
+
+## 11. 进度、验证、没做到的
+
+（随做随记。）
+
+- 待 leader 处理：`packaging/desktop/launch.py` 认 `--kanpan-runtime-worker`（第 4 节），安装包里才能起工作进程。
