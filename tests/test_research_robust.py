@@ -81,22 +81,51 @@ def test_tries_variance_by_hand():
 # ---------------------------------------------------------------- 交易 ----
 
 def test_path_drawdown_by_hand():
-    # 100 → 110 → 90 → 95 → 85：高点 110，最深 85/110-1
-    assert rb.path_drawdown([10, -20, 5, -10], 100) == pytest.approx(85 / 110 - 1)
-    assert rb.path_drawdown([-5, 10], 100) == pytest.approx(-0.05)      # 起始资金也算高点
-    assert rb.path_drawdown([5, 5], 100) == 0.0
+    # 1 → 1.1 → 0.88 → 0.924 → 0.8316：高点 1.1，最深 0.8316/1.1-1
+    assert rb.path_drawdown([0.10, -0.20, 0.05, -0.10]) == pytest.approx(0.8316 / 1.1 - 1)
+    assert rb.path_drawdown([-0.05, 0.10]) == pytest.approx(-0.05)        # 起点也算高点
+    assert rb.path_drawdown([0.05, 0.05]) == 0.0
 
 
 def test_shuffled_drawdown():
-    # 五笔一样的亏损：怎么排都是 -50%，倍数 1
-    same = rb.shuffled_drawdown([-10] * 5, 100)
-    assert same["actual"] == pytest.approx(-0.5) and same["p95"] == pytest.approx(-0.5) and same["times"] == pytest.approx(1.0)
-    assert rb.shuffled_drawdown([10] * 5, 100)["times"] is None          # 没有回撤
-    pnls = [10, -20, 5, -10, 30, -15, 8, -4]
-    a, b = rb.shuffled_drawdown(pnls, 100), rb.shuffled_drawdown(pnls, 100)
+    # 五笔一样的亏损：怎么排都是 0.9^5 - 1，倍数 1
+    same = rb.shuffled_drawdown([-0.1] * 5)
+    assert same["actual"] == pytest.approx(0.9 ** 5 - 1) and same["p95"] == pytest.approx(0.9 ** 5 - 1)
+    assert same["times"] == pytest.approx(1.0)
+    assert rb.shuffled_drawdown([0.1] * 5)["times"] is None              # 没有回撤
+    fr = [0.10, -0.20, 0.05, -0.10, 0.30, -0.15, 0.08, -0.04]
+    a, b = rb.shuffled_drawdown(fr), rb.shuffled_drawdown(fr)
     assert a == b                                                        # 种子固定，同样的交易同样的答案
-    assert -0.49 <= a["p95"] <= 0 and a["times"] == pytest.approx(a["p95"] / a["actual"])   # 最坏的排法：亏损全在前面，-49/100
+    worst = 0.8 * 0.9 * 0.85 * 0.96 - 1                                  # 最坏的排法：亏损连在一起
+    assert worst - 1e-12 <= a["p95"] <= 0 and a["times"] == pytest.approx(a["p95"] / a["actual"])
     assert a["shuffles"] == 1000 and a["seed"] == 7
+
+
+def test_trade_fractions_use_the_capital_before_the_entry():
+    dates = ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]
+    equity = [100.0, 120.0, 150.0, 140.0]
+    trades = [{"entry_date": "2024-01-02", "pnl": 10.0},                  # 第一天开仓：用起始资金
+              {"entry_date": "2024-01-04", "pnl": -30.0},                 # 前一天收盘的资金 120
+              {"entry_date": "2023-12-29", "pnl": 5.0}]                   # 不在回测的日子里：退回起始资金
+    assert rb.trade_fractions(trades, dates, equity, 100.0).tolist() == pytest.approx([0.1, -0.25, 0.05])
+
+
+def test_shuffling_is_not_fooled_by_a_growing_account():
+    """资金先涨了 14 倍、最后三笔各亏 5%：按金额加在起始资金上打乱（Talyx 的算法），那三笔大额亏损被排到前面、本金还小的
+    时候，回撤放大到 6 倍多，"没过"；按比例复利累计，最坏也就是三笔连着亏，和实际一样。"""
+    fr = np.r_[[0.10] * 30, [-0.05] * 3]
+    equity = np.cumprod(1 + fr)
+    pnls = fr * np.r_[1.0, equity[:-1]]                                   # 同样的交易，换成金额（起始资金 1）
+
+    def money_drawdown(p):
+        path = 1.0 + np.cumsum(p)
+        return float((path / np.fmax.accumulate(np.r_[1.0, path])[1:] - 1).min(initial=0.0))
+
+    rng = np.random.default_rng(rb.SHUFFLE_SEED)
+    shuffled = np.quantile([money_drawdown(rng.permutation(pnls)) for _ in range(rb.SHUFFLES)], 0.05)
+    assert shuffled / money_drawdown(pnls) > 6                            # 按金额：远超及格线（2 倍）
+    got = rb.shuffled_drawdown(fr)
+    assert got["actual"] == pytest.approx(0.95 ** 3 - 1) and got["times"] <= 1 + 1e-9
 
 
 def test_top_five_by_name_and_by_trade():

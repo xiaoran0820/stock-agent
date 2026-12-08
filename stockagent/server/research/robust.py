@@ -8,6 +8,9 @@
    没给扫描范围时用以当前值为中心的默认范围，这一项没有意义，算"没跑"。
 5. 成本翻倍：所有费率和滑点乘 2 以后的夏普 ≥ 原来的 50%。
 6. 打乱交易顺序：把平仓交易的盈亏随机排 1000 次（种子 7），95% 的排法回撤不超过的那条线 ≤ 实际回撤的 2 倍。
+   每笔盈亏换成占开仓前一天收盘时资金的比例，按复利累计——这里和 Talyx 不一样：它把金额直接加在起始资金上
+   （`native/metrics.py` 的 `shuffled_drawdown`），资金涨了几倍的策略，后来的大额亏损被排到前面、本金还小的时候，
+   回撤会被放大。2026-12-09 拿 20 只美股、十年、资金涨到 9.6 倍的一次回测核对：按金额算 5.2 倍（没过），按比例 1.3 倍。
 7. 最好的五只：组合按股票合计盈亏（照 Talyx 对组合的算法），盈利最多的五只占净利润的比例 ≤ 50%。
 8. 折算夏普（Bailey & López de Prado 的 Deflated Sharpe）：按这个策略一共试过几组参数、各组的夏普散得多开，
    扣掉"试这么多次碰巧最好"的部分以后，真实夏普大于 0 的概率 ≥ 95%。
@@ -41,7 +44,7 @@ CHECKS = {
     "costs": {"name": "成本翻倍", "op": ">=", "value": 0.5, "need": "≥ 原来的 50%",
               "meaning": "所有费率和滑点乘 2 以后的夏普 / 原来的夏普"},
     "shuffle": {"name": "打乱交易顺序", "op": "<=", "value": 2.0, "need": "≤ 实际回撤的 2 倍",
-                "meaning": "平仓交易随机排 1000 次，95% 的排法回撤不超过的那条线 / 实际的回撤"},
+                "meaning": "平仓交易随机排 1000 次（每笔按占开仓前资金的比例复利累计），95% 的排法回撤不超过的那条线 / 实际的回撤"},
     "top": {"name": "最好的五只", "op": "<=", "value": 0.5, "need": "≤ 净利润的 50%",
             "meaning": "按股票合计盈亏，盈利最多的五只占净利润的比例"},
     "tries": {"name": "折算夏普", "op": ">=", "value": 0.95, "need": "≥ 95%",
@@ -110,23 +113,32 @@ def tries_variance(sharpes: list[float], ppy: int) -> float | None:
 
 # ---------------------------------------------------------------- 交易 ----
 
-def path_drawdown(pnls, capital: float) -> float:
-    """资金 + 各笔盈亏的累计，从高点（含起始资金）跌下来最深的比例（负数，没有回撤是 0）。"""
-    path = capital + np.cumsum(np.asarray(pnls, dtype=float))
-    peaks = np.fmax.accumulate(np.r_[float(capital), path])[1:]
-    with np.errstate(divide="ignore", invalid="ignore"):
-        dd = np.where(peaks > 0, path / peaks - 1, 0.0)
-    return float(dd.min(initial=0.0))
+def trade_fractions(trades: list[dict], dates: list[str], equity, capital: float) -> np.ndarray:
+    """每笔的盈亏占开仓前一天收盘时资金的比例（开仓在第一天的，用起始资金）。dates、equity 是回测逐日的日期和资金。"""
+    at = {d: k for k, d in enumerate(dates)}
+    out = []
+    for t in trades:
+        k = at.get(t["entry_date"])
+        base = float(equity[k - 1]) if k else float(capital)
+        out.append(t["pnl"] / base if base > 0 else 0.0)
+    return np.asarray(out, dtype=float)
 
 
-def shuffled_drawdown(pnls, capital: float, shuffles: int = SHUFFLES, seed: int = SHUFFLE_SEED) -> dict:
-    """实际顺序的回撤，和随机排 shuffles 次里 95% 的排法不超过的那条线（回撤的 5% 分位）。"""
-    pnls = np.asarray(pnls, dtype=float)
+def path_drawdown(fractions) -> float:
+    """各笔按比例复利累计（从 1 起），从高点（含起点）跌下来最深的比例（负数，没有回撤是 0）。"""
+    path = np.maximum(np.cumprod(1.0 + np.asarray(fractions, dtype=float)), 0.0)
+    peaks = np.fmax.accumulate(np.r_[1.0, path])[1:]
+    return float((path / peaks - 1).min(initial=0.0))
+
+
+def shuffled_drawdown(fractions, shuffles: int = SHUFFLES, seed: int = SHUFFLE_SEED) -> dict:
+    """实际顺序的回撤，和随机排 shuffles 次里 95% 的排法不超过的那条线（回撤的 5% 分位）。fractions 见 trade_fractions。"""
+    fractions = np.asarray(fractions, dtype=float)
     rng = np.random.default_rng(seed)
-    dds = np.array([path_drawdown(rng.permutation(pnls), capital) for _ in range(shuffles)])
-    actual = path_drawdown(pnls, capital)
+    dds = np.array([path_drawdown(rng.permutation(fractions)) for _ in range(shuffles)])
+    actual = path_drawdown(fractions)
     p95 = float(np.quantile(dds, 0.05))
-    return {"actual": actual, "p95": p95, "times": p95 / actual if actual < 0 else None, "trades": len(pnls),
+    return {"actual": actual, "p95": p95, "times": p95 / actual if actual < 0 else None, "trades": len(fractions),
             "shuffles": shuffles, "seed": seed}
 
 
@@ -363,13 +375,13 @@ def run(panel, rs: dict, compute, *, tries_of, record, heldout: dict | None = No
     if len(closed) < MIN_TRADES:
         rows.append(row("shuffle", None, "notrun", detail=f"平仓的交易不到 {MIN_TRADES} 笔（{len(closed)} 笔）"))
     else:
-        shuffle = shuffled_drawdown([t["pnl"] for t in closed], spec["capital"])
+        shuffle = shuffled_drawdown(trade_fractions(closed, res.dates, res.equity, spec["capital"]))
         if shuffle["times"] is None:
             rows.append(row("shuffle", None, "notrun", detail="按平仓先后累计盈亏，没有回撤"))
         else:
             rows.append(row("shuffle", shuffle["times"], shown=f"{shuffle['times']:.1f} 倍",
-                            detail=f"{len(closed)} 笔平仓交易，实际顺序的回撤 {shuffle['actual']:.1%}；"
-                                   f"随机排 {SHUFFLES} 次，95% 的排法不超过 {shuffle['p95']:.1%}"))
+                            detail=f"{len(closed)} 笔平仓交易，每笔按占开仓前一天资金的比例复利累计：实际顺序的回撤 "
+                                   f"{shuffle['actual']:.1%}；随机排 {SHUFFLES} 次，95% 的排法不超过 {shuffle['p95']:.1%}"))
 
     # 7 最好的五只
     names = by_name(res.trades)
