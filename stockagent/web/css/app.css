@@ -607,6 +607,9 @@ details[open]::details-content { block-size: auto; }
    外面一圈底色是把点和图标分开的缺口，不是投影（它的 .talyx-gear-dot） */
 .dot { display: none; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--ember); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
 :root[data-whatsnew="unseen"] .dot { display: block; }
+/* 有模块没能启动（main.js 标 data-attention="on"，设置页顶上「需要处理」列出来）：齿轮上的点换成琥珀色，
+   和导航里坏了的模块（.mod-warn）同一种颜色。有问题比有新功能要紧，两样都有时显示这个 */
+:root[data-attention="on"] .gear .dot { display: block; background: var(--watch); }
 
 /* ---------------------------------------------------------------- 视图 ---- */
 .view { padding: var(--sp-4) var(--sp-4) calc(var(--sp-8) + var(--safe-b)); }
@@ -1377,6 +1380,15 @@ table.data tr.rare td { opacity: .55; }
 .set-group-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 28px;
   margin: 0 0 var(--sp-2); padding: 0 var(--sp-half); }
 .set-group-head > h2 { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+/* 需要处理（没能启动的模块）：行首一个和导航里一样的琥珀色点，对齐第一行字的中线（字 13 × 行高 1.45 ≈ 19，点 6）；
+   原因里常有很长的路径、异常名，允许在任意处折行 */
+.set-attention .mod-warn { margin: 6px calc(var(--sp-2) - var(--sp-3)) 0 0; }
+.set-attention .label small { overflow-wrap: anywhere; }
+/* 窄的内容区（手机、窄面板）：字占满一行，按钮折到下面、和字左对齐（点 6 + 间隔 8 = 14），不然原因被两个按钮挤成一条窄缝 */
+@container stage (max-width: 560px) {
+  .set-attention .set-row > .label { flex: 1 1 calc(100% - 14px); }
+  .set-attention .set-row > :nth-child(3) { margin-left: 14px; }
+}
 /* 卡片下面的一句说明 + 按钮（显示：只改这个工作区、要保存） */
 .set-after { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin: var(--sp-2) var(--sp-half) 0; }
 .set-after .hint { flex: 1 1 240px; margin: 0; }

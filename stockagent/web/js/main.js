@@ -261,17 +261,28 @@ async function renderShell() {
   watchStageScroll();
   route();
   refreshBackends();
+  // 回到这个页面时再问一次（模块可能在别处装上、重新加载过），30 秒内最多一次
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - backendsAt > 30000) refreshBackends();
+  });
   if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname))) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 }
 
-/** 后端各模块起没起来：有起不来的，入口照样显示、标出来（registry.js 的 moduleState）。只在有模块登记了 backend 时去问。 */
+let backendsSeq = 0;
+let backendsAt = 0;
+
+/** 后端各模块起没起来（GET /api/modules；iPhone 版的后端、旧版没有这个接口，当作没有信息）：起不来的，入口照样显示、
+ *  标出来（registry.js 的 moduleState），齿轮上亮点、设置页顶上列出来（markAttention）。问不到时留着上一次的。 */
 async function refreshBackends() {
-  if (!MODULES.some((m) => m.backend)) return;
-  app.backends = await loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
+  const mine = (backendsSeq += 1);
+  backendsAt = Date.now();
+  const got = await loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))));
-  if (!app.backends) return;
+  if (mine !== backendsSeq || !got) return;               // 期间又问了一次（用后来的那次），或者没问到
+  app.backends = got;
+  markAttention();
   const before = new Map(modules.map((m) => [m.id, m.state]));
   modules = modules.map((m) => ({ ...m, state: moduleState(m, app.features, app.backends) }));
   const changed = modules.filter((m) => before.get(m.id) !== m.state).map((m) => m.id);
@@ -284,6 +295,27 @@ async function refreshBackends() {
     dock.render(session.active.layout);
   }
 }
+
+/** 没能启动的模块（自带的和从文件装的都在 /api/modules 里；present 为假的是还没做，不算）。 */
+function attention() {
+  return app.backends ? [...app.backends.values()].filter((b) => b.present && !b.ok) : [];
+}
+
+/** 有没能启动的模块：齿轮上亮一个琥珀色的点（和导航里坏了的模块 .mod-warn 同一种颜色；Talyx 也是在齿轮上亮点、
+ *  设置首页列出 Needs attention），读屏念出来几个；设置页顶上的「需要处理」跟着重画（modulestate）。 */
+function markAttention() {
+  const n = attention().length;
+  document.documentElement.dataset.attention = n ? "on" : "off";
+  const gear = shell ? shell.querySelector(".gear") : null;
+  if (gear) {
+    gear.setAttribute("aria-label", n ? `设置（${n} 个模块没能启动）` : "设置");
+    if (n) gear.title = `${n} 个模块没能启动，在设置里看`;
+    else gear.removeAttribute("title");
+  }
+  window.dispatchEvent(new Event("modulestate"));
+}
+app.attention = attention;
+app.refreshBackends = refreshBackends;
 
 /** 顶栏的模块导航、窄屏的标签栏。不显示（state 为 off）的模块不进来。 */
 function buildNav() {

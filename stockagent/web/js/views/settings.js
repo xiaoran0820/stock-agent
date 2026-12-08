@@ -51,6 +51,10 @@ export class SettingsView {
     this.lookGroup = h("div", { class: "set-group set-look" },
       h("div", { class: "set-group-head" }, h("h2", {}, "显示"), this.lookScope.el), this.lookPanel, this.lookFoot);
     window.addEventListener("lookchange", () => { if (this.lookGroup.isConnected) this.renderLook(); });
+    // 需要处理：没能启动的模块，只在有的时候出现（main.js 问过 /api/modules 以后发 modulestate）
+    this.attnGroup = h("div", { class: "set-group set-attention", hidden: true });
+    this.attnOpen = false;
+    window.addEventListener("modulestate", () => { if (this.attnGroup.isConnected) this.renderAttention(); });
   }
 
   /** arg 为 "ai" 时（「从这里开始」的最后一步、助手页的「去设置里接入」）直接滚到 AI 接口；为 "look" 时（工作区菜单的
@@ -60,6 +64,9 @@ export class SettingsView {
     // 每次打开从全局开始（Talyx 的设置也是），从工作区菜单来的除外
     this.scope = arg === "look" && this.app.look.workspace() ? "workspace" : "global";
     this.renderLook();
+    this.attnOpen = false;
+    this.renderAttention();
+    if (this.app.refreshBackends) this.app.refreshBackends();         // 打开设置时再问一次，问到了会发 modulestate
 
     const head = pageHead({ title: "设置" });
     this.aiGroup = h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox);
@@ -68,6 +75,7 @@ export class SettingsView {
     this.toolsGroup = this.app.has("tools") ? h("div", { class: "set-group" }, h("h2", {}, "外部 AI"), this.toolsBox) : null;
     fill(this.el,
       head.bar, head.intro,
+      this.attnGroup,
       this.lookGroup,
       this.aiGroup,
       this.toolsGroup,
@@ -100,6 +108,35 @@ export class SettingsView {
   }
 
   hide() {}
+
+  // ------------------------------------------------------------ 需要处理 ----
+  /** 没能启动的模块。照 Talyx 设置首页的 Needs attention：只在有的时候出现，先列一条，「还有 N 个」展开。
+   *  说法和模块页里的一样（main.js 的 brokenView：「…」没能启动、原因、重启一次服务试试）。自带的模块能做的只有重启服务，
+   *  这里给「复制原因」好告诉开发者；从文件装的去「运行环境 → 模块」（tx-runtime 的页面）重新加载、停用或卸载。 */
+  renderAttention() {
+    const items = this.app.attention ? this.app.attention() : [];
+    this.attnGroup.hidden = !items.length;
+    if (!items.length) {
+      this.attnGroup.replaceChildren();
+      return;
+    }
+    const reason = (m) => (m.error ? `原因：${m.error}` : "原因没有记下来");
+    const row = (m, i) => h("div", { class: "set-row set-row-stack", dataset: { module: m.id } },
+      h("i", { class: "mod-warn", "aria-hidden": "true" }),
+      h("div", { class: "label" }, `「${m.name}」没能启动`, h("small", {}, reason(m)),
+        m.builtin ? h("small", {}, "重启一次服务试试；还是这样的话，把原因告诉开发者。") : null),
+      m.builtin
+        ? h("button", { class: "btn btn-line btn-small", type: "button",
+          onClick: () => copyText(`看盘助手 ${this.app.status.version}：「${m.name}」（${m.id}）没能启动。${reason(m)}`, "已复制原因") }, "复制原因")
+        : h("a", { class: "btn btn-line btn-small", href: "#/runtime/modules" }, "去处理"),
+      i === 0 && items.length > 1
+        ? h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-expanded": String(this.attnOpen),
+          onClick: () => { this.attnOpen = !this.attnOpen; this.renderAttention(); } },
+        this.attnOpen ? "收起" : `还有 ${items.length - 1} 个`)
+        : null);
+    fill(this.attnGroup, h("h2", {}, "需要处理"),
+      h("div", { class: "panel" }, ...(this.attnOpen ? items : items.slice(0, 1)).map(row)));
+  }
 
   // ---------------------------------------------------------------- 显示 ----
   /** 外观、涨跌颜色。宽屏用着工作区时分两层，照 Talyx 的设置（Apache-2.0，web/src/shell/DeclaredSettings.tsx）：
