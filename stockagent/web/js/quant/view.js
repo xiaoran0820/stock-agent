@@ -16,6 +16,10 @@ import { DataPart } from "./data.js";
 // 各栏的代码按需加载（第一次打开那一栏时才 import）：数据仓是入口，直接带上
 const LOADERS = {
   data: async () => DataPart,
+  factor: async () => (await import("./factor.js")).FactorPart,
+  model: async () => (await import("./model.js")).ModelPart,
+  alloc: async () => (await import("./alloc.js")).AllocPart,
+  backtest: async () => (await import("./backtest.js")).BacktestPart,
 };
 const TABS = [["data", "数据仓"], ["factor", "因子"], ["model", "模型"], ["alloc", "资产配置"], ["backtest", "策略回测"],
   ["check", "扫描与验证"], ["holdout", "留出期"], ["library", "成果库"], ["runs", "运行记录"], ["colab", "Colab"]].filter(([id]) => LOADERS[id]);
@@ -51,11 +55,22 @@ export default class QuantView {
       refreshPools: () => this.loadPools(),
       picker: (onChange) => this.picker(onChange),
       part: (pid) => this.parts[pid] || null,
+      load: (pid) => this.ensure(pid),
+      has: (pid) => Boolean(LOADERS[pid]),
       setStatus: (...parts) => { if (this.tab === id) this.head.setStatus(...parts); },
       changed: () => { if (this.tab === id) this.app.contextChanged(); },
       go: (path) => this.app.go(`#/quant/${path}`),
       isCurrent: () => this.tab === id,
     };
+  }
+
+  /** 别的栏要用这一栏的东西（扫描拿「策略回测」里填的那组当底、运行记录"拿去回测"）：还没打开过就先造出来，不显示。 */
+  async ensure(pid) {
+    if (this.parts[pid]) return this.parts[pid];
+    if (!LOADERS[pid]) return null;
+    const Part = await LOADERS[pid]();
+    this.parts[pid] = this.parts[pid] || new Part(this.ctx(pid));
+    return this.parts[pid];
   }
 
   currentPool() {

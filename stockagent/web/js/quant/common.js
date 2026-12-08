@@ -110,9 +110,10 @@ export function metrics(items) {
       h("div", { class: `v ${it.cls || ""}` }, it.v), it.s ? h("div", { class: "s" }, it.s) : null)));
 }
 
-/** 键值表（app.css 的 .kv）：pairs 是 [[名字, 值]]，值为空的跳过。 */
-export function kv(pairs) {
-  return h("dl", { class: "kv q-kv" }, ...pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) =>
+/** 键值表：pairs 是 [[名字, 值]]，值为空的跳过。默认是 app.css 的 .kv（几列短的数）；long = true 时一行一项
+ *  （.q-settings：名字不折行、值可以很长，回测的设置、公式这类）。 */
+export function kv(pairs, { long = false } = {}) {
+  return h("dl", { class: long ? "q-settings" : "kv q-kv" }, ...pairs.filter(([, v]) => v !== null && v !== undefined && v !== "").map(([k, v]) =>
     h("div", {}, h("dt", {}, k), h("dd", {}, v))));
 }
 
@@ -175,6 +176,18 @@ export function discipline(meta) {
     h("p", {}, meta.disclaimer), h("p", {}, meta.conclusion));
 }
 
+/** 因子那四项检查没有 shown（稳健性的八项有）：按项目写成人看的样子。 */
+const SHOWN = {
+  significance: (v) => `t = ${fx(v, 2)}`,
+  every_year: (v) => pct(v, 0),
+  group_size: (v) => `${fx(v, 0)} 只`,
+  cost_room: (v) => `${fx(v, 1)} 倍`,
+};
+function shownValue(c) {
+  if (!isNum(c.value)) return "—";
+  return SHOWN[c.id] ? SHOWN[c.id](c.value) : fx(c.value, 3);
+}
+
 /** 及格线的检查（因子的四项：passed 真假；稳健性的八项：state 是 pass / fail / notrun）。 */
 export function checksTable(checks) {
   const state = (c) => c.state || (c.passed === true ? "pass" : c.passed === false ? "fail" : "notrun");
@@ -185,7 +198,7 @@ export function checksTable(checks) {
       h("span", { class: `tag ${s === "pass" ? "tag-ok" : s === "fail" ? "tag-watch" : ""}` }, NAMES[s]),
       h("div", { class: "q-check-main" },
         h("div", { class: "q-check-line" }, h("b", {}, c.name),
-          h("span", { class: "num q-check-value" }, c.shown !== undefined && c.shown !== null ? String(c.shown) : (isNum(c.value) ? fx(c.value, 3) : "—")),
+          h("span", { class: "num q-check-value" }, c.shown !== undefined && c.shown !== null ? String(c.shown) : shownValue(c)),
           h("span", { class: "q-check-need" }, `及格线 ${c.need}`)),
         h("p", { class: "q-check-meaning" }, c.meaning),
         c.detail ? h("p", { class: "q-check-detail" }, c.detail) : null));
