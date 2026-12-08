@@ -94,6 +94,10 @@ def register(deps):
     def model_evaluate(body: SpecBody):
         return _guard(research.start_signal, body.spec, "model")
 
+    @app.post("/api/research/allocation/evaluate")
+    def allocation_evaluate(body: SpecBody):
+        return _guard(research.start_allocation, body.spec)
+
     @app.post("/api/research/snapshot")
     def signal_snapshot(body: SpecBody):
         return _guard(research.snapshot, body.spec, body.date)

@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
+from . import allocation as allocation_mod
 from . import factor as factor_mod
 from . import formula as formula_mod
 from . import model as model_mod
@@ -133,6 +134,23 @@ class Research:
         score, _, _ = self.signal_scores(spec, panel)
         return factor_mod.snapshot(panel, score, day, spec["horizon"], spec["execution"])
 
+    # ---- 资产配置 ----
+    def run_allocation(self, job: Job | None, spec: dict) -> dict:
+        panel, notes = self.sample(spec["pool"], spec["end"])
+        out = allocation_mod.simulate(panel, spec, job)
+        out["notes"] = notes + out["notes"]
+        out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
+        out["spec"] = spec
+        return out
+
+    def start_allocation(self, body: dict) -> dict:
+        spec = specs.allocation_spec(body or {})
+        panel = self.warehouse.panel(spec["pool"])
+        allocation_mod.pick(panel, spec["symbols"])          # 股票不在池里、池太大的话马上报错
+        job = self.jobs.submit("allocation", f"资产配置：{len(spec['methods'])} 种办法",
+                               lambda job: self.run_allocation(job, spec), params={"pool": spec["pool"]})
+        return {"job": job.public()}
+
     # ---- 说明 ----
     def meta(self) -> dict:
         return {
@@ -142,6 +160,8 @@ class Research:
             "formula_doc": formula_mod.DOC,
             "fields": formula_mod.FIELDS,
             "factor_checks": factor_mod.FACTOR_CHECKS,
+            "models": model_mod.KIND_NAMES,
+            "allocation_methods": allocation_mod.METHODS,
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }

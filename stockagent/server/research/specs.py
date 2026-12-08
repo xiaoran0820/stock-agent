@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from .allocation import MAX_ASSETS, METHODS, SHRINK
 from .common import ResearchError, digest, parse_day
 from .formula import placeholders
 from .model import KINDS, MAX_FEATURES, WINDOWS
@@ -114,6 +115,40 @@ def model_spec(body: dict) -> dict:
         "l2": _float(body.get("l2"), "正则强度", 0, 100, 0.01),
     }
     spec.update(_evaluation(body))
+    return spec
+
+
+def _symbols(v, limit: int) -> list[str]:
+    if v is None or v == "":
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+        raise ResearchError("股票要写成代码的列表")
+    out = [x.strip().upper() for x in v]
+    if len(out) > limit:
+        raise ResearchError(f"最多 {limit} 只")
+    if len(set(out)) < len(out):
+        raise ResearchError("股票有重复的")
+    return out
+
+
+def allocation_spec(body: dict) -> dict:
+    methods = body.get("methods") or list(METHODS)
+    if not isinstance(methods, list) or any(m not in METHODS for m in methods):
+        raise ResearchError("配置办法只能是 " + " / ".join(METHODS))
+    spec = {
+        "kind": "allocation", "pool": _text(body.get("pool"), "股票池", 60),
+        "symbols": _symbols(body.get("symbols"), MAX_ASSETS),
+        "methods": [m for m in METHODS if m in methods],
+        "lookback": _int(body.get("lookback"), "回看天数", 20, 750, 120),
+        "rebalance": _int(body.get("rebalance"), "多少天调整一次", 1, 250, 20),
+        "max_weight": _float(body.get("max_weight"), "单只上限", 0.01, 1, 1.0),
+        "risk_aversion": _float(body.get("risk_aversion"), "风险厌恶系数", 0.1, 100, 5.0),
+        "shrink": _choice(body.get("shrink"), "协方差收缩", SHRINK, "ledoit_wolf"),
+        "start": _day(body.get("start"), "开始日期"),
+        "end": _day(body.get("end"), "结束日期"),
+    }
+    if spec["start"] and spec["end"] and spec["start"] >= spec["end"]:
+        raise ResearchError("开始日期要早于结束日期")
     return spec
 
 
