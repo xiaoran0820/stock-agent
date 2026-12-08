@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from . import pycode
 from .allocation import MAX_ASSETS, METHODS, SHRINK
 from .common import ResearchError, digest, parse_day
 from .formula import placeholders
@@ -88,10 +89,18 @@ def _evaluation(body: dict) -> dict:
     return out
 
 
-def factor_spec(body: dict) -> dict:
-    formula = _text(body.get("formula"), "公式", MAX_FORMULA)
-    spec = {"kind": "factor", "pool": _text(body.get("pool"), "股票池", 60), "formula": formula,
-            "params": _params(formula, body.get("params"))}
+def factor_spec(body: dict, entries: tuple[str, ...] = ("score",)) -> dict:
+    """因子：公式，或者 Python 代码（pycode.py 的约定；code 和 formula 只能给一个）。"""
+    pool = _text(body.get("pool"), "股票池", 60)
+    if body.get("code") not in (None, ""):
+        if body.get("formula"):
+            raise ResearchError("公式和 Python 代码只能给一个")
+        code = pycode.check_text(body.get("code"))
+        spec = {"kind": "factor", "pool": pool, "formula": "", "code": code, "entry": pycode.entry_of(code, entries),
+                "params": pycode.code_params(body.get("params"))}
+    else:
+        formula = _text(body.get("formula"), "公式", MAX_FORMULA)
+        spec = {"kind": "factor", "pool": pool, "formula": formula, "params": _params(formula, body.get("params"))}
     spec.update(_evaluation(body))
     return spec
 
@@ -152,13 +161,13 @@ def allocation_spec(body: dict) -> dict:
     return spec
 
 
-def signal_spec(body: dict) -> dict:
-    """因子或模型：看 kind（没写时有 features 就当模型）。"""
+def signal_spec(body: dict, entries: tuple[str, ...] = ("score",)) -> dict:
+    """因子或模型：看 kind（没写时有 features 就当模型）。entries：Python 代码能定义哪些函数（回测还能直接给目标仓位）。"""
     if not isinstance(body, dict):
         raise ResearchError("规格要是一个对象")
     kind = body.get("kind") or ("model" if "features" in body else "factor")
     if kind == "factor":
-        return factor_spec(body)
+        return factor_spec(body, entries)
     if kind == "model":
         return model_spec(body)
     raise ResearchError("打分只能来自因子（factor）或模型（model）")
@@ -173,7 +182,7 @@ def backtest_spec(body: dict) -> dict:
     sig = body.get("signal")
     if not isinstance(sig, dict):
         raise ResearchError("要给打分：因子公式（kind=factor）或模型（kind=model）")
-    signal = signal_spec(dict(sig, pool=pool))
+    signal = signal_spec(dict(sig, pool=pool), tuple(pycode.ENTRIES))
     for k in ("groups", "cost_bps", "start", "end"):          # 只在单独评估打分时有用
         signal.pop(k, None)
     if signal["kind"] == "factor":
@@ -202,11 +211,26 @@ def backtest_spec(body: dict) -> dict:
 
 
 def strategy_key(spec: dict) -> str:
-    """策略本身（不含可调的数）：同一个 strategy_key 下换参数算"多试了一组"。"""
+    """策略本身（不含可调的数）：同一个 strategy_key 下换参数算"多试了一组"。Python 代码算策略本身（改了代码是另一个策略）。"""
     sig = spec["signal"]
     core = {"pool": spec["pool"], "weighting": spec["weighting"], "execution": spec["execution"],
             "signal": {k: sig.get(k) for k in ("kind", "formula", "features", "model", "window")}}
+    if sig.get("code"):                      # 只在有代码时加：公式写的策略的摘要和以前一样
+        core["signal"].update(code=sig["code"], entry=sig.get("entry"))
     return digest(core)
+
+
+def is_code(sig: dict | None) -> bool:
+    return bool(isinstance(sig, dict) and sig.get("code"))
+
+
+def signal_text(sig: dict) -> str:
+    """给人看的打分来源：公式原文、"Python 代码 score()"、"几个特征的模型"。"""
+    if is_code(sig):
+        return f"Python 代码 {sig.get('entry', 'score')}()（{pycode.ENTRIES.get(sig.get('entry'), '打分')}）"
+    if sig.get("kind") == "model":
+        return f"{len(sig.get('features') or [])} 个特征的模型"
+    return str(sig.get("formula") or "")
 
 
 def try_key(spec: dict) -> str:

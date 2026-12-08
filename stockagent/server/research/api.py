@@ -2,18 +2,21 @@
 
 耗时的事（下载、因子评估、回测、扫描……）都登记成后台任务，接口马上返回任务；页面用
 `GET /api/research/jobs/{id}` 看进度、取结果，`POST /api/research/jobs/{id}/cancel` 叫停。
+
+规格里有 Python 代码（pycode.py）的请求，和运行环境自己的接口一个门槛：运行环境打开了、请求来自本机
+（或者允许了别的设备）、来源是看盘助手自己的页面、带着 X-Runtime-Token（见 docs/tx-runtime-notes.md）。
 """
 
 from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from ..app import opt_list_field
-from . import qapi
+from . import pycode, qapi
 from .common import ResearchError
 from .library import AUTO_EVERY
 from .service import Research
@@ -56,6 +59,13 @@ class LibraryBody(BaseModel):
     spec: dict = Field(default_factory=dict)
 
 
+class CodeBody(BaseModel):
+    code: str = Field(default="", max_length=2 * pycode.MAX_CODE)     # 超过 MAX_CODE 的由 check_text 说清楚
+    params: dict | None = None
+    use: str = Field(default="backtest", max_length=20)               # factor：只能是 score()；backtest：score() 或 weights()
+    run: bool = False
+
+
 class LibraryEdit(BaseModel):
     name: Optional[str] = Field(default=None, max_length=60)
     note: Optional[str] = Field(default=None, max_length=500)
@@ -67,6 +77,15 @@ def _guard(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except ResearchError as exc:
         raise HTTPException(400, str(exc)) from None
+
+
+def _uses_code(obj, depth: int = 0) -> bool:
+    """规格里（因子、回测的打分、扫描和稳健性检查的底……）有没有 Python 代码。"""
+    if not isinstance(obj, dict) or depth > 4:
+        return False
+    if isinstance(obj.get("code"), str) and obj["code"].strip():
+        return True
+    return any(_uses_code(v, depth + 1) for v in obj.values() if isinstance(v, dict))
 
 
 def _attachment(filename: str) -> str:
@@ -82,9 +101,23 @@ def _csv(text: str, filename: str) -> PlainTextResponse:
 
 
 def register(deps):
-    research = Research(deps.settings.data_dir)
     app = deps.app
+
+    def runtime():
+        return getattr(app.state, "runtime", None)
+
+    research = Research(deps.settings.data_dir, runtime=runtime)
     app.state.research = research                # 测试里拿得到；别的模块不要直接用它（走 deps.events）
+
+    def code_gate(request: Request, *found) -> None:
+        """规格里有 Python 代码时先过运行环境的门槛（只认本机、核对来源、带口令）。后台任务不再查请求，
+        但运行环境的开关关着时照样跑不了（pycode.Runner）。"""
+        if not any(_uses_code(x) for x in found):
+            return
+        rt = runtime()
+        if rt is None:
+            raise HTTPException(409, "运行环境模块没起来，跑不了 Python 代码（「模块」里看原因）")
+        rt.check(request)
 
     @app.get("/api/research/meta")
     def meta():
@@ -123,8 +156,20 @@ def register(deps):
         return _guard(research.check_formula, body.formula, body.params)
 
     @app.post("/api/research/factor/evaluate")
-    def factor_evaluate(body: SpecBody):
+    def factor_evaluate(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.start_signal, body.spec, "factor")
+
+    @app.post("/api/research/code/check")
+    def code_check(request: Request, body: CodeBody):
+        """写代码时的检查：只看写法（解析，不执行）；run=true 时在合成数据上试跑一次、查偷看未来（要过门槛）。
+        代码本身的问题照常返回（ok=false，error_detail 指到行），不当成请求出错。"""
+        if body.run:
+            code_gate(request, {"code": body.code or "#"})
+        try:
+            return research.check_code({"code": body.code, "params": body.params, "use": body.use}, body.run)
+        except ResearchError as exc:
+            return {"ok": False, "error": str(exc), "error_detail": getattr(exc, "detail", None)}
 
     @app.post("/api/research/model/evaluate")
     def model_evaluate(body: SpecBody):
@@ -135,15 +180,18 @@ def register(deps):
         return _guard(research.start_allocation, body.spec)
 
     @app.post("/api/research/backtest/run")
-    def backtest_run(body: SpecBody):
+    def backtest_run(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.start_backtest, body.spec)
 
     @app.post("/api/research/sweep/run")
-    def sweep_run(body: SpecBody):
+    def sweep_run(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.start_sweep, body.spec, False)
 
     @app.post("/api/research/walk/run")
-    def walk_run(body: SpecBody):
+    def walk_run(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.start_sweep, body.spec, True)
 
     # ------------------------------------------------------------ 留出期 ----
@@ -156,15 +204,18 @@ def register(deps):
         return _guard(research.set_holdout, pool_id[:60], body.start, body.reason)
 
     @app.post("/api/research/validate")
-    def holdout_validate(body: ValidateBody):
+    def holdout_validate(request: Request, body: ValidateBody):
+        code_gate(request, body.spec)
         return _guard(research.start_validate, {"kind": body.kind, "spec": body.spec, "purpose": body.purpose})
 
     @app.post("/api/research/robust/run")
-    def robust_run(body: SpecBody):
+    def robust_run(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.start_robust, body.spec)
 
     @app.post("/api/research/snapshot")
-    def signal_snapshot(body: SpecBody):
+    def signal_snapshot(request: Request, body: SpecBody):
+        code_gate(request, body.spec)
         return _guard(research.snapshot, body.spec, body.date)
 
     # ------------------------------------------------------------ 任务 ----
@@ -187,7 +238,10 @@ def register(deps):
         return {"items": lib.items(kind)}
 
     @app.post("/api/research/library")
-    def library_save(body: LibraryBody):
+    def library_save(request: Request, body: LibraryBody):
+        run = _guard(research.runs.get, body.run[:32], False) if body.run else None
+        if body.kind != "result":                  # 「结果」只钉住做完的运行，不重算
+            code_gate(request, body.spec, (run or {}).get("spec"))
         return _guard(lib.start_save, {"kind": body.kind, "name": body.name, "note": body.note, "run": body.run,
                                        "spec": body.spec})
 
@@ -196,7 +250,8 @@ def register(deps):
         return _guard(lib.get, item_id[:20])
 
     @app.post("/api/research/library/{item_id}/update")
-    def library_update(item_id: str):
+    def library_update(request: Request, item_id: str):
+        code_gate(request, _guard(lib.get, item_id[:20]).get("spec"))
         return _guard(lib.start_update, item_id[:20])
 
     @app.post("/api/research/library/{item_id}/edit")

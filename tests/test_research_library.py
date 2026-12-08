@@ -142,7 +142,7 @@ def test_leaky_scores_are_refused(tmp_path, monkeypatch):
     r, pool = setup(tmp_path)
     real = r.signal_scores
 
-    def leaky(spec, panel, job=None):                                     # 假装公式偷看了明天的收盘价
+    def leaky(spec, panel, job=None, **_):                                # 假装公式偷看了明天的收盘价
         score, first, fit = real(spec, panel, job)
         out = np.full(score.shape, np.nan)
         out[:-1] = panel.close[1:]

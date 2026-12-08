@@ -178,9 +178,21 @@ def edges(axes: list[dict], pos: list[int]) -> list[dict]:
 
 
 def default_axes(spec: dict) -> list[dict]:
-    """没给扫描范围时：持有只数和调仓间隔，当前值上下各一档（×2/3、×3/2），最多 3 × 3 = 9 组。"""
+    """没给扫描范围时：持有只数和调仓间隔，当前值上下各一档（×2/3、×3/2），最多 3 × 3 = 9 组。
+    Python 代码直接给目标仓位（weights）时这两项不起作用，改扫代码里头两个正数参数；一个都没有就不扫（邻近参数没跑）。"""
     def around(v: int, lo: int, hi: int) -> list[int]:
         return sorted({min(hi, max(lo, int(round(v * f)))) for f in (2 / 3, 1.0, 1.5)})
+    sig = spec["signal"]
+    if sig.get("entry") == "weights":
+        out = []
+        for k, v in sig.get("params", {}).items():
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+                continue
+            vals = around(v, 1, 10 ** 9) if isinstance(v, int) else sorted({round(v * f, 10) for f in (2 / 3, 1.0, 1.5)})
+            out.append({"name": f"params.{k}", "values": vals})
+            if len(out) == 2:
+                break
+        return out
     return [{"name": "hold", "values": around(spec["hold"], 1, 200)},
             {"name": "rebalance", "values": around(spec["rebalance"], 1, 250)}]
 
@@ -229,7 +241,7 @@ def robust_spec(body: dict) -> dict:
     raw_axes = [{"name": a["name"], "values": a["values"]} for a in axes]
     return {"base": base, "spec": spec, "axes": axes, "given_axes": given, "pos": pos,
             "train_days": train, "test_days": test,
-            "sweep": sweep_mod.sweep_spec({"base": base, "axes": raw_axes}),
+            "sweep": sweep_mod.sweep_spec({"base": base, "axes": raw_axes}) if raw_axes else None,
             "walk": sweep_mod.sweep_spec({"base": base, "axes": raw_axes, "train_days": train, "test_days": test}, walk=True)}
 
 
@@ -285,10 +297,13 @@ def run(panel, rs: dict, compute, *, tries_of, record, heldout: dict | None = No
 
     # 3、4 邻近参数、不在边上
     step(1, "扫描邻近参数")
-    sweep_out = sweep_mod.run_sweep(panel, rs["sweep"], compute_cached, None, record)
-    near = neighbours(sweep_out, rs["pos"])
+    sweep_out = sweep_mod.run_sweep(panel, rs["sweep"], compute_cached, None, record) if rs["sweep"] else None
+    near = neighbours(sweep_out, rs["pos"]) if sweep_out else {"total": 0, "ran": 0, "mean": None}
     beyond = edges(rs["axes"], rs["pos"]) if rs["given_axes"] else []
-    if not positive:
+    if sweep_out is None:
+        rows.append(row("neighbours", None, "notrun",
+                        detail="没有能扫的参数：weights() 直接给目标仓位，持有只数、调仓间隔不起作用，代码的参数里也没有正数"))
+    elif not positive:
         rows.append(row("neighbours", None, "notrun", detail=f"这组的夏普 {_f(sharpe)} 不大于 0，比例没有意义"))
     elif near["mean"] is None:
         rows.append(row("neighbours", None, "notrun", detail="周围的格子都没跑出来"))

@@ -149,6 +149,28 @@ def test_score_table_backtest(qenv):
     assert part.result["equity"]["dates"][0] >= day_str(table.index[300])
 
 
+CODE = '''def score(bars, params):
+    return -bars.close.pct_change(params["n"], fill_method=None)
+'''
+
+
+def test_python_code_from_the_notebook(qenv):
+    """规格里的 Python 代码在内核这个进程里跑（pycode.LocalRuntime），照样查偷看未来、出错指到行、记成笔记本的运行。"""
+    pool, _ = qenv
+    rv = q.backtest(pool=pool, code=CODE, params={"n": 20}, hold=3, rebalance=10)
+    ref = q.backtest(pool=pool, formula=REVERSAL["formula"], params=REVERSAL["params"], hold=3, rebalance=10)
+    assert rv.result["summary"]["strategy"]["sharpe"] == pytest.approx(ref.result["summary"]["strategy"]["sharpe"], abs=1e-9)
+    assert rv.result["lookahead"]["ok"] and rv.place == "notebook"
+    row = q._r().runs.get(rv.id, with_result=False)
+    assert row["code"] == CODE and row["title"] == "笔记本：Python 代码 score()（打分），持有 3 只"
+    fac = q.factor(code=CODE, pool=pool, params={"n": 20})
+    assert fac.kind == "factor" and fac.result["lookahead"]["ok"]
+    peek = q.factor(code="def score(bars, params):\n    return bars.close.shift(-1)\n", pool=pool)
+    assert peek.result["lookahead"]["ok"] is False and peek.notes[0].startswith("Python 代码没过偷看未来的检查")
+    with pytest.raises(ResearchError, match="第 2 行出错：ZeroDivisionError"):
+        q.factor(code="def score(bars, params):\n    return 1 / 0\n", pool=pool)
+
+
 def test_validate_is_logged_like_the_page(qenv):
     pool, start = qenv
     spec = {"pool": pool, "signal": dict(REVERSAL), "hold": 3, "rebalance": 10}

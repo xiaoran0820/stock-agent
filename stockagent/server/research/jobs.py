@@ -38,6 +38,7 @@ class Job:
         self.created_at, self.started_at, self.finished_at = now_iso(), None, None
         self.result: Any = None
         self.error = ""
+        self.error_detail: dict | None = None       # Python 代码出错时：行号、那一行、调用栈（pycode.CodeError）
         self._t0 = time.monotonic()
         self._lock = threading.Lock()
         self._cancel = threading.Event()
@@ -78,6 +79,8 @@ class Job:
                    "done": self.done, "total": self.total, "stage": self.stage, "message": self.message,
                    "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
                    "elapsed_s": round(time.monotonic() - self._t0, 1), "error": self.error, "params": self.params}
+            if self.error_detail:
+                out["error_detail"] = self.error_detail
         if with_result:
             res = self.result
             if isinstance(res, dict):                 # "_" 开头的是整张大表，只给导出用，不随结果发给页面
@@ -127,6 +130,7 @@ class JobRunner:
         except ResearchError as exc:
             with job._lock:
                 job.state, job.error = "failed", str(exc)
+                job.error_detail = getattr(exc, "detail", None)
         except Exception as exc:                                     # noqa: BLE001 —— 任务出错只记在任务上，不拖垮服务
             log.exception("研究任务 %s（%s）出错", job.id, job.kind)
             with job._lock:

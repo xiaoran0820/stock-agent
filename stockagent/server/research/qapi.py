@@ -48,8 +48,10 @@ def _r():
     global _research
     with _lock:
         if _research is None:
+            from . import pycode
             from .service import Research
-            _research = Research(data_dir())
+            # 规格里的 Python 代码在内核这个进程里跑：内核本来就是跑你代码的地方，不再另起工作进程
+            _research = Research(data_dir(), runtime=pycode.LocalRuntime)
         return _research
 
 
@@ -299,49 +301,42 @@ def _record(kind: str, title: str, out: dict) -> RunView:
 
 
 def evaluate(spec: dict) -> RunView:
-    """因子或模型评估（规格和研究页一样：pool，formula 或 features，horizon、groups……），记成一次运行。"""
+    """因子或模型评估（规格和研究页一样：pool，formula、code 或 features，horizon、groups……），记成一次运行。"""
     from . import specs
     s = specs.signal_spec(dict(spec))
     out = _r().run_signal(None, s)
-    what = s["formula"] if s["kind"] == "factor" else f"{len(s['features'])} 个特征的模型"
-    return _record(s["kind"], f"笔记本：{what[:40]}", out)
+    return _record(s["kind"], f"笔记本：{specs.signal_text(s)[:40]}", out)
 
 
-def factor(formula: str, pool: str, params: dict | None = None, **settings) -> RunView:
-    """因子评估的简写：q.factor("-pct_change(close, 20)", pool="hs300", horizon=5)。"""
-    return evaluate(dict(settings, kind="factor", pool=pool, formula=formula, params=params or {}))
+def factor(formula: str | None = None, pool: str | None = None, params: dict | None = None, *, code: str | None = None,
+           **settings) -> RunView:
+    """因子评估的简写：q.factor("-pct_change(close, 20)", pool="hs300", horizon=5)；
+    Python 代码写的：q.factor(code=源码, pool="hs300", params={"n": 20})（代码里定义 score(bars, params)）。"""
+    body = dict(settings, kind="factor", pool=pool, params=params or {})
+    body.update({"code": code} if code is not None else {"formula": formula})
+    return evaluate(body)
 
 
 TABLE_SOURCE = "notebook-table"        # 打分来自笔记本里给的表：成果库认这个标记，不让它存成策略
 
 
 def _table_score(panel, score):
-    """自己给的打分表（日期 × 股票）对齐到面板：面板以外的日期、股票不要；对不上的格子是 NaN。"""
-    import numpy as np
+    """自己给的打分表（日期 × 股票）对齐到面板：面板以外的日期、股票不要；对不上的格子、无穷大是 NaN。"""
     import pandas as pd
 
+    from . import pycode
     from .common import ResearchError
     if not isinstance(score, pd.DataFrame):
         raise ResearchError("score= 要是日期 × 股票的表（pandas DataFrame）")
-    frame = score.copy()
-    frame.index = pd.DatetimeIndex(pd.to_datetime(frame.index)).as_unit("ns").normalize()
-    frame.columns = [str(c) for c in frame.columns]
-    if frame.index.has_duplicates:
-        raise ResearchError("打分表里有重复的日期")
-    if not set(frame.columns) & set(panel.symbols):
-        raise ResearchError("打分表的列一个都不是这个股票池里的代码（代码要写成 600000.SH 这样）")
-    dates = pd.DatetimeIndex(panel.dates).as_unit("ns")
-    aligned = frame.reindex(index=dates, columns=list(panel.symbols)).to_numpy(dtype=float)
-    if not np.isfinite(aligned).any():
-        raise ResearchError("打分表的日期和这个股票池的交易日对不上")
-    return aligned
+    return pycode.align_frame(panel, score, "打分表")
 
 
 def backtest(spec: dict | None = None, *, pool: str | None = None, formula: str | None = None, params: dict | None = None,
-             score=None, name: str | None = None, **settings) -> RunView:
-    """组合回测，记成这个策略的一次运行（标"笔记本"）。三种写法：
+             score=None, name: str | None = None, code: str | None = None, **settings) -> RunView:
+    """组合回测，记成这个策略的一次运行（标"笔记本"）。四种写法：
         q.backtest({规格})                       规格和研究页一样
         q.backtest(pool="hs300", formula="-pct_change(close, {n})", params={"n": 20}, hold=20, rebalance=20)
+        q.backtest(pool="hs300", code=源码, params={"n": 20}, hold=20)    代码里定义 score() 或 weights()，会查偷看未来
         q.backtest(pool="hs300", score=表, name="我的打分", hold=20)
     表是自己算的打分（日期 × 股票，越大越想持有；某一天的值只能用那天及以前的数据——这一条没法替你查）。
     同一个 name 算同一个策略（"试过几组参数"按它数）；不给 name 就按表的内容区分。"""
@@ -354,19 +349,19 @@ def backtest(spec: dict | None = None, *, pool: str | None = None, formula: str 
     from .common import ResearchError
     from .runs import fingerprint
     r = _r()
+    if spec is None and not pool:
+        raise ResearchError("要给 pool=（股票池）")
+    if spec is None and (formula is not None or code is not None):
+        sig = {"kind": "factor", "params": params or {}}
+        sig.update({"code": code} if code is not None else {"formula": formula})
+        spec = dict(settings, pool=pool, signal=sig)
     if spec is not None:
         s = specs.backtest_spec(dict(spec))
         out = r.run_backtest(None, s)
-        what = s["signal"].get("formula") or f"{len(s['signal'].get('features') or [])} 个特征的模型"
-        return _record("backtest", f"笔记本：{what[:40]}，持有 {s['hold']} 只", out)
-    if not pool:
-        raise ResearchError("要给 pool=（股票池）")
-    if formula is not None:
-        s = specs.backtest_spec(dict(settings, pool=pool, signal={"kind": "factor", "formula": formula, "params": params or {}}))
-        out = r.run_backtest(None, s)
-        return _record("backtest", f"笔记本：{formula[:40]}，持有 {s['hold']} 只", out)
+        how = "weights() 给仓位" if s["signal"].get("entry") == "weights" else f"持有 {s['hold']} 只"
+        return _record("backtest", f"笔记本：{specs.signal_text(s['signal'])[:40]}，{how}", out)
     if score is None:
-        raise ResearchError("要给 formula=（公式）或 score=（自己算的打分表）")
+        raise ResearchError("要给 formula=（公式）、code=（Python 代码）或 score=（自己算的打分表）")
     s = specs.backtest_spec(dict(settings, pool=pool, signal={"kind": "factor", "formula": "close"}))
     panel, notes = r.sample(pool, s["end"])
     table = _table_score(panel, score)

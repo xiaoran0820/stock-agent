@@ -2,36 +2,47 @@
 
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from datetime import date
 from pathlib import Path
 from typing import Callable
+
+import numpy as np
 
 from . import allocation as allocation_mod
 from . import factor as factor_mod
 from . import formula as formula_mod
 from . import model as model_mod
+from . import pycode
 from . import robust as robust_mod
 from . import specs
 from . import strategy as strategy_mod
 from . import sweep as sweep_mod
-from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
+from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, digest, parse_day
 from .db import ResearchDB
 from .holdout import MIN_HOLDOUT_DAYS, Holdouts, cut_before
 from .jobs import Job, JobRunner
-from .library import Library
+from .library import Library, lookahead
 from .runs import Runs, fingerprint
 from .tries import Tries
 from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
 
 
 MIN_INSAMPLE_DAYS = 250        # 设留出期时，它以前至少要留多少个交易日给平时的研究
+CODE_CACHE = 8                 # Python 代码算的打分、偷看未来的检查各留几份（同样的代码、参数、数据不重算）
 
 
 class Research:
     def __init__(self, data_dir: Path, *, fetch: Callable[[str, date], Bars] | None = None,
                  members=None, quotes=None, pause: float | None = None, retry_waits: tuple | None = None,
-                 lanes: dict | None = None) -> None:
+                 lanes: dict | None = None, runtime: Callable | None = None) -> None:
+        """runtime() 给运行环境的服务（app.state.runtime，没有就是 None）：Python 代码写的因子、策略在它的工作进程里跑。"""
         self.root = Path(data_dir) / "research"
+        self.runtime = runtime or (lambda: None)
+        self._code_lock = threading.Lock()
+        self._code_scores: OrderedDict = OrderedDict()
+        self._code_checks: OrderedDict = OrderedDict()
         self.db = ResearchDB(self.root / "research.db")
         kw = {}
         if fetch is not None:
@@ -204,6 +215,7 @@ class Research:
         else:
             head = (f"这个规格在同一段留出期、同样的数据上已经看过（第 {number} 次，{look['at'][:10]}），结果一样，这次没有另记。")
         out["notes"] = [f"留出期 {ho.isoformat()} 起，数据到 {data_end}；留出期以前的数据只当预热。", head] + notes + out["notes"]
+        self._attach_code(out, signal, panel, job, "（检查只用留出期以前的数据）", check_on=inside)
         out["look"] = {"recorded": prev is None, "number": number, "at": look["at"], "purpose": look["purpose"], "summary": summary}
         out["holdout"] = counts
         out["spec"] = spec
@@ -216,14 +228,95 @@ class Research:
         info = formula_mod.check(formula, params or {})
         return dict(info, doc=formula_mod.DOC)
 
-    def signal_scores(self, spec: dict, panel: Panel, job: Job | None = None) -> tuple:
-        """打分表（日期 × 股票）、第一天有打分的位置、模型的训练记录（因子没有，是 None）。"""
+    def signal_scores(self, spec: dict, panel: Panel, job: Job | None = None, *, cancel: Job | None = None) -> tuple:
+        """打分表（日期 × 股票）、第一天有打分的位置、模型的训练记录（因子没有，是 None）。
+        cancel：不报进度、只用来叫停正在跑的 Python 代码的任务（参数扫描、成果库里一次要算好几遍的地方用）。"""
         if spec["kind"] == "factor":
+            if specs.is_code(spec):
+                return self.code_scores(spec, panel, job or cancel, progress=job is not None)[0], 0, None
             if job:
                 job.progress(stage="算公式", message="在算每天每只股票的值")
             return formula_mod.evaluate(panel, spec["formula"], spec["params"]), 0, None
         fit = model_mod.run(panel, spec, job)
         return fit["score"], fit["first"], fit
+
+    # ---- Python 代码写的因子、策略（pycode.py） ----
+    def _code_key(self, sig: dict, panel: Panel) -> str:
+        return digest([sig["code"], sig.get("entry"), sig.get("params"), pycode.data_digest(panel)], 20)
+
+    def _remember(self, store: OrderedDict, key: str, value) -> None:
+        with self._code_lock:
+            store[key] = value
+            store.move_to_end(key)
+            while len(store) > CODE_CACHE:
+                store.popitem(last=False)
+
+    def code_scores(self, sig: dict, panel: Panel, job: Job | None = None, progress: bool = True) -> tuple:
+        """代码算的表（对齐到面板）和这次的输出：(数组, {"stdout", "seconds"})。同样的代码、参数、数据只算一次。"""
+        key = self._code_key(sig, panel)
+        with self._code_lock:
+            hit = self._code_scores.get(key)
+        if hit is None:
+            if job and progress:
+                job.progress(stage="跑 Python 代码", message=f"在运行环境的工作进程里跑 {sig.get('entry', 'score')}()")
+            with pycode.Runner(self.runtime(), "quant.code", job) as runner:
+                hit = runner.compute(sig["code"], sig.get("entry", "score"), sig.get("params") or {}, panel)
+            self._remember(self._code_scores, key, hit)
+        return hit[0].copy(), dict(hit[1])
+
+    def code_check(self, sig: dict, panel: Panel, job: Job | None = None) -> dict:
+        """代码有没有偷看未来：和存成果库时一样，截在 55%、75%、92% 处各重算一遍（每次一个新进程）。"""
+        key = self._code_key(sig, panel)
+        with self._code_lock:
+            hit = self._code_checks.get(key)
+        if hit is not None:
+            return hit
+        score = self.code_scores(sig, panel, job)[0]
+        if job:
+            job.check()
+            job.progress(stage="查偷看未来", message="把数据截在 55%、75%、92% 处各重算一遍")
+        entry, params = sig.get("entry", "score"), sig.get("params") or {}
+        with pycode.Runner(self.runtime(), "quant.lookahead", job) as runner:
+            chk = lookahead(panel, {"score": (score, 0)}, lambda p: {"score": (runner.compute(sig["code"], entry, params, p)[0], 0)})
+        self._remember(self._code_checks, key, chk)
+        return chk
+
+    def _attach_code(self, out: dict, sig: dict, panel: Panel, job: Job | None, more: str = "",
+                     check_on: Panel | None = None) -> None:
+        """用代码的结果都带上偷看未来的检查和代码打印的东西；没过的放在说明的第一条。
+        check_on：检查用的数据（留出期验证时只用留出期以前的）；不给就是 panel。"""
+        if not specs.is_code(sig):
+            return
+        chk = self.code_check(sig, panel if check_on is None else check_on, job)
+        info = self.code_scores(sig, panel, job, progress=False)[1]
+        out["lookahead"] = chk
+        out["code_run"] = {"entry": sig.get("entry"), "stdout": info.get("stdout") or "", "seconds": info.get("seconds")}
+        if chk["ok"]:
+            line = "Python 代码：偷看未来的检查过了——" + chk["text"] + more
+        else:
+            line = "Python 代码没过偷看未来的检查：" + chk["text"] + " 这次的数不能信，也存不进成果库。" + more
+        out["notes"] = [line] + list(out.get("notes") or [])
+
+    def check_code(self, body: dict, run: bool = False) -> dict:
+        """写代码时的检查：先看写法（只解析不执行）；run=True 时在一份合成数据上试跑，并查偷看未来。"""
+        from .synthetic import synthetic_panel
+        code = pycode.check_text(body.get("code"))
+        entries = ("score",) if body.get("use") == "factor" else tuple(pycode.ENTRIES)
+        entry = pycode.entry_of(code, entries)
+        params = pycode.code_params(body.get("params"))
+        out = {"ok": True, "entry": entry, "entry_name": pycode.ENTRIES[entry], "params": params, "ran": False}
+        if not run:
+            return out
+        panel, _ = synthetic_panel(12, date(2019, 1, 1), date(2020, 12, 31), seed=3, market="CN")
+        with pycode.Runner(self.runtime(), "quant.check", timeout=60) as runner:
+            table, info = runner.compute(code, entry, params, panel)
+            if entry == "weights":
+                pycode.target_weights(panel, table, 0, len(panel.dates) - 1)
+            chk = lookahead(panel, {"score": (table, 0)}, lambda p: {"score": (runner.compute(code, entry, params, p)[0], 0)})
+        out.update(ran=True, lookahead=chk, stdout=info.get("stdout") or "", filled=float(np.isfinite(table).mean()),
+                   note=f"在一份合成数据上试跑（{len(panel.symbols)} 只、{len(panel.dates)} 个交易日，不是真实行情），"
+                        "只看代码能不能跑通、返回的表对不对、有没有偷看未来。")
+        return out
 
     def run_signal(self, job: Job | None, spec: dict) -> dict:
         """因子或模型的评估：IC、分层、换手、衰减（模型的打分全是样本外的，从第一次训练以后算起）。"""
@@ -241,6 +334,7 @@ class Research:
             result["model"] = model_mod.describe(spec, fit, result["summary"]["ic_mean"])
             notes = notes + fit["notes"]
         result["notes"] = notes + result["notes"]
+        self._attach_code(result, spec, panel, job)
         result["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         result["spec"] = spec
         result["data"] = fingerprint(panel)
@@ -250,7 +344,7 @@ class Research:
         spec = specs.signal_spec(dict(body or {}, kind=kind))
         self.warehouse.panel(spec["pool"])                     # 没下载的话马上报错，不进队列
         if kind == "factor":
-            title, what = "因子评估：" + spec["formula"][:40], spec["formula"]
+            title, what = "因子评估：" + specs.signal_text(spec)[:40], spec.get("code") or spec["formula"]
         else:
             title, what = f"模型评估：{model_mod.KIND_NAMES[spec['model']]}，{len(spec['features'])} 个特征", spec["features"]
         job = self._submit(kind, title, lambda job: self.run_signal(job, spec),
@@ -262,7 +356,10 @@ class Research:
         spec = specs.signal_spec(body)
         panel, _ = self.sample(spec["pool"], spec["end"])
         score, _, _ = self.signal_scores(spec, panel)
-        return factor_mod.snapshot(panel, score, day, spec["horizon"], spec["execution"])
+        out = factor_mod.snapshot(panel, score, day, spec["horizon"], spec["execution"])
+        if specs.is_code(spec):                    # 打分是代码算的：哪一天的名次都要先看它有没有偷看未来
+            out["lookahead"] = self.code_check(spec, panel)
+        return out
 
     # ---- 资产配置 ----
     def run_allocation(self, job: Job | None, spec: dict) -> dict:
@@ -288,6 +385,7 @@ class Research:
         score, first, fit = self.signal_scores(spec["signal"], panel, job)
         out = strategy_mod.run(panel, score, first, spec, fit, job)
         out["notes"] = notes + out["notes"]
+        self._attach_code(out, spec["signal"], panel, job)
         skey = specs.strategy_key(spec)
         self.tries.record(skey, specs.try_key(spec), out["summary"]["strategy"]["sharpe"])
         out["tries"] = self.tries.count(skey)
@@ -299,8 +397,7 @@ class Research:
     def start_backtest(self, body: dict) -> dict:
         spec = specs.backtest_spec(body or {})
         self.warehouse.panel(spec["pool"])
-        sig = spec["signal"]
-        what = sig["formula"] if sig["kind"] == "factor" else f"{len(sig['features'])} 个特征的模型"
+        what = specs.signal_text(spec["signal"])
         job = self._submit("backtest", f"组合回测：{what[:40]}，持有 {spec['hold']} 只",
                                lambda job: self.run_backtest(job, spec), params={"pool": spec["pool"]})
         return {"job": job.public()}
@@ -312,7 +409,7 @@ class Research:
     def run_sweep(self, job: Job | None, spec: dict) -> dict:
         base = specs.backtest_spec(spec["base"])
         panel, notes = self.sample(base["pool"], base["end"])
-        compute = lambda signal: self.signal_scores(signal, panel)          # noqa: E731
+        compute = lambda signal: self.signal_scores(signal, panel, cancel=job)          # noqa: E731
         if spec["kind"] == "sweep":
             out = sweep_mod.run_sweep(panel, spec, compute, job, self._record_try)
         else:
@@ -320,6 +417,9 @@ class Research:
             for c in spec["combos"]:                                         # 滚动验证试过的组合也算尝试（没有整段的夏普）
                 self._record_try(c["spec"], None)
         out["notes"] = notes + out["notes"] + list(panel.notes) + [DISCLAIMER, CONCLUSION]
+        varied = any(sweep_mod.PARAM_AXIS.match(a["name"]) for a in spec["axes"])
+        self._attach_code(out, base["signal"], panel, job,
+                          "（只查了底的那组参数；参数不同的各组没逐个查）" if varied else "")
         out["tries"] = self.tries.count(specs.strategy_key(base))
         out["holdout"] = self.holdouts.counts(base["pool"], specs.spec_key(base))
         out["spec"] = {k: v for k, v in spec.items() if k != "combos"}
@@ -353,10 +453,13 @@ class Research:
         spec = rs["spec"]
         panel, notes = self.sample(spec["pool"], spec["end"])
         skey = specs.strategy_key(spec)
-        out = robust_mod.run(panel, rs, lambda signal: self.signal_scores(signal, panel),
+        out = robust_mod.run(panel, rs, lambda signal: self.signal_scores(signal, panel, cancel=job),
                              tries_of=lambda: (self.tries.count(skey), self.tries.sharpes(skey)),
                              record=self._record_try, heldout=self.last_look(spec), job=job)
         out["notes"] = notes + out["notes"] + list(panel.notes) + [DISCLAIMER, CONCLUSION]
+        varied = any(sweep_mod.PARAM_AXIS.match(a["name"]) for a in rs["axes"])
+        self._attach_code(out, spec["signal"], panel, job,
+                          "（只查了这组参数；扫描里参数不同的各组没逐个查）" if varied else "")
         out["tries"] = self.tries.count(skey)
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
@@ -366,8 +469,9 @@ class Research:
     def start_robust(self, body: dict) -> dict:
         rs = robust_mod.robust_spec(body or {})
         self.warehouse.panel(rs["spec"]["pool"])
-        cells = len(rs["sweep"]["combos"])
-        job = self._submit("robust", f"稳健性检查：持有 {rs['spec']['hold']} 只，扫描 {cells} 组",
+        cells = len(rs["sweep"]["combos"]) if rs["sweep"] else 0
+        what = f"持有 {rs['spec']['hold']} 只" if rs["spec"]["signal"].get("entry") != "weights" else "weights() 给仓位"
+        job = self._submit("robust", f"稳健性检查：{what}，" + (f"扫描 {cells} 组" if cells else "不扫参数"),
                                lambda job: self.run_robust(job, rs), params={"pool": rs["spec"]["pool"], "cells": cells})
         return {"job": job.public()}
 
@@ -398,6 +502,8 @@ class Research:
             "robust_checks": robust_mod.CHECKS,
             "holdout": {"min_days": MIN_HOLDOUT_DAYS, "min_insample_days": MIN_INSAMPLE_DAYS},
             "robust_shuffles": {"shuffles": robust_mod.SHUFFLES, "seed": robust_mod.SHUFFLE_SEED, "min_trades": robust_mod.MIN_TRADES},
+            "code": {"entries": pycode.ENTRIES, "templates": pycode.TEMPLATES, "max_code": pycode.MAX_CODE,
+                     "timeout": pycode.TIMEOUT, "max_params": pycode.MAX_PARAMS},
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }

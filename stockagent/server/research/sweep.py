@@ -33,6 +33,7 @@ AXES = {
     "signal.horizon": "模型预测之后几天",
 }
 PARAM_AXIS = re.compile(r"^params\.([A-Za-z_][A-Za-z0-9_]{0,30})$")
+UNUSED_BY_WEIGHTS = {"hold", "keep", "rebalance", "lookback", "max_weight", "risk_aversion"}   # weights() 给仓位时这些不用
 MAX_VALUES = 15
 MAX_CELLS = 100
 MAX_WALK_CELLS = 49
@@ -56,7 +57,7 @@ def parse_axes(raw) -> list[dict]:
             raise ResearchError("每个参数要写成 {name, values}")
         name = ax.get("name")
         if not isinstance(name, str) or not (name in AXES or PARAM_AXIS.match(name)):
-            raise ResearchError("能扫的参数：" + "、".join(AXES) + "，或者 params.名字（公式里的 {名字}）")
+            raise ResearchError("能扫的参数：" + "、".join(AXES) + "，或者 params.名字（公式里的 {名字}，或者代码里的 params[\"名字\"]）")
         vals = ax.get("values")
         if not isinstance(vals, list) or not 1 <= len(vals) <= MAX_VALUES:
             raise ResearchError(f"{axis_label(name)}要给 1 到 {MAX_VALUES} 个值")
@@ -108,8 +109,18 @@ def sweep_spec(body: dict, walk: bool = False) -> dict:
     base = body.get("base")
     if not isinstance(base, dict):
         raise ResearchError("要给一个回测规格当底（base）")
-    specs.backtest_spec(base)                                  # 底本身要合法
+    sig = specs.backtest_spec(base)["signal"]                  # 底本身要合法
     axes = parse_axes(body.get("axes"))
+    if specs.is_code(sig):
+        for a in axes:
+            m = PARAM_AXIS.match(a["name"])
+            if m:
+                if m.group(1) not in sig["params"]:              # 代码不认的名字：每一格都一样，扫了白扫
+                    raise ResearchError(f"代码的参数里没有 {m.group(1)}：先在参数里给它一个值（代码里用 params[\"{m.group(1)}\"] 读）")
+                a["label"] = f"参数 {m.group(1)}"
+        unused = [a["label"] for a in axes if a["name"] in UNUSED_BY_WEIGHTS]
+        if sig.get("entry") == "weights" and unused:
+            raise ResearchError("weights() 直接给目标仓位，" + "、".join(unused) + " 不起作用，扫它没有意义；扫代码的参数（params.名字）")
     if not walk and not axes:
         raise ResearchError("扫描至少要有一个参数")
     cells = int(np.prod([len(a["values"]) for a in axes])) if axes else 1

@@ -230,7 +230,7 @@ class Library:
         signal = spec["signal"] if kind == "strategy" else spec
 
         def values_of(p, with_fit: bool = False):
-            score, first, fit = self.r.signal_scores(signal, p)
+            score, first, fit = self.r.signal_scores(signal, p, cancel=job)
             arrays = {"score": (score, 0)}
             if kind == "strategy":
                 days, decisions, _ = strategy_mod.plan(p, score, first, spec)

@@ -11,7 +11,7 @@ import numpy as np
 
 from . import factor as factor_mod
 from . import model as model_mod
-from . import portfolio, report
+from . import portfolio, pycode, report, specs
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, num, nums
 from .formula import MIN_NAMES
 
@@ -34,6 +34,11 @@ def plan(panel, score: np.ndarray, first: int, spec: dict, i_from: int | None = 
     hi = t_len - 2 if spec["execution"] == "next_open" else t_len - 1
     if i_to is not None:
         hi = min(hi, i_to)
+    if spec["signal"].get("entry") == "weights":          # Python 代码直接给了目标仓位：有值的行就是调仓日
+        days, decisions = pycode.target_weights(panel, score, lo, hi)
+        if len(days) < 2:
+            raise ResearchError("weights() 给的调仓日（有值的行）在区间里不到 2 个")
+        return days, decisions, ["目标仓位是 Python 代码的 weights() 直接给的：持有只数、留下的名次、调仓间隔、权重办法这几项不用。"]
     days = portfolio.schedule(score, lo, hi, spec["rebalance"], MIN_NAMES)
     if len(days) < 2:
         raise ResearchError("能调仓的日子不到 2 次：区间太短，或者打分要的数据太长")
@@ -123,7 +128,10 @@ def run(panel, score: np.ndarray, first: int, spec: dict, fit: dict | None = Non
 
 def settings(panel, spec: dict, days: list[int], fees) -> dict:
     sig = spec["signal"]
-    if sig["kind"] == "factor":
+    if sig.get("code"):
+        signal = {"kind": "code", "text": specs.signal_text(sig), "params": sig["params"], "code": sig["code"],
+                  "entry": sig.get("entry")}
+    elif sig["kind"] == "factor":
         signal = {"kind": "factor", "text": sig["formula"], "params": sig["params"]}
     else:
         signal = {"kind": "model", "text": f"{model_mod.KIND_NAMES[sig['model']]}：" + "；".join(sig["features"]),
