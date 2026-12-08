@@ -10,6 +10,9 @@ __pycache__/
 packaging/ios/build/
 packaging/ios/logs/
 packaging/ios/wheels/*.whl
+# 照 requirements-compat.txt 在本机装 jiter-shim（pip install ./packaging/ios/jiter-shim）时留在源码目录里的编译产物
+/packaging/ios/jiter-shim/build/
+*.egg-info/
 packaging/desktop/ChineseSimplified.isl
 # iPhone 版（Swift）：SwiftPM 的编译目录、Xcode 的个人设置和编译目录
 ios/KanpanCore/.build/
