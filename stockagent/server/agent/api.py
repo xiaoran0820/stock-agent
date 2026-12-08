@@ -18,6 +18,7 @@ from .approvals import ApprovalError
 from .changes import ChangeError
 from .convs import THINKING, ConvError
 from .hooks import AgentHooks
+from .notify import NotifyError
 from .service import CODE_NOTE, PLAN_GO, AgentService
 from .usage import CURRENCIES, UsageError
 
@@ -80,6 +81,13 @@ class RefBody(BaseModel):
     kind: str = Field(max_length=20)
     id: str = Field(max_length=40)
     label: str = Field(default="", max_length=80)
+
+
+class ChannelBody(BaseModel):
+    kind: str = Field(default="", max_length=20)
+    name: str | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+    values: dict | None = None          # 各项的值：没给 / null = 不改，"" = 清空（只收字符串和数字）
 
 
 class SendBody(BaseModel):
@@ -298,6 +306,55 @@ def register(deps) -> dict:
         if not service.usage.delete_price(provider, model):
             raise HTTPException(404, "没有这个价格")
         return {"ok": True}
+
+    # ---------------------------------------------------------- 第 9 项：通知渠道 ----
+    def _values(body: ChannelBody) -> dict:
+        values = body.values or {}
+        if len(values) > 10 or any(len(str(k)) > 40 or len(str(v or "")) > 600 for k, v in values.items()):
+            raise HTTPException(400, "填的内容太长")
+        if any(v is not None and not isinstance(v, (str, int)) or isinstance(v, bool) for v in values.values()):
+            raise HTTPException(400, "每一项都填文字")
+        return {str(k): (None if v is None else str(v)) for k, v in values.items()}
+
+    @app.get("/api/agent/notify/kinds")
+    def agent_notify_kinds():
+        return {"kinds": service.notify.kinds()}
+
+    @app.get("/api/agent/notify/channels")
+    def agent_notify_channels():
+        return {"channels": service.notify.channels()}
+
+    @app.post("/api/agent/notify/channels")
+    def agent_notify_create(body: ChannelBody):
+        try:
+            return service.notify.create(body.kind, body.name, _values(body))
+        except NotifyError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.put("/api/agent/notify/channels/{cid}")
+    def agent_notify_update(cid: str, body: ChannelBody):
+        try:
+            return service.notify.update(cid[:40], name=body.name, enabled=body.enabled, values=_values(body))
+        except NotifyError as exc:
+            raise HTTPException(404 if "没有这个" in str(exc) else 400, str(exc)) from None
+
+    @app.delete("/api/agent/notify/channels/{cid}")
+    def agent_notify_delete(cid: str):
+        if not service.notify.delete(cid[:40]):
+            raise HTTPException(404, "没有这个通知渠道")
+        return {"ok": True}
+
+    @app.post("/api/agent/notify/channels/{cid}/test")
+    def agent_notify_test(cid: str):
+        """发一条测试通知（在线程池里跑：最多等连接 5 秒、读 10 秒）。发没发成都回 200，看 ok 和 detail。"""
+        try:
+            return service.notify.test(cid[:40])
+        except NotifyError as exc:
+            raise HTTPException(404 if "没有这个" in str(exc) else 400, str(exc)) from None
+
+    @app.get("/api/agent/notify/log")
+    def agent_notify_log(limit: int = Query(100, ge=1, le=500), channel_id: str | None = Query(None, max_length=40)):
+        return {"log": service.notify.log(limit, channel_id)}
 
     @app.get("/api/agent/refs")
     def agent_refs(q: str = Query("", max_length=40), limit: int = Query(12, ge=1, le=30)):

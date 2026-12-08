@@ -265,3 +265,59 @@ MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面）�
 - 2026-12-09 提交第 4、5 项之前：`./run.sh test`（第 4 项写完、第 5 项还没写时跑的）1535 过、1 失败——
   `tests/test_web_assets.py::test_every_module_the_scripts_import_exists`（别的会话还没写完的 `js/chart/view.js` 引了还不存在的
   `./panels.js`）。第 5 项写完后跑了相关的几组：`test_agent_*`、`test_brain_*`、`test_model_list`、`test_aiprofile`、`test_server` 全过。
+
+## 9. 第 9 项：通知渠道（后端；页面待做）
+
+代码在 `stockagent/server/agent/notify.py`，本机模拟的通知服务在 `tests/fake_notify.py`，测试在 `tests/test_agent_notify.py`（29 条）。
+
+- **四家**：Telegram（机器人令牌 + chat_id，接口地址默认 `https://api.telegram.org`）、飞书自定义机器人（webhook 地址，
+  可选签名密钥）、Discord（webhook 地址）、PushPlus（token，接口地址默认 `https://www.pushplus.plus`）。
+- **存哪、给谁看**：agent.db 的 `notify_channels` 表（密钥单独一列 JSON）。接口只回打码的样子：令牌给末四位，webhook 给主机和路径、
+  最后的令牌（Discord 连编号）打码；`secrets_set` 说哪些密钥填过。agent.db 建好后改成只有自己能读写（0600，和 `ai_api.json`
+  一样；WAL 文件 SQLite 照库文件的权限建；Windows 上不起作用）。
+- **改地址要重填密钥**：Telegram / PushPlus 改了接口地址、飞书换了 webhook，其余的密钥没有一起重填的不让改（飞书不用签名的就把签名密钥
+  填空清掉）。和 AI 接口同一条规矩：密钥只发往填它时的那个地址。
+- **怎么发**：只用 https（发往 127.0.0.1 / localhost 的可以 http，给本机的模拟服务用）；不跟随跳转（3xx 直接算失败并说明）；
+  `requests.Session` 的 `trust_env` 关掉——不读 `.netrc` 和环境变量里的凭据（有测试：`.netrc` 里给 127.0.0.1 写了账号，请求里也没有
+  Authorization）——代理另按系统设置取（`requests.utils.get_environ_proxies`），发往本机的不走代理；连接 5 秒、读 10 秒超时；
+  请求体按 UTF-8 原样发（不转义成 `\uXXXX`，飞书 20 KB 的上限按字节算）。
+- **成没成照各家文档判断，失败照实说**：Telegram 看 `ok`，错误给 `error_code` 和 `description`，限流给 `retry_after`；飞书看
+  `code == 0`，常见错误码附一句说明（9499 格式不对、19021 签名或时间差、19022 IP 白名单、19024 关键词、11232 限流）；Discord 204 / 200
+  算成，错误给状态、`code`、`message`、`retry_after`；PushPlus `code == 200` 只说明"请求收下了"（文档这么写），页面和工具结果都这样说，
+  错误码 903 / 905 / 888 / 900 附一句说明。连不上、超时、证书不对各有一句话；**不用 requests 异常自己的文字**（里面带着整个网址，
+  网址里有令牌）；服务商的说明里要是带回了令牌，换成打码的样子（有测试）。
+- **内容**：Telegram 按纯文字发（不解析 Markdown，免得模型写的符号让整条发不出去），4096 字；Discord 2000 字，带
+  `allowed_mentions: {"parse": []}`，消息里的 @everyone、@某人不会真的提醒人；飞书文字消息，整个请求体不超过 20 KB；PushPlus
+  `template: "txt"`，标题 100 字、内容 2 万字。超了截断，末尾写"太长，后面略去；全文 N 字"，结果里也说截断了。Telegram、Discord 文档
+  没写字数按什么数，这里按 UTF-16 的长度算（表情算两个），宁可少放几个字。
+- **限频**：每个渠道每分钟最多 Telegram 20、飞书 60、Discord 20、PushPlus 5 条，超了这一条不发、记一条失败。这些数是这里定的保守值
+  （飞书文档是每分钟 100 条、每秒 5 条；PushPlus 文档是每分钟 5 条、同样的内容每小时 3 条），不是各家的真实上限。
+- **发送记录**：`notify_log`，最多留 500 条：时间、渠道、谁发的（测试 / 助手 / 以后的"Bot：名字""定时任务：名字"）、标题、字数、
+  成没成、说明。渠道列表里带最近一次的结果。
+- **助手的工具**：`notification_channels`（只读，列出名字、编号、类型、开没开）和 `send_notification`（`external`：只收渠道的名字或编号、
+  标题、正文，**没有地址和令牌这类参数**；找不到渠道时告诉模型用户配好的有哪些、渠道只能由用户在设置里加）。按权限档：自动档直接发、
+  只读档先问、计划模式不给；发出去的撤不回，那一轮标"做不到撤销"。工具说明里写了"用户要你提醒、把结果推给他时才用，不要自作主张地发"。
+- **接口**（都在 `/api/agent/notify/` 下）：`GET kinds`（各家要填什么、说明、限频）、`GET|POST channels`、`PUT|DELETE channels/{id}`
+  （`values` 里没给或 null = 不改，"" = 清空）、`POST channels/{id}/test`（发一条测试通知，发没发成都回 200，看 `ok` 和 `detail`）、
+  `GET log?limit=&channel_id=`。
+
+各家接口照官方文档写，12-09 核对（读的页面）：
+
+- Telegram：<https://core.telegram.org/bots/api>（sendMessage：`POST https://api.telegram.org/bot<token>/sendMessage`，`chat_id`、`text`
+  1~4096 字；回 `{"ok": true, "result": …}` 或 `{"ok": false, "error_code", "description"}`）。
+- 飞书：<https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot>（webhook、文字消息的格式、签名算法：`timestamp + "\n" + 密钥`
+  当 HMAC-SHA256 的 key 对空串签名再 base64，`timestamp`、`sign` 放在请求体顶层，和服务器时间差一小时以内；成功 `{"code": 0}`；
+  上面那几个错误码；每分钟 100 条、每秒 5 条；请求体不超过 20 KB）。
+- Discord：<https://docs.discord.com/developers/resources/webhook>（Execute Webhook；`content` 最多 2000 字；`wait` 默认 false 时回 204；
+  `allowed_mentions` 是它的参数，`{"parse": []}` 关掉全部提醒的说法在同一站点的 message 页 Allowed Mentions 一节）。
+  旧地址 `discord.com/developers/docs/…` 现在 301 跳到这里。
+- PushPlus：<https://www.pushplus.plus/doc/guide/api.html>、`doc/guide/code.html`（返回码）、`doc/help/limit.html`（限频）、
+  `doc/help/https.html`（http、https 都支持；这里只用 https）。
+
+没做 / 没验证的：
+
+- **没有连过真实的 Telegram、飞书、Discord、PushPlus**，只对 `tests/fake_notify.py` 验证过（它照上面的文档回成功和出错）。
+  第一次在真实服务上用的时候，各家回的错误说明、限流的样子可能和模拟的不一样。
+- 走系统代理那条路没有测试（测试里只核对了发往本机的不走代理）。
+- 页面（「设置 → 通知」）还没做，等界面会话交接；Bot、定时任务往渠道发是第 6 项。
+- 手工试：`.venv/bin/python -m tests.fake_notify 8792`，照它打印的地址和测试令牌在设置页里填（`--feishu-signed` 要求飞书带签名）。

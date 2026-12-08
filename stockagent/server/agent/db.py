@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -20,6 +21,11 @@ class AgentDB:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
+        if self.path != ":memory:":
+            try:                                # 里面有通知渠道的密钥：只给自己读写（和 ai_api.json 一样）；
+                os.chmod(self.path, 0o600)      # WAL 文件 SQLite 会照库文件的权限建。Windows 上这句基本不起作用
+            except OSError:
+                pass
         with self._lock:
             if self.path != ":memory:":
                 self._db.execute("PRAGMA journal_mode=WAL")

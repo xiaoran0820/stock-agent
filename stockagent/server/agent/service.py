@@ -23,6 +23,7 @@ from .changes import Changes, watchlist_diff, watchlist_handlers
 from .convs import ConvSettings
 from .db import FILE_NAME, AgentDB
 from .inputs import Inputs
+from .notify import Notifier
 from .usage import Usage
 
 log = logging.getLogger(__name__)
@@ -107,6 +108,9 @@ class AgentService:
         self.catalog = Catalog(lambda: self.registry)
         self.inputs = Inputs(self.db, store)
         self.usage = Usage(self.db)
+        self.notify = Notifier(self.db)
+        for entry in self.notify.tools():
+            self.catalog.add_own(entry)
         self.catalog.add_own(self.inputs.tool())
         self.allow_images = lambda: False      # 这一轮会不会走直连接口（能带图），api.register 里换成真的判断
         # 运行环境开没开"允许别的设备使用"（app.state.runtime.gate.allow_remote）；api.register 里接上，没接按没开
