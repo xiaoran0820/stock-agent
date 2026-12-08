@@ -8,8 +8,10 @@ import { ApiError, request } from "../api.js";
 
 const TOKEN_HEADER = "X-Runtime-Token";
 
-/** 行情模块能录分笔的：只有 A 股（港股、美股没有公开的分笔，见 docs/tx-market-notes.md 5.1）。 */
-export const recordable = (symbol) => /\.(SH|SZ|BJ)$/i.test(symbol || "");
+/** 加密货币交易对（币安现货、对 USDT 的，BTCUSDT 这样写）：后端 bars.crypto_symbol 同一个规矩（稳定币再由后端筛）。 */
+export const isCrypto = (symbol) => /^[A-Z0-9]{2,15}USDT$/i.test(symbol || "");
+/** 行情模块能录分笔的：A 股和加密货币（港股、美股没有公开的分笔，见 docs/tx-market-notes.md 5.1）。 */
+export const recordable = (symbol) => /\.(SH|SZ|BJ)$/i.test(symbol || "") || isCrypto(symbol);
 let tokenPromise = null;
 
 function runtimeToken() {

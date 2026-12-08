@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 
 import pandas as pd
 
-from ...data import http
+from ...data import crypto, http
 from ...data import service as ds
 from ...data import tencent
 from ...data.http import DataError
@@ -257,7 +257,7 @@ def scan(req: dict, watchlist: list[dict], store=None, feed: al.Feed | None = No
     rows, errors = [], []
     for s in symbols:
         try:
-            sym = ds.resolve(s)
+            sym = bars_mod.resolve(s)
             fr = feed.frame(sym, period, adjust, None, now, live=False)
             if len(fr.df) < 2:
                 raise ChartError("K 线太少")
@@ -299,8 +299,21 @@ def parse_book(body: str, sym) -> dict:
             "inner": inner * mult if inner is not None else None, "price": num(3), "prev_close": num(4)}
 
 
+CRYPTO_DEPTH = 20                # 加密货币的盘口梯取币安深度的前几档（每次 5 个权重）
+
+
 def orderbook(symbol: str) -> dict:
-    sym = ds.resolve(symbol)
+    sym = bars_mod.resolve(symbol)
+    if sym.market == "CRYPTO":
+        try:
+            got = crypto.depth(sym.code, CRYPTO_DEPTH)
+        except (DataError, ValueError) as exc:
+            raise ChartError(f"币安深度没取到：{exc}") from None
+        rows = lambda side: [{"price": p, "volume": q} for p, q in got[side]]     # noqa: E731
+        return {"symbol": sym.canonical, "levels": CRYPTO_DEPTH, "bids": rows("bids"), "asks": rows("asks"),
+                "outer": None, "inner": None, "outer_pct": None, "price": None, "prev_close": None,
+                "note": f"币安现货的深度快照（前 {CRYPTO_DEPTH} 档，几秒一更新），量的单位是 {sym.base}。",
+                "at": time.time()}
     if sym.market != "CN":
         return {"symbol": sym.canonical, "levels": 0, "bids": [], "asks": [],
                 "note": "港股、美股的买卖盘腾讯的免费行情里没有（港股要付费的十档），这里只有 A 股的五档"}
@@ -319,7 +332,9 @@ def orderbook(symbol: str) -> dict:
 
 def minute_distribution(symbol: str, step: float | None = None) -> dict:
     """今天的分时按价位分布：每分钟的成交量记在那一分钟的价上，比上一分钟涨记"偏买"、跌记"偏卖"（是估的，不是逐笔）。"""
-    sym = ds.resolve(symbol)
+    sym = bars_mod.resolve(symbol)
+    if sym.market == "CRYPTO":
+        return {"symbol": sym.canonical, "rows": [], "note": "加密货币没有分时（换成 1 分钟线看）"}
     data = ds.get_minute(sym)
     pts = data.get("points") or []
     prices = [p.get("price") for p in pts if p.get("price")]

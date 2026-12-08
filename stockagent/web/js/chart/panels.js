@@ -5,7 +5,7 @@
 
 import { symbolSearch } from "../cards.js";
 import { dirClass, emptyState, fill, fmtPrice, h, icon, isNum, openSheet, segmented, tabRow, toast } from "../ui.js";
-import { chartApi, recordable } from "./api.js";
+import { chartApi, isCrypto, recordable } from "./api.js";
 import { alertLines, LINE_KINDS, newId } from "./drawings.js";
 import { fmtQty } from "./layers.js";
 
@@ -1051,6 +1051,7 @@ function marketOf(cell) {
   const sym = cell.spec.symbol || "";
   if (/\.(SH|SZ|BJ)$/i.test(sym)) return "CN";
   if (/\.HK$/i.test(sym)) return "HK";
+  if (isCrypto(sym)) return "CRYPTO";
   return "US";
 }
 
@@ -1109,7 +1110,7 @@ export function orderflowSheet(view, cell) {
       h("p", { class: "ct-hint" }, noHeat ? of.heatmap_cn_hk : of.has_book ? "用行情模块录下来的盘口快照。" : "要行情模块录下来的盘口快照，现在还没有，开了也是空的。")),
     h("section", { class: "ct-sec" }, h("h3", {}, "数据"),
       recordable(s.symbol) && view.app.has("market")
-        ? h("p", { class: "ct-desc" }, "A 股的分笔用行情模块录下来的（看板的数据源页里开始录），录到的那段才有；"
+        ? h("p", { class: "ct-desc" }, `${market === "CRYPTO" ? "币安的归集成交" : "A 股的分笔"}用行情模块录下来的（看板的数据源页里开始录），录到的那段才有；`
           + "别的 K 线按蜡烛画，Delta 按推算。", " ", h("a", { class: "text-btn", href: "#/board/sources", onClick: () => close() }, "去录制"))
         : h("p", { class: "ct-desc" }, of.has_trades ? "逐笔成交：行情模块录下来的那段才有。" : of.no_trades),
       h("label", { class: "check" }, sample, "用示例数据看看样子"),

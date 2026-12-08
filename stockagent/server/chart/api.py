@@ -117,10 +117,10 @@ def _flow_warnings(alert: dict, recorded: of.Recorded) -> list[str]:
     """建好、改好警报时说一声：用到分笔的条件（足迹图、Delta、CVD），这只没在录的话会怎样。不替用户开始录（方案 8.7）。"""
     fp = al.uses(alert, lambda o: o.get("kind") == "footprint")
     flow = al.uses(alert, al.is_flow)
-    if not (fp or flow) or alert.get("market") != "CN":
+    if not (fp or flow) or alert.get("market") not in of.RECORDED_MARKETS:
         return []
     try:
-        got = recorded.get(ds.resolve(alert["symbol"]), "1m", 1, cache=False) or {}      # 现取：可能刚点了开始录
+        got = recorded.get(bars_mod.resolve(alert["symbol"]), "1m", 1, cache=False) or {}      # 现取：可能刚点了开始录
     except ToolUnavailable:
         return [] if fp else ["Delta、CVD：行情模块没起来，拿不到录的分笔，都按更小周期的 K 线推算（触发记录里会写明）。"]
     except ChartError as exc:
@@ -216,7 +216,7 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Re
         return out
 
     def t_drawings(args: dict):
-        canonical = ds.resolve(str(args.get("symbol") or "")).canonical
+        canonical = bars_mod.resolve(str(args.get("symbol") or "")).canonical
         layers = store.all_drawings(canonical)
         return {"symbol": canonical,
                 "layers": {layer: [{"id": d["id"], "kind": d["kind"], "kind_name": KINDS[d["kind"]][0],

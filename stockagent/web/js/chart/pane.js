@@ -14,7 +14,7 @@
 import { zoomControls } from "../cards.js";
 import { alpha, levelLines, tokens, ZOOM } from "../charts.js";
 import { dirClass, fadeIn, fill, fmtBig, fmtPct, fmtPrice, h, icon, isNum } from "../ui.js";
-import { chartApi, hasPython, recordable } from "./api.js";
+import { chartApi, hasPython, isCrypto, recordable } from "./api.js";
 import { colorOf, Drawings } from "./drawings.js";
 import { FP, footprintLayer, heatColumns, heatmapLayer, kagiLayer, Layer, pnfLayer, profileLayer } from "./layers.js";
 
@@ -47,9 +47,11 @@ export function normalizeSpec(s) {
 const MARKET_PERIOD = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, day: 1440 };
 
 /** 回放停在的那根，换成行情模块要的 end（unix 秒，北京时间）。 */
-function untilSeconds(until, period) {
+function untilSeconds(until, period, coin = false) {
   if (!until) return undefined;
-  const iso = period === "day" ? `${until.slice(0, 10)}T15:00:00+08:00` : `${until.replace(" ", "T").slice(0, 16)}:00+08:00`;
+  // 行情模块按结束的时刻给：A 股按北京时间、收盘 15:00；加密货币按 UTC、日线到当天 24 点
+  const zone = coin ? "Z" : "+08:00";
+  const iso = period === "day" ? `${until.slice(0, 10)}T${coin ? "23:59:59" : "15:00:00"}${zone}` : `${until.replace(" ", "T").slice(0, 16)}:00${zone}`;
   const t = Date.parse(iso);
   return Number.isFinite(t) ? Math.floor(t / 1000) : undefined;
 }
@@ -246,7 +248,8 @@ export class ChartCell {
   get bricks() { return BRICKS.has(this.spec.chart_type); }
   get minute() { return MINUTE.has(this.spec.period); }
   layerName() { return this.bricks ? `${this.spec.period}:${this.spec.chart_type}` : this.spec.period; }
-  get digits() { const tick = this.data?.tick || 0.01; return tick < 0.01 ? 3 : 2; }
+  // 小数位跟最小变动价位走：股票 2 位、ETF 3 位，加密货币按币价（XRP 4 位、SHIB 8 位，后端 charttypes.min_tick）
+  get digits() { const tick = this.data?.tick || 0.01; return Math.max(2, Math.min(8, Math.round(-Math.log10(tick)))); }
 
   // ------------------------------------------------------------ 坐标 ----
   /** 日期键（"2024-05-06" 或 "2024-05-06 10:30"）→ 第几根（逻辑下标）。不在这段里的往前后推（画线可能比这段早或晚）。 */
@@ -304,7 +307,7 @@ export class ChartCell {
     const fp = body.chart_type === "footprint";
     const wants = fp || (body.indicators || []).some((x) => x.id === "cvd" || x.id === "delta");
     if (!wants || !p || !recordable(body.symbol) || body.orderflow?.sample || !this.host.app.has("market")) return body;
-    const q = { symbol: body.symbol, period: p, count: Math.min(2000, body.count || 500), end: untilSeconds(body.until, body.period) };
+    const q = { symbol: body.symbol, period: p, count: Math.min(2000, body.count || 500), end: untilSeconds(body.until, body.period, isCrypto(body.symbol)) };
     if (fp) {
       q.levels = "true";
       if (body.footprint?.step) q.step = body.footprint.step;

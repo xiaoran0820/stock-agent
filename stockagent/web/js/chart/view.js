@@ -12,7 +12,7 @@
 
 import { symbolSearch } from "../cards.js";
 import { debounce, edgeFade, fill, fmtPrice, footnotes, h, icon, openMenu, pageHead, toast } from "../ui.js";
-import { chartApi, hasPython, saveBlob } from "./api.js";
+import { chartApi, hasPython, isCrypto, saveBlob } from "./api.js";
 import { alertLines, LINE_KINDS, PALETTE, colorOf } from "./drawings.js";
 import { cicon, layoutIcon } from "./icons.js";
 import * as P from "./panels.js";
@@ -89,11 +89,22 @@ export default class ChartView {
       cicon("bell"), h("span", {}, "警报"), h("span", { class: "ct-count", hidden: true }));
     this.head = pageHead({ title: "图表", status: "按写明的规则画图、算指标、设提醒", actions: [this.alertBtn] });
 
-    this.search = symbolSearch({ placeholder: "换股票：名称、代码或拼音", onPick: (r, input) => {
+    this.search = symbolSearch({ placeholder: "股票名称、代码、拼音或 BTCUSDT", onPick: (r, input) => {
       input.value = "";
       input.blur();
       this.setSymbol(r.symbol, r.name);
     } });
+    // 加密货币交易对（BTCUSDT）在股票搜索里搜不到：回车时直接换过去。挂在外层的捕获阶段，赶在搜索框自己处理回车以前
+    this.search.el.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+      const v = this.search.input.value.trim().toUpperCase();
+      if (!isCrypto(v)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.search.input.value = "";
+      this.search.input.blur();
+      this.setSymbol(v, `${v.slice(0, -4)}/USDT`);
+    }, true);
     this.search.el.classList.add("ct-search");
     this.periodBtn = this.toolButton("range", "日 K", "周期", (e) => this.periodMenu(this.active, e.currentTarget));
     this.typeBtn = this.toolButton("candles", "蜡烛图", "图表类型", (e) => this.typeMenu(e.currentTarget));

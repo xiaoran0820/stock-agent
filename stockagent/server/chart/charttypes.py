@@ -66,7 +66,13 @@ class Projection:
 
 
 def min_tick(kind: str, price: float) -> float:
-    """最小变动价位（取格子大小时取整用）：ETF 和 1 块钱以下的按 0.001，其余 0.01。"""
+    """最小变动价位（取格子大小时取整、页面定小数位数用）：ETF 和 1 块钱以下的按 0.001，其余 0.01。
+    加密货币各个交易对的价位差得很远（BTC 几万、SHIB 十万分之一），按价格留 5 位有效数字，最粗 0.01、最细 1e-8：
+    BTC、ETH、SOL 是 0.01，XRP（2 USDT 上下）是 0.0001，SHIB 是 1e-8，和币安这几个交易对的最小变动价位一样。"""
+    if kind == "crypto":
+        if not price or not math.isfinite(price) or price <= 0:
+            return 0.01
+        return float(min(0.01, max(1e-8, 10.0 ** (math.floor(math.log10(abs(price))) - 4))))
     return 0.001 if kind == "etf" or (price and abs(price) < 1) else 0.01
 
 

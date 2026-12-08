@@ -31,7 +31,7 @@ import pandas as pd
 
 from ...data import service as ds
 from ...data.http import DataError
-from ...markets import MARKET_TZ, SymbolError, day_bar_final
+from ...markets import SymbolError, day_bar_final
 from ..registry import ToolUnavailable
 from . import bars as bars_mod
 from . import formula as fm
@@ -56,6 +56,7 @@ OPERANDS = {"price": "价格", "value": "数值", "drawing": "画的线", "indic
             "change_pct": "涨跌幅（%）", "volume": "成交量", "volume_ratio": "量比", "footprint": "足迹图连续失衡（段数）"}
 LINE_KINDS = {"trendline", "ray", "extended", "hline", "hray", "channel", "rect", "fib"}
 MAX_CONDITIONS = 5
+CRYPTO_GAP = 25           # 加密货币的警报多少秒取一次币安 K 线（每 30 秒查一次，几个警报看同一个交易对时只取一次）
 CHECK_SECONDS = 30
 EVERY_GAP = 60
 DAILY_DAYS = 900          # 定下来的日 K 往前取多少天（指标预热够用）
@@ -173,7 +174,7 @@ def check_alert(raw: dict, formulas: dict | None = None, now: float | None = Non
     if not isinstance(raw, dict):
         raise ChartError("警报要是一个对象")
     try:
-        sym = ds.resolve(str(raw.get("symbol") or ""))
+        sym = bars_mod.resolve(str(raw.get("symbol") or ""))
     except (SymbolError, DataError) as exc:
         raise ChartError(f"股票代码不对：{exc}") from None
     period = bars_mod.check_period(raw.get("period") or "day")
@@ -185,8 +186,8 @@ def check_alert(raw: dict, formulas: dict | None = None, now: float | None = Non
         why = of.footprint_support(sym, period)
         if why:
             raise ChartError(why)
-        if sym.market != "CN":
-            raise ChartError("足迹图的条件只有 A 股能用：分笔由行情模块录在本机，现在只录 A 股")
+        if sym.market not in of.RECORDED_MARKETS:
+            raise ChartError("足迹图的条件只有 A 股和加密货币能用：分笔由行情模块录在本机，只录这两种")
         if trades_ok is False:
             raise ChartError(of.NO_ALERT_TRADES)
     freq = raw.get("frequency") or "once"
@@ -336,7 +337,7 @@ def live_bar(q: dict, market: str, today: date) -> dict | None:
     if not t or not price or not open_:
         return None
     try:
-        day = datetime.fromisoformat(t).astimezone(MARKET_TZ[market]).date()
+        day = datetime.fromisoformat(t).astimezone(bars_mod.tz_of(market)).date()
     except ValueError:
         return None
     if day != today:
@@ -385,7 +386,7 @@ class Feed:
         self._lock = threading.Lock()
 
     def daily(self, sym, adjust: str, now: datetime) -> pd.DataFrame:
-        tz = MARKET_TZ[sym.market]
+        tz = bars_mod.tz_of(sym.market)
         local = now.astimezone(tz)
         stamp = (local.date(), day_bar_final(sym.market, local))
         key = (sym.canonical, adjust)
@@ -415,11 +416,12 @@ class Feed:
         return df
 
     def frame(self, sym, period: str, adjust: str, quote: dict | None, now: datetime, live: bool = True) -> Frame:
-        """live=False：只要定下来的 K 线（K 线收盘时的警报、按条件扫一遍）。"""
-        if bars_mod.is_minute(period):
+        """live=False：只要定下来的 K 线（K 线收盘时的警报、按条件扫一遍）。
+        加密货币：币安 K 线的最后一根就是盘中这根（天天交易，没有批量行情那一步），和分钟线一样 60 秒内取一次。"""
+        if bars_mod.is_minute(period) or sym.market == "CRYPTO":
             return self._minute_frame(sym, period, now, live)
         daily = self.daily(sym, adjust, now)
-        local = now.astimezone(MARKET_TZ[sym.market])
+        local = now.astimezone(bars_mod.tz_of(sym.market))
         extra = live_bar(quote, sym.market, local.date()) if (live and quote) else None
         if extra is not None and len(daily) and daily["date"].iloc[-1].date() >= local.date():
             extra = None                                  # 今天这根已经定下来、在日 K 里了
@@ -438,7 +440,7 @@ class Feed:
         key = (sym.canonical, period)
         with self._lock:
             hit = self._minutes.get(key)
-        if hit is None or time.time() - hit[0] > 60:
+        if hit is None or time.time() - hit[0] > (CRYPTO_GAP if sym.market == "CRYPTO" else 60):
             b = bars_mod.load(sym, period, count=bars_mod.MAX_COUNT[period], now=now, with_name=False)
             hit = (time.time(), b)
             with self._lock:
@@ -674,9 +676,9 @@ class AlertEngine:
         if not todo:
             self.last_run = {"at": wall, "alerts": 0}
             return []
-        symbols = sorted({a["symbol"] for a in todo})
+        symbols = sorted({a["symbol"] for a in todo if bars_mod.crypto_symbol(a["symbol"]) is None})
         try:
-            quotes = {q["symbol"]: q for q in ds.get_quotes(symbols) if not q.get("error")}
+            quotes = {q["symbol"]: q for q in ds.get_quotes(symbols) if not q.get("error")} if symbols else {}
         except DataError as exc:
             self.last_run = {"at": wall, "alerts": len(todo), "error": f"行情没取到：{exc}"}
             return []
@@ -701,7 +703,7 @@ class AlertEngine:
         return fired
 
     def _one(self, a: dict, quote: dict | None, now: datetime, wall: float) -> dict | None:
-        sym = ds.resolve(a["symbol"])
+        sym = bars_mod.resolve(a["symbol"])
         state = dict(a.get("state") or {})
         state.pop("error", None)
         freq = a["frequency"]

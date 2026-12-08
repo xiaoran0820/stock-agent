@@ -30,7 +30,7 @@ import math
 import threading
 import time
 import zlib
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 import numpy as np
@@ -41,6 +41,7 @@ from ...data.http import DataError
 from ...markets import SymbolError
 from ..registry import ToolUnavailable
 from . import bars as bars_mod
+from . import charttypes as ct
 from .library import ChartError
 
 FOOTPRINT_PERIODS = ("day", "1m", "5m", "15m", "30m", "60m")
@@ -75,6 +76,9 @@ def footprint_support(sym, period: str) -> str | None:
     if period not in FOOTPRINT_PERIODS:
         return "足迹图只有日线和分钟线（周线、月线一根里的成交太多，Talyx 也只到日线）。"
     return None
+
+
+RECORDED_MARKETS = ("CN", "CRYPTO")     # 行情模块录分笔的市场（A 股、对 USDT 的加密货币交易对）
 
 
 def heatmap_support(sym) -> str | None:
@@ -261,6 +265,8 @@ def book_provider():
 
 
 def _tick_of(sym, price: float) -> float:
+    if sym.market == "CRYPTO":
+        return ct.min_tick("crypto", price)
     if sym.market == "CN":
         return 0.001 if sym.kind in ("etf", "fund") else 0.01
     return 0.01 if price >= 1 else 0.0001
@@ -305,7 +311,9 @@ RELAY_MAX_BARS = 2000             # 行情模块一次最多给这么多根
 RELAY_MAX_LEVELS = 200_000        # 页面带来的价位加起来最多这么多行（太细时请把步长调大）
 RECORDED_NOTE = ("主动买 = 腾讯分笔标的外盘，主动卖 = 内盘（每 3 秒左右一笔，不是逐笔委托），由行情模块录在本机；"
                  "分不出买卖的中性盘算进成交量和 POC，不算 Delta。")
-NOT_RECORDED = ("行情模块还没录到这只股票这一段的分笔（在「看板 → 数据源 → 订单流录制」里开始录，录到以后才有；"
+RECORDED_NOTE_CRYPTO = ("主动买 / 主动卖按币安的归集成交分（买方是挂单方的那笔算主动卖），由行情模块录在本机；"
+                        "量的单位是基础币（比如 BTC）。")
+NOT_RECORDED = ("行情模块还没录到这一段的分笔（在「看板 → 数据源 → 订单流录制」里开始录，录到以后才有；"
                 "软件没开着的交易日补不回来），按普通蜡烛画。")
 NOT_RECORDING = ("没有录到 {sym} 的分笔：在「看板 → 数据源 → 订单流录制」里开始录以后，足迹图的条件才算得出来"
                  "（建警报不会替你开始录）。")
@@ -331,9 +339,11 @@ def from_market(got, sym, period: str) -> dict | None:
     分钟线直接对上这里的日期键，日线取日期。"""
     if not isinstance(got, dict) or not isinstance(got.get("bars"), list):
         raise ChartError("订单流数据的格式不对")
-    if (got.get("market") != "CN" or str(got.get("symbol") or "").upper() != sym.canonical.upper()
+    if (sym.market not in RECORDED_MARKETS or got.get("market") != sym.market
+            or str(got.get("symbol") or "").upper() != sym.canonical.upper()
             or MARKET_PERIOD.get(period) is None or got.get("period") != MARKET_PERIOD[period]):
         return None
+    coin = sym.market == "CRYPTO"
     rows = got["bars"]
     if len(rows) > RELAY_MAX_BARS:
         raise ChartError(f"订单流数据太长：最多 {RELAY_MAX_BARS} 根")
@@ -344,10 +354,18 @@ def from_market(got, sym, period: str) -> dict | None:
     for b in rows:
         if not isinstance(b, dict):
             raise ChartError("订单流数据的格式不对")
-        end = str(b.get("end") or "")
-        key = end[:10] if period == "day" else end[:16]
-        if len(key) < 10:
-            continue
+        if coin:
+            # 加密货币按 UTC 对齐：日线取开始那天（open_time），分钟线取结束的时刻（ts），和图表这边的日期键一样
+            try:
+                key = (datetime.fromtimestamp(int(b["open_time"]) / 1000, timezone.utc).strftime("%Y-%m-%d")
+                       if period == "day" else datetime.fromtimestamp(int(b["ts"]), timezone.utc).strftime("%Y-%m-%d %H:%M"))
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                continue
+        else:
+            end = str(b.get("end") or "")
+            key = end[:10] if period == "day" else end[:16]
+            if len(key) < 10:
+                continue
         levels = b.get("levels") or []
         if not isinstance(levels, list):
             raise ChartError("订单流数据的格式不对")
@@ -363,8 +381,9 @@ def from_market(got, sym, period: str) -> dict | None:
         out[key] = {"date": key, "buy": _num(b.get("buy") or 0, "主动买量"), "sell": _num(b.get("sell") or 0, "主动卖量"),
                     "neutral": _num(b.get("neutral") or 0, "中性量"), "levels": lv,
                     "coverage": "full" if b.get("coverage") == "full" else "partial"}
-    res = {"step": step, "side_kind": "bid_ask", "source": str(got.get("source") or "腾讯分笔")[:60],
-           "note": RECORDED_NOTE, "sample": False, "recorded": True, "bars": out,
+    res = {"step": step, "side_kind": "aggressor" if coin else "bid_ask",
+           "source": str(got.get("source") or ("币安归集成交" if coin else "腾讯分笔"))[:60],
+           "note": RECORDED_NOTE_CRYPTO if coin else RECORDED_NOTE, "sample": False, "recorded": True, "bars": out,
            "recording": got.get("recording") if got.get("recording") in ("running", "stopped") else None}
     if not out:
         res["reason"] = NOT_RECORDED
@@ -376,7 +395,7 @@ def load_trades(sym, period: str, df: pd.DataFrame, sample: bool = False, record
     recorded：页面带来的行情模块的分笔（见 from_market）。"""
     if sample:
         return sample_trades(sym, period, df)
-    if recorded is not None and sym.market == "CN":
+    if recorded is not None and sym.market in RECORDED_MARKETS:
         got = from_market(recorded, sym, period)
         if got is not None:
             return got
@@ -428,7 +447,7 @@ class Recorded:
         """load_trades 格式的分笔；不是 A 股、周期不对时 None。工具调不了抛 ToolUnavailable，调用的一方自己决定
         怎么退；行情模块自己报的错（比如这个代码录不了）返回 {"error", "bars": {}}。cache=False：不用 TTL 秒内取过的。"""
         p = MARKET_PERIOD.get(period)
-        if sym.market != "CN" or p is None:
+        if sym.market not in RECORDED_MARKETS or p is None:
             return None
         reg = self._registry()
         if reg is None:

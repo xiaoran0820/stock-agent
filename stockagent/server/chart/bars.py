@@ -5,16 +5,22 @@
   周线、月线是还没走完的这一周 / 这个月（后面还有交易日，或者今天这根还没定下来）。不识别节假日。
 - 为了让指标在显示的第一根上就算好，会多取 `warmup` 根放在前面，`shown_from` 标出显示从哪一根开始。
 - 回放（`until`）：只要这一天及以前的、已经定下来的 K 线。
+- 加密货币（对 USDT 的交易对，`BTCUSDT` 这样写；2026-12-09）：数据层只认股票，交易对由这里认（`resolve`），K 线取
+  数据层的币安现货行情（`data/crypto.py`，行情模块的文件，不要密钥）。按 UTC 划分（日线从 0 点到 0 点，和币安一样），
+  分钟线记结束的时刻（和 A 股分钟 K 线一个记法）；最后一根没走完就是"还没定下来"；不复权；币安一次最多给 1000 根，
+  所以只有最近 1000 根（周线、月线由最近 1000 天的日线合成）。Talyx 是从加密货币起家的，图表的这些功能它都认交易对。
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
 
+from ...data import crypto
 from ...data import service as ds
 from ...data.http import DataError
 from ...markets import MARKET_TZ, Symbol, day_bar_final
@@ -26,6 +32,57 @@ PERIOD_NAMES = {"day": "日线", "week": "周线", "month": "月线", **{k: f"{v
 DEFAULT_COUNT = {"day": 500, "week": 260, "month": 120, **{k: 320 for k in MINUTES}}
 MAX_COUNT = {"day": 4000, "week": 1000, "month": 400, **{k: 2000 for k in MINUTES}}
 _DAYS_PER_BAR = {"day": 1.5, "week": 7.3, "month": 31.0}
+
+
+CRYPTO_INTERVAL = {"day": "1d", "week": "1d", "month": "1d", "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
+                   "60m": "1h"}
+CRYPTO_MAX = 1000                       # 币安 K 线一次最多给这么多根
+CRYPTO_NOTE = "币安现货，USDT 计价；K 线按 UTC 划分（日线从 0 点到 0 点）；只有最近 1000 根"
+_CRYPTO_RE = re.compile(r"[A-Z0-9]{2,15}USDT")
+
+
+@dataclass(frozen=True)
+class CryptoSymbol:
+    """加密货币交易对（币安现货、对 USDT）。用法和 markets.Symbol 一样：canonical、market、kind。"""
+    code: str                           # BTCUSDT
+    exchange: str = "CRYPTO"
+
+    @property
+    def market(self) -> str:
+        return "CRYPTO"
+
+    @property
+    def canonical(self) -> str:
+        return self.code
+
+    @property
+    def kind(self) -> str:
+        return "crypto"
+
+    @property
+    def base(self) -> str:
+        return self.code[:-4]
+
+
+def crypto_symbol(text) -> CryptoSymbol | None:
+    """BTCUSDT 这样的交易对 -> CryptoSymbol；稳定币、杠杆代币、不是对 USDT 的返回 None（同 data/crypto.py 的规矩）。"""
+    if isinstance(text, CryptoSymbol):
+        return text
+    s = str(text or "").strip().upper()
+    return CryptoSymbol(s) if _CRYPTO_RE.fullmatch(s) and crypto.base_asset(s) else None
+
+
+def resolve(text):
+    """代码 -> Symbol；加密货币交易对 -> CryptoSymbol。图表里认代码都走这里（数据层的 ds.resolve 只认股票）。"""
+    if isinstance(text, (Symbol, CryptoSymbol)):
+        return text
+    c = crypto_symbol(text)
+    return c if c is not None else ds.resolve(text)
+
+
+def tz_of(market: str):
+    """这个市场的钟点：加密货币按 UTC（和币安的 K 线一样）。"""
+    return timezone.utc if market == "CRYPTO" else MARKET_TZ[market]
 
 
 def is_minute(period: str) -> bool:
@@ -76,12 +133,15 @@ def _period_key(d: date, period: str) -> int:
 
 
 def period_forming(last: date, period: str, market: str, now: datetime | None = None) -> bool:
-    """周线、月线的最后一根是不是还没走完：和今天在同一周（月），并且今天这根还没定下来、或者这一周（月）后面还有工作日。"""
-    tz = MARKET_TZ[market]
+    """周线、月线的最后一根是不是还没走完：和今天在同一周（月），并且今天这根还没定下来、或者这一周（月）后面还有工作日。
+    加密货币天天交易：和今天（UTC）在同一周（月）就是还没走完。"""
+    tz = tz_of(market)
     local = (now or datetime.now(tz)).astimezone(tz)
     today = local.date()
     if _period_key(last, period) != _period_key(today, period):
         return False
+    if market == "CRYPTO":
+        return True
     if local.weekday() < 5 and not day_bar_final(market, local):
         return True
     nxt = today + timedelta(days=1)
@@ -100,7 +160,9 @@ def resample(df: pd.DataFrame, period: str) -> pd.DataFrame:
     return out[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
 
 
-def name_of(sym: Symbol) -> str:
+def name_of(sym) -> str:
+    if sym.market == "CRYPTO":
+        return f"{sym.base}/USDT"
     try:
         return ds.get_quote(sym).get("name") or sym.canonical
     except DataError:
@@ -116,6 +178,9 @@ def load(symbol: str | Symbol, period: str = "day", count: int | None = None, ad
     if not 10 <= count <= MAX_COUNT[period]:
         raise ChartError(f"{PERIOD_NAMES[period]}一次最多 {MAX_COUNT[period]} 根、最少 10 根")
     warmup = max(0, min(int(warmup), 1500))
+    coin = crypto_symbol(symbol) if isinstance(symbol, (str, CryptoSymbol)) else None
+    if coin is not None:
+        return _load_crypto(coin, period, count, warmup, until, now, with_name)
     if is_minute(period):
         return _load_minutes(symbol, period, count, adjust, warmup, until, now, with_name)
     cut = None
@@ -237,6 +302,65 @@ def _load_minutes(symbol, period: str, count: int, adjust: str, warmup: int, unt
         note += "；开高低是近似的"
     return Bars(sym, name_of(sym) if with_name else sym.canonical, period, "none", df, shown_from, forming,
                 "raw", note, [], total, next_date, left)
+
+
+def _load_crypto(sym: CryptoSymbol, period: str, count: int, warmup: int, until: str | None,
+                 now: datetime | None, with_name: bool) -> Bars:
+    """加密货币的 K 线（币安现货，见文件开头）。周线、月线由日线合成，日期取这一段最后一天（同股票）。"""
+    per = {"week": 7, "month": 31}.get(period, 1)
+    try:
+        rows = crypto.klines(sym.code, CRYPTO_INTERVAL[period], min(CRYPTO_MAX, (count + warmup) * per + per))
+    except (DataError, ValueError) as exc:
+        raise ChartError(f"{sym.code} 的 K 线没取到：{exc}") from None
+    if not rows:
+        raise ChartError(f"{sym.code} 没有 K 线")
+    utc_now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_ms = int(utc_now.timestamp() * 1000)
+    if is_minute(period):
+        dates = pd.to_datetime([r[6] + 1 for r in rows], unit="ms").floor("min")     # 结束的时刻
+    else:
+        dates = pd.to_datetime([r[0] for r in rows], unit="ms").normalize()        # 开始那天（UTC）
+    df = pd.DataFrame({"date": dates, "open": [r[1] for r in rows], "high": [r[2] for r in rows],
+                       "low": [r[3] for r in rows], "close": [r[4] for r in rows], "volume": [r[5] for r in rows]})
+    forming = rows[-1][6] >= now_ms
+    full = df
+    if until:
+        cut = pd.Timestamp(_parse_until(until)) if is_minute(period) else pd.Timestamp(_cut_day(until))
+        if len(df) and cut < df["date"].iloc[0]:
+            raise ChartError("回放的这一天太早了：加密货币只有最近 1000 根")
+        df = df[df["date"] <= cut]
+        if forming and len(df) == len(full):
+            df = df.iloc[:-1]                                          # 回放只用走完的
+        df = df.reset_index(drop=True)
+    if period in ("week", "month"):
+        df = resample(df, period)
+        full = resample(full, period)
+        if until and len(df) and period_forming(df["date"].iloc[-1].date(), period, "CRYPTO", utc_now):
+            df = df.iloc[:-1].reset_index(drop=True)                   # 回放时还没走完的这一周（月）不要
+        if not until:
+            forming = bool(len(df)) and period_forming(df["date"].iloc[-1].date(), period, "CRYPTO", utc_now)
+    if not len(df):
+        raise ChartError("这一天以前没有 K 线" if until else f"{sym.code} 没有 K 线")
+    total, next_date, left = len(full), None, 0
+    if until:
+        later = full[full["date"] > df["date"].iloc[-1]]
+        if forming and len(later):
+            later = later.iloc[:-1]                                    # 还没走完的那根不算
+        if len(later):
+            next_date = later["date"].iloc[0].strftime("%Y-%m-%d %H:%M" if is_minute(period) else "%Y-%m-%d")
+        left = len(later)
+        forming = False
+    keep = min(len(df), count + warmup)
+    df = df.iloc[len(df) - keep:].reset_index(drop=True)
+    return Bars(sym, name_of(sym) if with_name else sym.canonical, period, "none", df, max(0, len(df) - count),
+                forming, "raw", CRYPTO_NOTE, [], total, next_date, left)
+
+
+def _cut_day(until: str) -> date:
+    try:
+        return date.fromisoformat(str(until)[:10])
+    except ValueError:
+        raise ChartError("回放的日期要写成 2024-05-06 这样") from None
 
 
 def frame_dates(df: pd.DataFrame, period: str = "day") -> list[str]:
