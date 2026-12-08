@@ -272,16 +272,30 @@ async function renderShell() {
 
 let backendsSeq = 0;
 let backendsAt = 0;
+let installed = null;         // 从文件装的模块（GET /api/runtime/modules 的 modules）；后端没有运行环境、或者没问到时为 null
+
+/** 从文件装的模块的清单（运行环境模块的接口，不要口令）：比 /api/modules 全，运行环境自己的检查没过、没进注册表的也在里面；
+ *  运行环境关着时各条的 error 是空的（关着时模块本来就不跑，不算出了问题）。 */
+function loadInstalled() {
+  if (!app.has("runtime")) return Promise.resolve(null);
+  return fetch("/api/runtime/modules", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => (d && Array.isArray(d.modules) ? d.modules : null))
+    .catch(() => null);
+}
 
 /** 后端各模块起没起来（GET /api/modules；iPhone 版的后端、旧版没有这个接口，当作没有信息）：起不来的，入口照样显示、
  *  标出来（registry.js 的 moduleState），齿轮上亮点、设置页顶上列出来（markAttention）。问不到时留着上一次的。 */
 async function refreshBackends() {
   const mine = (backendsSeq += 1);
   backendsAt = Date.now();
-  const got = await loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
-    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))));
+  const [got, inst] = await Promise.all([
+    loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))),
+    loadInstalled()]);
   if (mine !== backendsSeq || !got) return;               // 期间又问了一次（用后来的那次），或者没问到
   app.backends = got;
+  installed = inst;
   markAttention();
   const before = new Map(modules.map((m) => [m.id, m.state]));
   modules = modules.map((m) => ({ ...m, state: moduleState(m, app.features, app.backends) }));
@@ -296,9 +310,14 @@ async function refreshBackends() {
   }
 }
 
-/** 没能启动的模块（自带的和从文件装的都在 /api/modules 里；present 为假的是还没做，不算）。 */
+/** 没能启动的模块：自带的看 /api/modules（present 为假的是还没做，不算）；从文件装的看运行环境的清单里启用了、带着原因的，
+ *  问不到那份清单时退回 /api/modules 里不是自带的那些。 */
 function attention() {
-  return app.backends ? [...app.backends.values()].filter((b) => b.present && !b.ok) : [];
+  const own = app.backends ? [...app.backends.values()].filter((b) => b.present && !b.ok && (b.builtin || !installed)) : [];
+  if (!installed) return own;
+  const seen = new Set(own.map((b) => b.id));
+  return own.concat(installed.filter((m) => m.enabled && m.error && !seen.has(m.id))
+    .map((m) => ({ id: m.id, name: m.name || m.id, error: m.error, builtin: false })));
 }
 
 /** 有没能启动的模块：齿轮上亮一个琥珀色的点（和导航里坏了的模块 .mod-warn 同一种颜色；Talyx 也是在齿轮上亮点、
