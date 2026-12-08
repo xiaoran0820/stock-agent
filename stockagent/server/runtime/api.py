@@ -6,12 +6,16 @@
 
 from __future__ import annotations
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
+from urllib.parse import quote
+
+from fastapi import Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..app import opt_list_field
 from .gate import REMOTE_SETTING, TOKEN_HEADER, Denied
+from .kernels import AI_WAIT, KernelManager
+from .notebooks import Conflict, Notebooks, NotFound, dumps, new_cell
 from .process import RuntimeProblem
 from .service import DEFAULT_TIMEOUT, MAX_TIMEOUT, RuntimeService
 
@@ -31,6 +35,30 @@ class RunBody(BaseModel):
     timeout: float | None = Field(default=DEFAULT_TIMEOUT, gt=0, le=MAX_TIMEOUT)
 
 
+class CreateBody(BaseModel):
+    name: str = Field(max_length=200)
+    notebook: dict | None = None                # 给了就是导入（.ipynb 的内容）
+
+
+class SaveBody(BaseModel):
+    notebook: dict
+    version: str | None = Field(default=None, max_length=64)
+
+
+class NameBody(BaseModel):
+    name: str = Field(max_length=200)
+
+
+class ExecuteBody(BaseModel):
+    cell: str = Field(max_length=64)
+    code: str = Field(max_length=1_000_000)
+
+
+class InputBody(BaseModel):
+    cell: str = Field(max_length=64)
+    value: str = Field(default="", max_length=100_000)
+
+
 async def _denied(request: Request, exc: Denied):
     return JSONResponse({"error": str(exc.detail), "code": exc.code}, status_code=403)
 
@@ -39,16 +67,34 @@ async def _problem(request: Request, exc: RuntimeProblem):
     return JSONResponse({"error": str(exc)}, status_code=409)
 
 
+async def _conflict(request: Request, exc: Conflict):
+    return JSONResponse({"error": str(exc), "code": "conflict"}, status_code=409)
+
+
+async def _not_found(request: Request, exc: NotFound):
+    return JSONResponse({"error": str(exc)}, status_code=404)
+
+
 def register(deps):
     service = RuntimeService(deps.settings.data_dir, spare=bool(deps.live))
+    notebooks = Notebooks(service.root)
+    kernels = KernelManager(service, notebooks)
+    service.notebooks, service.kernels = notebooks, kernels
     app = deps.app
     app.state.runtime = service
     app.add_exception_handler(Denied, _denied)
     app.add_exception_handler(RuntimeProblem, _problem)
+    app.add_exception_handler(Conflict, _conflict)
+    app.add_exception_handler(NotFound, _not_found)
+
+    def status_view(request: Request) -> dict:
+        out = service.status(request)
+        out["kernels"] = [k.brief() for k in kernels.all()]
+        return out
 
     @app.get("/api/runtime/status")
     def status(request: Request):
-        return service.status(request)
+        return status_view(request)
 
     @app.get("/api/runtime/token")
     def token(request: Request):
@@ -62,7 +108,7 @@ def register(deps):
             raise Denied("remote", REMOTE_SETTING)
         service.check(request, need_enabled=False)
         service.set_settings(enabled=body.enabled, allow_remote=body.allow_remote)
-        return service.status(request)
+        return status_view(request)
 
     @app.post("/api/runtime/run")
     def run(request: Request, body: RunBody):
@@ -71,7 +117,109 @@ def register(deps):
         result = service.run(body.code, body.inputs, returns=returns, timeout=body.timeout, label="页面")
         return result.public()
 
-    return {"features": ["runtime"], "tools": _tools(service), "close": service.close}
+    # ------------------------------------------------------------ 笔记本 ----
+    @app.get("/api/runtime/notebooks")
+    def nb_list(request: Request):
+        service.check(request)
+        return {"notebooks": notebooks.list(), "kernels": [k.brief() for k in kernels.all()]}
+
+    @app.post("/api/runtime/notebooks")
+    def nb_create(request: Request, body: CreateBody):
+        service.check(request)
+        nb_id, nb, version = notebooks.create(body.name, body.notebook)
+        return {"id": nb_id, "notebook": nb, "version": version}
+
+    @app.get("/api/runtime/notebooks/{nb_id}")
+    def nb_read(request: Request, nb_id: str):
+        service.check(request)
+        nb, version = notebooks.read(nb_id)
+        kernel = kernels.get(nb_id)
+        return {"id": nb_id, "notebook": nb, "version": version, "kernel": kernel.snapshot()}
+
+    @app.put("/api/runtime/notebooks/{nb_id}")
+    def nb_save(request: Request, nb_id: str, body: SaveBody):
+        service.check(request)
+        _, version = notebooks.save(nb_id, body.notebook, body.version or "")
+        return {"version": version}
+
+    @app.delete("/api/runtime/notebooks/{nb_id}")
+    def nb_delete(request: Request, nb_id: str):
+        service.check(request)
+        notebooks.read(nb_id)                                       # 没有就 404
+        kernels.drop(nb_id)
+        notebooks.delete(nb_id)
+        return {"ok": True}
+
+    @app.post("/api/runtime/notebooks/{nb_id}/rename")
+    def nb_rename(request: Request, nb_id: str, body: NameBody):
+        service.check(request)
+        nb, version = notebooks.rename(nb_id, body.name)
+        name = nb["metadata"]["kanpan"]["name"]
+        kernels.rename(nb_id, name)
+        return {"name": name, "version": version}
+
+    @app.get("/api/runtime/notebooks/{nb_id}/file")
+    def nb_file(request: Request, nb_id: str):
+        """下载 .ipynb（Jupyter、Colab 都能直接打开）。页面带着口令取，再存成文件。"""
+        service.check(request)
+        nb, _ = notebooks.read(nb_id)
+        name = nb["metadata"]["kanpan"]["name"]
+        return Response(dumps(nb), media_type="application/x-ipynb+json",
+                        headers={"Content-Disposition": f"attachment; filename=\"notebook.ipynb\"; "
+                                                        f"filename*=UTF-8''{quote(name + '.ipynb')}",
+                                 "Cache-Control": "no-store"})
+
+    @app.get("/api/runtime/notebooks/{nb_id}/kernel")
+    def kernel_view(request: Request, nb_id: str):
+        service.check(request)
+        return kernels.get(nb_id).snapshot()
+
+    @app.post("/api/runtime/notebooks/{nb_id}/kernel/execute")
+    def kernel_execute(request: Request, nb_id: str, body: ExecuteBody):
+        service.check(request)
+        return kernels.get(nb_id).execute(body.cell, body.code)
+
+    @app.post("/api/runtime/notebooks/{nb_id}/kernel/interrupt")
+    def kernel_interrupt(request: Request, nb_id: str):
+        service.check(request)
+        kernels.get(nb_id).interrupt()
+        return {"ok": True}
+
+    @app.post("/api/runtime/notebooks/{nb_id}/kernel/restart")
+    def kernel_restart(request: Request, nb_id: str):
+        service.check(request)
+        return kernels.get(nb_id).restart()
+
+    @app.post("/api/runtime/notebooks/{nb_id}/kernel/stop")
+    def kernel_stop(request: Request, nb_id: str):
+        service.check(request)
+        kernels.get(nb_id).stop()
+        return {"ok": True}
+
+    @app.post("/api/runtime/notebooks/{nb_id}/kernel/input")
+    def kernel_input(request: Request, nb_id: str, body: InputBody):
+        service.check(request)
+        kernels.get(nb_id).reply(body.cell, body.value)
+        return {"ok": True}
+
+    @app.get("/api/runtime/notebooks/{nb_id}/kernel/events")
+    def kernel_events(request: Request, nb_id: str, after: int = Query(0, ge=0),
+                      wait: float = Query(0, ge=0, le=25), epoch: str = Query("", max_length=16)):
+        service.check(request)
+        return kernels.get(nb_id).events(after, wait, epoch)
+
+    @app.get("/api/runtime/notebooks/{nb_id}/kernel/variables/{name}")
+    def kernel_variable(request: Request, nb_id: str, name: str):
+        service.check(request)
+        if not name.isidentifier():
+            raise RuntimeProblem("变量名不对")
+        return {"name": name, "table": kernels.get(nb_id).table(name)}
+
+    def close() -> None:
+        kernels.close()
+        service.close()
+
+    return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels), "close": close}
 
 
 # ---------------------------------------------------------------- 工具 ----
@@ -81,17 +229,50 @@ def _clip(text: str, limit: int = AI_TEXT_LIMIT) -> str:
     return text[:limit] + f"\n…（后面还有 {len(text) - limit:,} 个字没有给出）"
 
 
-def _tools(service: RuntimeService) -> list[dict]:
+def _output_text(output: dict) -> str:
+    """给助手看的一条输出：只留文字（图、表给一句说明），每段最多 4000 字。"""
+    kind = output.get("output_type")
+    if kind == "stream":
+        return _clip(str(output.get("text", "")))
+    if kind == "error":
+        lines = output.get("traceback") or [f"{output.get('ename')}: {output.get('evalue')}"]
+        return _clip("\n".join(str(x) for x in lines))
+    data = output.get("data") or {}
+    notes = []
+    if "image/png" in data:
+        notes.append("（一张图）")
+    table = data.get("application/vnd.kanpan.table+json")
+    if isinstance(table, dict):
+        notes.append(f"（一张表，{table.get('shape')}）")
+    if "application/vnd.kanpan.chart+json" in data:
+        notes.append("（一张折线 / 柱状图）")
+    return _clip(" ".join(notes + [str(data.get("text/plain", ""))]).strip())
+
+
+def _cell_view(cell: dict) -> dict:
+    out = {"id": cell.get("id"), "type": cell.get("cell_type"), "source": _clip(str(cell.get("source", "")), 20_000)}
+    if cell.get("cell_type") == "code":
+        out["execution_count"] = cell.get("execution_count")
+        out["outputs"] = [_output_text(o) for o in cell.get("outputs") or []]
+    return out
+
+
+def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager) -> list[dict]:
+    def guard(fn):
+        def handler(args: dict) -> dict:
+            why = service.why_not()
+            if why:
+                return {"error": why}
+            try:
+                return fn(args or {})
+            except RuntimeProblem as exc:
+                return {"error": str(exc)}
+        return handler
+
     def run_python(args: dict) -> dict:
-        why = service.why_not()
-        if why:
-            return {"error": why}
         timeout = min(float(args.get("timeout") or 30), AI_TIMEOUT)
         returns = args.get("returns") or ["result"]
-        try:
-            result = service.run(str(args.get("code", "")), None, returns=returns, timeout=timeout, label="助手")
-        except RuntimeProblem as exc:
-            return {"error": str(exc)}
+        result = service.run(str(args.get("code", "")), None, returns=returns, timeout=timeout, label="助手")
         out = result.public()
         out["stdout"], out["stderr"] = _clip(out["stdout"]), _clip(out["stderr"])
         if out.get("error"):
@@ -99,6 +280,62 @@ def _tools(service: RuntimeService) -> list[dict]:
                 "text": _clip(out["error"].get("text") or "")}
         return out
 
+    def nb_list(args: dict) -> dict:
+        return {"notebooks": [{k: n[k] for k in ("id", "name", "cells", "updated")} for n in notebooks.list()]}
+
+    def nb_read(args: dict) -> dict:
+        nb, version = notebooks.read(str(args.get("notebook", "")))
+        return {"id": args.get("notebook"), "name": nb["metadata"]["kanpan"]["name"], "version": version,
+                "cells": [_cell_view(c) for c in nb["cells"]]}
+
+    def nb_edit(args: dict) -> dict:
+        nb_id = str(args.get("notebook", ""))
+        source = str(args.get("source", ""))
+        kind = args.get("type") or "code"
+        if kind not in ("code", "markdown"):
+            raise RuntimeProblem("type 只能是 code 或 markdown")
+        target, after = args.get("cell"), args.get("after")
+        box: dict = {}
+
+        def change(nb: dict) -> None:
+            cells = nb["cells"]
+            if target:
+                cell = next((c for c in cells if c["id"] == target), None)
+                if cell is None:
+                    raise RuntimeProblem("没有这一格")
+                cell["source"] = source
+                if cell["cell_type"] == "code":
+                    cell["outputs"], cell["execution_count"] = [], None
+                box["cell"] = cell["id"]
+                return
+            cell = new_cell(kind, source)
+            at = len(cells)
+            if after:
+                at = next((i + 1 for i, c in enumerate(cells) if c["id"] == after), None)
+                if at is None:
+                    raise RuntimeProblem("没有 after 指的那一格")
+            cells.insert(at, cell)
+            box["cell"] = cell["id"]
+
+        _, version = notebooks.update(nb_id, change)
+        return {"cell": box["cell"], "version": version,
+                "note": "页面上开着这个笔记本时，页面会提示别处改过了，重新打开就能看到"}
+
+    def nb_run(args: dict) -> dict:
+        nb_id, cell_id = str(args.get("notebook", "")), str(args.get("cell", ""))
+        nb, _ = notebooks.read(nb_id)
+        cell = next((c for c in nb["cells"] if c["id"] == cell_id), None)
+        if cell is None or cell["cell_type"] != "code":
+            raise RuntimeProblem("没有这一格代码")
+        kernel = kernels.get(nb_id)
+        started = kernel.execute(cell_id, cell["source"])
+        if not kernel.wait(started["run"], AI_WAIT):
+            return {"status": "running", "note": f"超过 {AI_WAIT:.0f} 秒还在跑，结果在笔记本页里看；要停就让用户点中断"}
+        info = kernel.result(cell_id) or {}
+        return {"status": info.get("status"), "execution_count": info.get("count"),
+                "outputs": [_output_text(o) for o in info.get("outputs") or []]}
+
+    nb_prop = {"notebook": {"type": "string", "description": "笔记本的 id（runtime_notebooks 列出的）"}}
     return [
         {
             "name": "runtime_run_python",
@@ -107,8 +344,7 @@ def _tools(service: RuntimeService) -> list[dict]:
                 "在一个和服务分开的全新 Python 进程里跑一段代码，返回打印的内容、指定变量的值（默认取 result）、"
                 "报错的行号和调用栈。进程跑完就扔掉，变量不留。最长等 120 秒。"
                 "代码以用户的身份和权限运行，没有沙箱：能读写用户的文件、能联网，所以先说清要跑什么。"
-                "用户没有在「设置 → 运行环境」里打开时返回"
-                "「运行环境没有打开」，这时不要替用户打开。"),
+                "用户没有在「设置 → 运行环境」里打开时返回「运行环境没有打开」，这时不要替用户打开。"),
             "effects": ["write", "delete", "external"],
             "input_schema": {
                 "type": "object",
@@ -121,6 +357,50 @@ def _tools(service: RuntimeService) -> list[dict]:
                 },
                 "required": ["code"],
             },
-            "handler": run_python,
+            "handler": guard(run_python),
+        },
+        {
+            "name": "runtime_notebooks",
+            "title": "笔记本列表",
+            "description": "列出用户的笔记本（id、名字、格数、最后修改时间）。运行环境没有打开时返回「运行环境没有打开」。",
+            "effects": ["read"],
+            "input_schema": {"type": "object", "properties": {}},
+            "handler": guard(nb_list),
+        },
+        {
+            "name": "runtime_notebook_read",
+            "title": "读笔记本",
+            "description": "读一个笔记本的每一格：源代码和保存下来的输出（只给文字，图和表给一句说明，每段最多 4000 字）。",
+            "effects": ["read"],
+            "input_schema": {"type": "object", "properties": nb_prop, "required": ["notebook"]},
+            "handler": guard(nb_read),
+        },
+        {
+            "name": "runtime_notebook_edit",
+            "title": "改笔记本的一格",
+            "description": (
+                "改一格的源代码（给 cell），或者加一格新的（不给 cell；给 after 就加在那一格后面，否则加在最后）。"
+                "只改文件，不运行。用户在页面上开着这个笔记本时，页面会提示别处改过了。"),
+            "effects": ["write"],
+            "input_schema": {"type": "object", "properties": {
+                **nb_prop,
+                "cell": {"type": "string", "description": "要改的那一格的 id；不给就是加一格"},
+                "after": {"type": "string", "description": "新的一格加在哪一格后面"},
+                "type": {"type": "string", "enum": ["code", "markdown"], "description": "新格子的类型，默认 code"},
+                "source": {"type": "string", "description": "这一格的内容"},
+            }, "required": ["notebook", "source"]},
+            "handler": guard(nb_edit),
+        },
+        {
+            "name": "runtime_notebook_run",
+            "title": "跑笔记本的一格",
+            "description": (
+                "在这个笔记本的内核里跑一格（用保存下来的源代码；变量和页面上跑的共用），最多等 120 秒，返回输出的文字。"
+                "代码以用户的身份和权限运行，没有沙箱。"),
+            "effects": ["write", "delete", "external"],
+            "input_schema": {"type": "object", "properties": {
+                **nb_prop, "cell": {"type": "string", "description": "要跑的那一格的 id"}},
+                "required": ["notebook", "cell"]},
+            "handler": guard(nb_run),
         },
     ]

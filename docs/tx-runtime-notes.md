@@ -3,7 +3,7 @@
 方案在 `docs/terminal-plan.md` 8.7、8.9。这份是 tx-runtime 会话的记录：**先定下来的接口**（第 1~8 节，别的会话照着接）、
 参考了 Talyx 的什么（第 10 节）、做了什么、怎么验的、没做到和没验到的（第 11 节）。
 
-> 状态（随做随改）：工作进程、安全开关、给别的模块的 Python 接口能用了（第 11 节）。笔记本的文件存取（`notebooks.py`）和内核（`kernels.py`）写好了但**还没接到路由、没有测试、没有页面**；装包、装模块、Colab、页面都还没做。
+> 状态（随做随改）：工作进程、安全开关、给别的模块的 Python 接口、笔记本的后端（文件、内核、接口、助手的工具）能用了（第 11 节）；页面、装包、Colab、装模块在写。
 
 ## 0. 一句话
 
@@ -264,14 +264,18 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 | DELETE | `/modules/{id}` | 卸载（只删代码） | 全套 |
 | GET | `/modules/{id}/files/{路径}` | 模块的页面文件（`<script type=module>` 带不了请求头，所以不要口令） | 开关开着 + 本机或允许远程 |
 
-内核事件（长轮询返回 `{seq, state, events: […]}`）：
+内核事件（长轮询 `GET …/kernel/events?after=<seq>&wait=<秒>&epoch=<epoch>` 返回 `{epoch, seq, state, events: […]}`；
+`epoch` 是内核这一辈子的编号，服务重启就变。`epoch` 对不上、`after` 太旧（事件只留最近 2000 条）时返回
+`{epoch, seq, state, reset: true, snapshot}`，页面按快照重画。快照 = `GET …/kernel` 的返回：`{epoch, seq, state, message,
+q_problem, python, running, queued, outputs: {格子: {run, outputs, count, status, seconds}}, variables, input}`）。
+另有 `GET /notebooks/{id}/file`：下载 `.ipynb`；`POST /notebooks` 带 `notebook` 就是导入。
 
 ```
 {"seq", "type": "state",   "state": "starting|idle|busy|restarting|dead|none", "message"}
 {"seq", "type": "queued",  "cell", "run"}
-{"seq", "type": "started", "cell", "run", "count"}
+{"seq", "type": "started", "cell", "run"}                       （格子号要跑完才知道，在 done 里）
 {"seq", "type": "output",  "cell", "run", "output": <nbformat 的一条输出>}
-{"seq", "type": "done",    "cell", "run", "status": "ok|error|interrupted|cancelled", "count", "seconds"}
+{"seq", "type": "done",    "cell", "run", "status": "ok|error|interrupted|cancelled", "count", "seconds", "reason"?}
 {"seq", "type": "variables", "variables": [{name, type, shape, size, repr}]}
 {"seq", "type": "input_request", "cell", "prompt", "password"}   {"seq", "type": "input_done", "cell"}
 ```
@@ -346,3 +350,16 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 
 没验到：Windows 上的中断（`raise_signal` / `_PyOS_SigintEvent`）、杀进程、编码只能等 GitHub Actions 的 Windows 机器跑这些测试；
 Windows 上用户代码自己起的子进程，杀工作进程时不会跟着被杀（POSIX 上是整个进程组一起杀）。
+
+### 笔记本的后端（第 5 节）
+
+做了：`notebooks.py`（.ipynb 读写、版本号、单个输出超 2 MB 不存）、`kernels.py`（每个笔记本一个会话、排队、出错或中断后
+排在后面的不跑、中断 / 重启 / 停止、`input()`、长轮询事件和快照）、`api.py` 里第 8 节的笔记本接口，工具目录里加了
+`runtime_notebooks`、`runtime_notebook_read`、`runtime_notebook_edit`、`runtime_notebook_run`。格子里写 `%pip`、`!pip` 时提示到
+「装包」里装，别的 `%` / `!` 命令说明这里是普通 Python。
+
+验证（`tests/test_runtime_notebook.py`，17 个，起真的内核进程）：文件是标准的 nbformat 4.5、Jupyter 存的"一行一项"的 source 也认、
+太大的输出换成说明、版本号对不上 409、导入 Jupyter 的笔记本再下载回来；格子按顺序跑、变量留着、`execute_result`、
+出错后排着的格子取消、中断后变量还在、重启后变量没了、不理中断的代码重启才停、内核崩了写明退出码、下次跑自动起新的、
+`input()` 从页面回答、表格和自带的图出 JSON 不出 HTML、漏了事件给快照、长轮询有事马上回、关开关停内核、删笔记本停内核；
+助手的四个工具。q 还没写好（tx-quant），内核照样能用，状态里写原因。

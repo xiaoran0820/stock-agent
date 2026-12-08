@@ -754,9 +754,27 @@ def _take_pipes():
     os.dup2(null, 0)
     os.close(null)
     os.dup2(2, 1)
+    _ensure_stderr()
     sys.stdin = open(os.devnull, encoding="utf-8")                  # noqa: SIM115 —— 进程活多久它就开多久
     sys.stdout = sys.stderr
     return proto_in, proto_out
+
+
+def _ensure_stderr() -> None:
+    """安装包是窗口程序（console=False）：Windows 上它的 sys.stderr 可能是 None，可 fd 2 其实是服务给的管道。
+    这时自己包一个，报错、faulthandler 的崩溃记录才写得出去。（没有在打好的安装包里验证过。）"""
+    try:
+        if sys.stderr is not None:
+            sys.stderr.fileno()
+            return
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        stream = io.TextIOWrapper(io.FileIO(2, "w", closefd=False), encoding="utf-8", errors="replace",
+                                  line_buffering=True)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")            # noqa: SIM115
+    sys.stderr = sys.__stderr__ = stream
 
 
 def _setup_paths(opts: dict) -> None:
