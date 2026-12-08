@@ -14,7 +14,8 @@
    - 可以返回一个 dict，三个键都可省：
        `features`  加进 `/api/status` 的 features，页面据此显示入口；
        `tools`     给工具目录（`server/agent_api`）的工具，一项一个 dict：
-                   `name`、`title`、`description`、`effects`（`read` / `write` / `delete` / `external` 里的几个）、
+                   `name`、`title`、`description`、`effects`（副作用标签，只有一套：`server/agent_api/catalog.py` 的
+                   `EFFECTS`，`read` / `write` / `delete` / `code` / `external` / `funds` 里的几个；只读的就标 `["read"]`）、
                    `input_schema`（JSON Schema）、`handler`（`callable(args: dict) -> 能转成 JSON 的东西`）；
        `close`     应用关闭时调用的函数。
 3. 包里还没有 `api.py` 的模块算"还没做"，不算故障。
@@ -23,7 +24,12 @@
 和 `deps.registry.remove(id)`。`add` 会把新路由挪到应用的兜底路由前面（不然会被"接口不存在"挡住），
 `remove` 把这个模块挂的路由摘掉并调用它的 `close`。自带的模块（`MODULES` 里的）不能 `remove`。
 
-模块之间不互相 import，要打招呼走这里的两样东西：
+模块之间不互相 import，要打招呼走这里的三样东西：
+- `deps.registry.read(工具名, 参数)`：调另一个模块登记的**只读**工具，拿它的数（比如图表的警报在后台算，要行情模块
+  录下来的分笔）。只认标签正好是 `["read"]` 的——会改、会删、跑代码、往外发的工具不能这样调，那些只能走会先问用户的
+  那条路（docs/terminal-plan.md 8.10）。那个模块没装、没起来、工具改了名，抛 `ToolUnavailable`：调用的一方退回自己的
+  办法，并且在结果里说清楚是退回的。在处理请求、跑定时任务的当时调，别在 `register()` 里调（那时别的模块可能还没装上）。
+  这样调不记进工具的调用记录（那份记录是给助手和外部 AI 的调用看的）。
 - `deps.events`：`publish(topic, payload)` / `subscribe(topic, fn)`。同步调用，处理函数出错只记日志，不影响发布的一方。
   话题名用 `<模块 id>.<事件>`，比如 `chart.alert_fired`。
 - `deps.scheduler`：`every(seconds, fn, name)` 登记一件定时做的事。只有真正启动服务时（`deps.live`）才跑，
@@ -172,6 +178,12 @@ class ModuleState:
                 "error": self.error, "features": list(self.features), "tools": [t.get("name") for t in self.tools]}
 
 
+class ToolUnavailable(Exception):
+    """`Registry.read` 要的工具调不了：没有这个工具（提供它的模块没装、没起来、工具改了名），或者它不是只读的。
+
+    特意不继承 LookupError：工具自己抛的 KeyError 不该被当成"没有这个工具"悄悄退回。"""
+
+
 class Registry:
     def __init__(self, states: list[ModuleState]) -> None:
         self.states = states
@@ -187,6 +199,20 @@ class Registry:
 
     def tools(self) -> list[dict]:
         return [t for s in self.states if s.ok for t in s.tools]
+
+    def read(self, name: str, args: dict | None = None) -> Any:
+        """调另一个模块登记的只读工具，返回它给的东西。模块之间取数走这里（见文件开头）。
+
+        只认标签正好是 `["read"]` 的。调不了抛 `ToolUnavailable`；工具自己报的错原样抛出。"""
+        spec = next((t for t in self.tools() if t.get("name") == name), None)
+        if spec is None:
+            raise ToolUnavailable(f"没有叫 {name} 的工具（提供它的模块没装上或者没起来）")
+        if list(spec.get("effects") or []) != ["read"]:
+            raise ToolUnavailable(f"{name} 不是只读的工具，不能从别的模块直接调")
+        handler = spec.get("handler")
+        if not callable(handler):
+            raise ToolUnavailable(f"{name} 没有处理函数")
+        return handler(dict(args or {}))
 
     def get(self, module_id: str) -> ModuleState | None:
         return next((s for s in self.states if s.id == module_id), None)

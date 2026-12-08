@@ -378,7 +378,8 @@ POST /mcp                               JSON-RPC 2.0：initialize、ping、tools
 ### 8.1 模块注册表（已经有了，提交 `eb5f724`）
 
 - 后端：`stockagent/server/registry.py`。每个模块在自己的包里放 `api.py`，里面的 `register(deps)` 挂路由；
-  怎么写、能返回什么、模块之间怎么打招呼（`deps.events`、`deps.scheduler`），都在那个文件开头。
+  怎么写、能返回什么、模块之间怎么打招呼（`deps.events`、`deps.scheduler`，取对方的数用 `deps.registry.read`
+  调它登记的只读工具，12-09 加），都在那个文件开头。
   `server/app.py` 已经在兜底路由之前调用它，**新模块不用改 `app.py`**。`GET /api/modules` 给出每个模块起没起来、为什么没起来。
 - 模块 id 和包：`pa`、`agent_api`（后端会话）、`market`（tx-market）、`chart`（tx-chart）、`research`（tx-quant）、
   `agent`（tx-agent）、`workspace`（界面会话要存工作区、设置的话用它）。
@@ -483,6 +484,11 @@ leader 12-08 傍晚向用户汇报时，把"实盘下单、连券商、MT5"列�
   （要有录下来的盘口；Talyx 对 A 股和港股不出这一项，这里一样；没有数据时留空并说明）。
 - 实时盘口梯（DOM）：画在价格轴里。A 股是五档，加密货币取交易所给的深度。
 - 警报的条件可以用 CVD、Delta、足迹图连续失衡。
+  警报在后台算，拿不到页面带来的数，真实分笔这样取（leader 12-09 凌晨定，回答 tx-chart 的问题）：行情模块把按 K 线
+  聚合的订单流登记成只读工具 `market_orderflow_bars`（参数和返回同 `GET /api/market/orderflow/bars`），图表后端用
+  `deps.registry.read` 调，不 import 行情模块。录到了的段用真实分笔；没录到的，Delta / CVD 用更小周期推算、警报上
+  标明是推算的，足迹图连续失衡不算、写明"没有录到这只的分笔"，不当成"没触发"。图上画的和警报算的要是同一份数。
+  录制要用户自己点，建警报时不替用户开始录。
 - 数据（tx-market）：A 股的逐笔成交（公开的分笔接口）和加密货币的成交，实时录到本机；加密货币的盘口快照每分钟录一次
   （A 股不录盘口快照，和 Talyx 一样）；给图表一个按 K 线聚合好的接口（每根的主买量、主卖量、Delta、按价位的分布）。
   录制是用户点了才开始的，看得到在录哪些、占多少空间，能停。

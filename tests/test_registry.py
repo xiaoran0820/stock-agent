@@ -216,6 +216,61 @@ def register(deps):
     assert TestClient(deps.app).get("/api/child/ping").json() == {"child": True}
 
 
+def test_modules_read_each_other_through_read_only_tools(monkeypatch):
+    """模块之间取数：调对方登记的只读工具（`registry.read`）。不是只读的调不了；对方没装上、卸掉了，报 ToolUnavailable；
+    工具自己的错原样抛出，不会被当成"没有这个工具"。"""
+    _package(monkeypatch, "fake_data", """
+calls = []
+def register(deps):
+    def bars(args):
+        if args.get("symbol") == "boom":
+            raise KeyError("symbol")
+        return {"symbol": args.get("symbol"), "bars": [1, 2, 3]}
+    def wipe(args):
+        calls.append("wipe")
+        return {"wiped": True}
+    def run(args):
+        calls.append("run")
+        return {"ran": True}
+    spec = lambda name, effects, handler: {"name": name, "title": name, "description": "", "effects": effects,
+                                           "input_schema": {"type": "object"}, "handler": handler}
+    tools = [spec("data_bars", ["read"], bars), spec("data_wipe", ["read", "delete"], wipe),
+             spec("data_run", ["code"], run), spec("data_save", ["write"], wipe)]
+    tools.append({"name": "data_unlabelled", "title": "没标的", "description": "",
+                  "input_schema": {"type": "object"}, "handler": run})
+    return {"tools": tools}
+""")
+    _package(monkeypatch, "fake_down", """
+def register(deps):
+    raise RuntimeError("起不来")
+""")
+    _package(monkeypatch, "fake_ext", """
+def register(deps):
+    return {"tools": [{"name": "ext_peek", "title": "看一眼", "description": "", "effects": ["read"],
+                       "input_schema": {"type": "object"}, "handler": lambda args: {"ext": True}}]}
+""")
+    deps = _deps()
+    reg = registry.register_all(deps, [("data", "数据", "fake_data"), ("down", "坏的", "fake_down")])
+
+    assert reg.read("data_bars", {"symbol": "600000.SH"}) == {"symbol": "600000.SH", "bars": [1, 2, 3]}
+    assert reg.read("data_bars") == {"symbol": None, "bars": [1, 2, 3]}
+    for name in ("data_wipe", "data_run", "data_save", "data_unlabelled", "no_such_tool"):
+        with pytest.raises(registry.ToolUnavailable):
+            reg.read(name, {})
+    assert sys.modules["fake_data.api"].calls == []                     # 不是只读的，一个也没执行
+    with pytest.raises(KeyError):
+        reg.read("data_bars", {"symbol": "boom"})
+    assert not issubclass(registry.ToolUnavailable, LookupError)
+
+    with pytest.raises(registry.ToolUnavailable):                       # 还没装上
+        reg.read("ext_peek")
+    assert reg.add(deps, "ext", "外来的", "fake_ext").ok
+    assert reg.read("ext_peek") == {"ext": True}
+    assert reg.remove(deps, "ext") is True
+    with pytest.raises(registry.ToolUnavailable):                       # 卸掉以后
+        reg.read("ext_peek")
+
+
 def test_desktop_entry_knows_the_worker_flag():
     """安装包的入口认运行环境工作进程的参数（docs/tx-runtime-notes.md）：常量在、先判断它再开窗口。"""
     import ast
