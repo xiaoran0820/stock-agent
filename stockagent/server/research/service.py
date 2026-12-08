@@ -16,10 +16,13 @@ from . import strategy as strategy_mod
 from . import sweep as sweep_mod
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
-from .holdout import Holdouts, cut_before
+from .holdout import MIN_HOLDOUT_DAYS, Holdouts, cut_before
 from .jobs import Job, JobRunner
 from .tries import Tries
 from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
+
+
+MIN_INSAMPLE_DAYS = 250        # 设留出期时，它以前至少要留多少个交易日给平时的研究
 
 
 class Research:
@@ -86,6 +89,108 @@ class Research:
         if i0 >= len(panel.dates) - 20:
             raise ResearchError("留出期里的数据不到 20 个交易日，先更新数据")
         return panel, i0, ho
+
+    # ---- 留出期：设起点、单独去看（每看一次都登记） ----
+    def holdout_info(self, pool_id: str) -> dict:
+        panel = self.warehouse.panel(pool_id)
+        return {"pool": pool_id, "holdout": self.holdouts.get(pool_id), "looks": self.holdouts.looks(pool_id),
+                "data": {"first": day_str(panel.dates[0]), "last": day_str(panel.dates[-1]), "days": len(panel.dates)},
+                "min_days": MIN_HOLDOUT_DAYS, "min_insample_days": MIN_INSAMPLE_DAYS}
+
+    def set_holdout(self, pool_id: str, start: str, reason: str = "") -> dict:
+        panel = self.warehouse.panel(pool_id)
+        before = panel.first_on_or_after(parse_day(start, "留出期起点"))
+        if before < MIN_INSAMPLE_DAYS:
+            raise ResearchError(f"留出期以前至少要留 {MIN_INSAMPLE_DAYS} 个交易日给平时的研究（现在只有 {before} 个）")
+        self.holdouts.set(pool_id, start, parse_day(day_str(panel.dates[-1])), reason)
+        return self.holdout_info(pool_id)
+
+    @staticmethod
+    def validate_spec(body: dict) -> dict:
+        kind = body.get("kind") or "backtest"
+        purpose = str(body.get("purpose") or "").strip()
+        if not purpose:
+            raise ResearchError("看留出期要写一句为了什么（会记下来）")
+        raw = body.get("spec") or {}
+        if kind == "backtest":
+            spec = specs.backtest_spec(raw)
+        elif kind in ("factor", "model"):
+            spec = specs.signal_spec(dict(raw, kind=kind))
+        else:
+            raise ResearchError("能在留出期验证的：backtest（组合回测）、factor（因子）、model（模型）")
+        return {"kind": kind, "spec": spec, "purpose": purpose[:200]}
+
+    def start_validate(self, body: dict) -> dict:
+        v = self.validate_spec(body or {})
+        pool = v["spec"]["pool"]
+        self.holdout_sample(pool)                          # 没设留出期、留出期里数据太少的话马上报错
+        skey = specs.spec_key(v["spec"])
+        job = self.jobs.submit("holdout", f"在留出期验证（{v['kind']}）：{v['purpose'][:30]}",
+                               lambda job: self.run_validate(job, v), params={"pool": pool, "purpose": v["purpose"]})
+        return {"job": job.public(), "before": self.holdouts.counts(pool, skey)}
+
+    def run_validate(self, job: Job | None, v: dict) -> dict:
+        """在留出期上跑一次（留出期以前的数据只当预热），和留出期以前的结果并排，并登记这一次看。
+        同一个规格、同一个起点、同样的数据再看一次，给同样的结果，不另记（没有看到新东西）。"""
+        spec, kind = v["spec"], v["kind"]
+        pool = spec["pool"]
+        panel, i0, ho = self.holdout_sample(pool)
+        inside, _ = self.sample(pool, spec["end"])
+        n_in = len(inside.dates)
+        signal = spec["signal"] if kind == "backtest" else spec
+        score, first, fit = self.signal_scores(signal, panel, job)      # 打分只用当天及以前的数据：前 n_in 行就是在留出期以前算的
+        data_end = day_str(panel.dates[-1])
+        ppy = factor_mod.periods_per_year(panel.market)
+        notes: list[str] = []
+        if kind == "backtest":
+            out = strategy_mod.run(panel, score, first, dict(spec, start=ho.isoformat(), end=None), fit, job)
+            st = out["summary"]
+            held = st["strategy"]["sharpe"] if st["strategy"]["orders"] else 0.0
+            try:
+                sharpe_in = sweep_mod.measure(strategy_mod.simulate(inside, score[:n_in], first, spec), ppy)["sharpe"]
+            except ResearchError as exc:
+                sharpe_in = None
+                notes.append(f"留出期以前没法跑出对比：{exc}")
+            summary = {"sharpe": held, "sharpe_insample": sharpe_in,
+                       "ratio": held / sharpe_in if held is not None and sharpe_in and sharpe_in > 0 else None,
+                       "total_return": st["strategy"]["total_return"], "max_drawdown": st["strategy"]["max_drawdown"],
+                       "buy_hold_return": st["buy_hold"]["total_return"], "equal_weight_return": st["equal_weight"]["total_return"],
+                       "orders": st["strategy"]["orders"], "from": out["equity"]["dates"][0], "to": out["equity"]["dates"][-1],
+                       "data_end": data_end}
+            notes.append(f"留出期这段：策略 {_pct(summary['total_return'])}，同期买入持有 {_pct(summary['buy_hold_return'])}、"
+                         f"等权 {_pct(summary['equal_weight_return'])}（基准不算成本）；夏普 {_fx(held)}，留出期以前 {_fx(sharpe_in)}。")
+        else:
+            i_s = max(i0, first)
+            if i_s > len(panel.dates) - 20:
+                raise ResearchError("留出期里能评估的日子不到 20 天")
+            ev = dict(horizon=spec["horizon"], groups=spec["groups"], execution=spec["execution"], cost_bps=spec["cost_bps"])
+            out = factor_mod.evaluate(panel.slice(i_s, len(panel.dates) - 1), score[i_s:], **ev)
+            j0 = max(first, inside.first_on_or_after(spec["start"]) if spec["start"] else 0)
+            ins = factor_mod.evaluate(inside.slice(j0, n_in - 1), score[j0:n_in], **ev)["summary"] if n_in - j0 >= 30 else {}
+            if fit is not None:
+                out["model"] = model_mod.describe(spec, fit, out["summary"]["ic_mean"])
+            summary = {"ic_mean": out["summary"]["ic_mean"], "t": out["summary"]["t"],
+                       "long_short_net_annual": out["summary"]["long_short_net_annual"], "ic_mean_insample": ins.get("ic_mean"),
+                       "t_insample": ins.get("t"), "from": day_str(panel.dates[i_s]), "to": data_end, "data_end": data_end}
+            notes.append(f"留出期这段的平均 IC {_fx(summary['ic_mean'], 4)}（t = {_fx(summary['t'])}），"
+                         f"留出期以前 {_fx(summary['ic_mean_insample'], 4)}（t = {_fx(summary['t_insample'])}）。")
+        skey = specs.spec_key(spec)
+        prev = next((x for x in self.holdouts.looks(pool, skey) if x["start"] == ho.isoformat() and x["kind"] == kind
+                     and (x["summary"] or {}).get("data_end") == data_end), None)
+        look = prev or self.holdouts.record_look(pool, ho.isoformat(), v["purpose"], kind, skey, summary)
+        number = sum(1 for x in self.holdouts.looks(pool) if x["id"] <= look["id"])
+        counts = self.holdouts.counts(pool, skey)
+        if prev is None:
+            head = (f"这是这个股票池第 {number} 次看留出期（这个规格第 {counts.get('spec_looks')} 次）。"
+                    "看过以后再改、再看，留出期就不再是样本外了。")
+        else:
+            head = (f"这个规格在同一段留出期、同样的数据上已经看过（第 {number} 次，{look['at'][:10]}），结果一样，这次没有另记。")
+        out["notes"] = [f"留出期 {ho.isoformat()} 起，数据到 {data_end}；留出期以前的数据只当预热。", head] + notes + out["notes"]
+        out["look"] = {"recorded": prev is None, "number": number, "at": look["at"], "purpose": look["purpose"], "summary": summary}
+        out["holdout"] = counts
+        out["spec"] = spec
+        out["kind"] = kind
+        return out
 
     # ---- 因子 ----
     def check_formula(self, formula: str, params: dict | None = None) -> dict:
@@ -264,10 +369,19 @@ class Research:
             "sweep_axes": sweep_mod.AXES,
             "sweep_metrics": sweep_mod.METRICS,
             "robust_checks": robust_mod.CHECKS,
+            "holdout": {"min_days": MIN_HOLDOUT_DAYS, "min_insample_days": MIN_INSAMPLE_DAYS},
             "robust_shuffles": {"shuffles": robust_mod.SHUFFLES, "seed": robust_mod.SHUFFLE_SEED, "min_trades": robust_mod.MIN_TRADES},
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }
+
+
+def _pct(v) -> str:
+    return "—" if v is None else f"{v:.1%}"
+
+
+def _fx(v, digits: int = 2) -> str:
+    return "—" if v is None else f"{v:.{digits}f}"
 
 
 EXPORT_PARTS = ("equity", "orders", "trades", "instruments", "monthly", "ic", "groups")

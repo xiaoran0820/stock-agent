@@ -33,6 +33,17 @@ class SpecBody(BaseModel):
     date: str = Field(default="", max_length=10)
 
 
+class HoldoutBody(BaseModel):
+    start: str = Field(default="", max_length=10)
+    reason: str = Field(default="", max_length=200)
+
+
+class ValidateBody(BaseModel):
+    kind: str = Field(default="backtest", max_length=20)
+    spec: dict = Field(default_factory=dict)
+    purpose: str = Field(default="", max_length=200)
+
+
 def _guard(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -109,6 +120,19 @@ def register(deps):
     @app.post("/api/research/walk/run")
     def walk_run(body: SpecBody):
         return _guard(research.start_sweep, body.spec, True)
+
+    # ------------------------------------------------------------ 留出期 ----
+    @app.get("/api/research/holdouts/{pool_id}")
+    def holdout_get(pool_id: str):
+        return _guard(research.holdout_info, pool_id[:60])
+
+    @app.post("/api/research/holdouts/{pool_id}")
+    def holdout_set(pool_id: str, body: HoldoutBody):
+        return _guard(research.set_holdout, pool_id[:60], body.start, body.reason)
+
+    @app.post("/api/research/validate")
+    def holdout_validate(body: ValidateBody):
+        return _guard(research.start_validate, {"kind": body.kind, "spec": body.spec, "purpose": body.purpose})
 
     @app.post("/api/research/robust/run")
     def robust_run(body: SpecBody):
