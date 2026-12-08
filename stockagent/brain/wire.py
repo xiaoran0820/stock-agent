@@ -290,10 +290,20 @@ class AnthropicWire:
     def send(self, system: str, tools: Sequence[Tool], messages: list[dict],
              on_text: Callable[[str], None], hold: Hold) -> Reply:
         system_param, messages_param = self._prompt(system, messages)
+        return self._stream(self.client, {"model": self.profile.model, "max_tokens": MAX_TOKENS, "system": system_param,
+                                          "tools": self._tools(tools), "messages": messages_param}, on_text, hold)
+
+    def complete(self, system: str, user: str, max_tokens: int, read_timeout: float, hold: Hold) -> Reply:
+        """一次性补全（brain/oneshot.py 用）：不带工具，只有一条用户消息。
+
+        不加缓存标记：每次问的内容都不一样，标了只会按写缓存的价钱多付，读不回来。"""
+        client = self.client.with_options(timeout=anthropic.Timeout(read_timeout, connect=CONNECT_TIMEOUT))
+        return self._stream(client, {"model": self.profile.model, "max_tokens": max_tokens, "system": system,
+                                     "messages": [self.user_message(user, "")]}, lambda piece: None, hold)
+
+    def _stream(self, client: anthropic.Anthropic, params: dict, on_text: Callable[[str], None], hold: Hold) -> Reply:
         try:
-            with self.client.messages.stream(
-                    model=self.profile.model, max_tokens=MAX_TOKENS, system=system_param,
-                    tools=self._tools(tools), messages=messages_param) as stream:
+            with client.messages.stream(**params) as stream:
                 hold(_cutter(lambda: stream.response.extensions["network_stream"].get_extra_info("socket"),
                              stream.close))
                 for event in stream:
@@ -463,7 +473,18 @@ class OpenAIWire:
     def send(self, system: str, tools: Sequence[Tool], messages: list[dict],
              on_text: Callable[[str], None], hold: Hold) -> Reply:
         body = self._body([{"role": "system", "content": system}, *messages], tools)
-        resp = self._open(body, (CONNECT_TIMEOUT, READ_TIMEOUT), MAX_RETRIES)
+        return self._stream(body, (CONNECT_TIMEOUT, READ_TIMEOUT), on_text, hold)
+
+    def complete(self, system: str, user: str, max_tokens: int, read_timeout: float, hold: Hold) -> Reply:
+        """一次性补全（brain/oneshot.py 用）：不带工具，只有一条用户消息。
+
+        max_tokens 在这种格式里不发：和对话一样用服务商的默认上限——各家对这个参数的名字和支持不一
+        （有的只认 max_completion_tokens），发错了整个请求会被拒绝。回答被截断时 stop 是 length。"""
+        body = self._body([{"role": "system", "content": system}, self.user_message(user, "")], ())
+        return self._stream(body, (CONNECT_TIMEOUT, read_timeout), lambda piece: None, hold)
+
+    def _stream(self, body: dict, timeout: tuple[float, float], on_text: Callable[[str], None], hold: Hold) -> Reply:
+        resp = self._open(body, timeout, MAX_RETRIES)
         hold(_cutter(lambda: resp.raw.connection.sock, resp.close))
         text: list[str] = []
         extras: dict = {}

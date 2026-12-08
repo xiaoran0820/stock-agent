@@ -20,6 +20,10 @@
     ENCRYPTED 另给一段加密的思考原文           NOINDEX 工具调用的分片不带 index 和 id
     ERRCHUNK 说到一半在流里报错
 
+请求里没带工具（一次性补全，brain/oneshot.py）时不调工具，只回文字：依次取 fake.completions 里排好的回答，
+取完了回 COMPLETION。上面和工具无关的关键词（SLOW、THINK、LENGTH、EMPTY、REFUSE、ERRCHUNK，以及流开始之前
+就失败的 BALANCE、ECHOKEY、FLAKY）照样生效。
+
 模型列表（GET）也按各家文档里的形状模拟，密钥不对同样返回 401：
     /v1/models、/models      标准形状 {"data": [{"id": …}]}；带 anthropic-version 请求头时换成 Anthropic 的形状（分页）；
                              认 sub_type=chat（硅基流动）和 supported_parameters=tools（OpenRouter）两种筛选
@@ -34,7 +38,7 @@
 单独运行时，iPhone 版（Swift）的测试通过 /_fake/ 下的几个控制接口用它（这些请求不记进 requests）：
     GET  /_fake/requests   收到过的请求        POST /_fake/reset    清空记录、恢复默认设置
     POST /_fake/config     改设置（reject_stream_options、plain_json、models、page_size、model_prefix、
-                           ignore_cursor、canned）                  POST /_fake/release  放行 SLOW 剧本
+                           ignore_cursor、canned、completions）     POST /_fake/release  放行 SLOW 剧本
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ from urllib.parse import parse_qs
 GOOD_KEY = "sk-test-not-a-real-key-1234"          # 测试专用，不是任何真实服务的密钥
 M1 = "我先查一下行情和技术指标。"
 M2 = "根据工具返回的数据，这里是分析结论。"
+COMPLETION = "这是一次性补全的回答。"            # 不带工具的请求，没有排好的回答时回这一句
 DEFAULT_CALLS = [("get_quotes", {"symbols": ["600519"]}), ("get_technical_indicators", {"symbol": "600519"})]
 SIGNATURE = "sig-thought-0001"
 DETAILS_FRAGMENTS = [{"type": "reasoning.text", "text": "先", "index": 0, "format": "fake-v1"},
@@ -81,6 +86,7 @@ class FakeLLM:
         self.model_prefix = ""                        # 标准形状里给名称加的前缀（Gemini 的列表带 models/）
         self.ignore_cursor = False                    # 模拟不理会翻页参数、每次都回第一页的服务
         self.canned: dict[str, tuple[int, object]] = {}   # GET 路径 → (状态码, 正文)，优先于下面的模拟
+        self.completions: list[str] = []              # 不带工具的请求依次取这里的回答（见模块说明）
         self._n = 0
         self._flaky_hits = 0
         self._lock = threading.Lock()
@@ -191,7 +197,7 @@ class FakeLLM:
                     owner.reset()
                 elif path == "/_fake/config":
                     for key in ("reject_stream_options", "plain_json", "models", "page_size", "model_prefix",
-                                "ignore_cursor"):
+                                "ignore_cursor", "completions"):
                         if key in body:
                             setattr(owner, key, body[key])
                     for route, (code, answer) in (body.get("canned") or {}).items():
@@ -288,7 +294,7 @@ class FakeLLM:
                 early = owner._early_failure(turn_text, key)
                 if early:
                     return fail(early[0], "invalid_request_error", early[1])
-                parts, stop = owner._script(turn_text, after_tools)
+                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")))
                 stop_reason = {"tools": "tool_use", "length": "max_tokens", "refusal": "refusal"}.get(stop, "end_turn")
 
                 def event(payload: dict) -> None:
@@ -373,7 +379,7 @@ class FakeLLM:
                 early = owner._early_failure(turn_text, key)
                 if early:
                     return fail(*early)
-                parts, stop = owner._script(turn_text, after_tools)
+                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")))
                 finish = {"tools": "tool_calls", "length": "length", "refusal": "content_filter"}.get(stop, "stop")
                 usage = {"prompt_tokens": 1200, "completion_tokens": 50, "total_tokens": 1250}
 
@@ -469,10 +475,13 @@ class FakeLLM:
                     return 503, "upstream busy"
         return None
 
-    def _script(self, turn_text: str, after_tools: bool) -> tuple[list[tuple], str]:
+    def _script(self, turn_text: str, after_tools: bool, has_tools: bool = True) -> tuple[list[tuple], str]:
         """这一步模型"说"什么：内容片段列表和结束原因（end / tools / length / refusal）。"""
         def tool(name: str, args: dict) -> tuple:
             return ("tool", name, json.dumps(args, ensure_ascii=False))
+
+        if not has_tools:
+            return self._completion(turn_text)
 
         if "LOOP" in turn_text:
             return [("thinking", "还得再查"), tool("get_quotes", {"symbols": ["600519"]})], "tools"
@@ -498,10 +507,29 @@ class FakeLLM:
             return [("thinking", "出事了"), ("text", "说到一"), ("error", "upstream exploded")], "end"
         return [("thinking", "先想想"), ("text", M1), *[tool(n, a) for n, a in DEFAULT_CALLS]], "tools"
 
+    def _completion(self, turn_text: str) -> tuple[list[tuple], str]:
+        """请求里没带工具：模型没有工具可调，只回文字。"""
+        if "THINK" in turn_text:
+            return [("sleep", 3.0), ("thinking", "想了很久"), ("text", COMPLETION)], "end"
+        if "SLOW" in turn_text:
+            return [("thinking", "慢慢想"), ("text", "稍等，"), ("wait",)], "end"
+        if "LENGTH" in turn_text:
+            return [("thinking", "话太多"), ("text", "说到一半")], "length"
+        if "EMPTY" in turn_text:
+            return [], "end"
+        if "REFUSE" in turn_text:
+            return [("thinking", "不合适")], "refusal"
+        if "ERRCHUNK" in turn_text:
+            return [("thinking", "出事了"), ("text", "说到一"), ("error", "upstream exploded")], "end"
+        with self._lock:
+            text = self.completions.pop(0) if self.completions else COMPLETION
+        return [("thinking", "照着要求写"), ("text", text)], "end"
+
     def reset(self) -> None:
         """恢复成刚启动时的样子（给 /_fake/reset 用）。"""
         with self._lock:
             self.requests.clear()
+            self.completions.clear()
             self.reject_stream_options = self.plain_json = self.ignore_cursor = False
             self.models = [dict(m) for m in MODELS]
             self.page_size, self.model_prefix = 20, ""
