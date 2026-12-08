@@ -240,7 +240,8 @@ final class AIServerTests: XCTestCase {
         let ids = view["presets"]!.arrayValue!.map { $0["id"]!.stringValue! }
         XCTAssertEqual(Array(ids.prefix(4)), ["anthropic", "deepseek", "qwen", "zhipu"])
         XCTAssertEqual(ids.last, "other")
-        XCTAssertEqual(ids.count, 15)
+        XCTAssertEqual(ids.count, 17)
+        XCTAssertEqual(Array(ids.suffix(3)), ["ollama", "lmstudio", "other"])   // 本机的两个在"其他"前面
         XCTAssertTrue(view["presets"]!.arrayValue!.allSatisfy { Set($0.objectValue!.keys) == ["id", "name", "format", "base_url", "models", "note"] })
         XCTAssertFalse(FileManager.default.fileExists(atPath: e.dataDir.appendingPathComponent("ai_api.json").path))
 

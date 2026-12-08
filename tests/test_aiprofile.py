@@ -6,10 +6,11 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from stockagent.aiprofile import (FORMATS, PRESETS, ApiProfile, ProfileError, ProfileStore, build_profile,
+from stockagent.aiprofile import (FORMATS, PRESET_MAP, PRESETS, ApiProfile, ProfileError, ProfileStore, build_profile,
                                   is_local_host, normalize_base_url, presets_public)
 
 KEY = "sk-test-not-a-real-key-1234"          # 测试专用，不是任何真实服务的密钥
+LOCAL_PRESETS = ("ollama", "lmstudio")      # 本机的模型服务：只有它们的地址是 http://localhost，可以不填密钥
 
 
 @pytest.mark.parametrize("raw, fmt, expected", [
@@ -58,7 +59,7 @@ def test_presets_fill_in_the_address_and_format():
     ids = [x["id"] for x in presets_public()]
     assert ids[0] == "anthropic" and ids[-1] == "other" and len(ids) == len(set(ids))    # Claude 打头，"其他"收尾
     assert {"deepseek", "qwen", "zhipu", "kimi", "doubao", "ernie", "hunyuan", "minimax", "siliconflow",
-            "openai", "gemini", "xai", "openrouter"} <= set(ids)
+            "openai", "gemini", "xai", "openrouter", "ollama", "lmstudio"} <= set(ids)
 
 
 def test_every_preset_is_well_formed():
@@ -67,11 +68,37 @@ def test_every_preset_is_well_formed():
             assert (p.format, p.base_url, p.models) == ("", "", ())
             continue
         assert p.format in FORMATS and p.models and p.note, p.id
-        assert normalize_base_url(p.base_url, p.format) == p.base_url, p.id       # 已是规范形式，https
-        assert p.base_url.startswith("https://") and not any(" " in m for m in p.models), p.id
+        assert normalize_base_url(p.base_url, p.format) == p.base_url, p.id       # 已是规范形式
+        assert not any(" " in m for m in p.models), p.id
+        if p.id in LOCAL_PRESETS:                                                 # 本机的模型服务，见下一条
+            assert p.base_url.startswith("http://localhost:"), p.id
+        else:
+            assert p.base_url.startswith("https://"), p.id                        # 其余的一律 https
         built = build_profile(p.id, "", p.models[0], KEY)
         assert (built.provider, built.format, built.base_url) == (p.id, p.format, p.base_url)
     assert {x["id"]: x["note"] for x in presets_public()}["zhipu"].startswith("密钥在智谱开放平台")
+
+
+def test_local_presets_need_no_key_and_never_carry_one_elsewhere():
+    assert [p.id for p in PRESETS if is_local_host(urlsplit(p.base_url).hostname or "")] == list(LOCAL_PRESETS)
+    for pid in LOCAL_PRESETS:
+        p = PRESET_MAP[pid]
+        assert p.format == "openai" and p.base_url.endswith("/v1") and "API Key" in p.note, pid
+        bare = build_profile(pid, "", p.models[0], "")                             # 不填密钥也行
+        assert (bare.base_url, bare.api_key) == (p.base_url, ""), pid
+        port = urlsplit(p.base_url).port
+        lan = build_profile(pid, f"http://192.168.1.20:{port}/v1", p.models[0], "")  # 局域网另一台电脑：也可以不填
+        assert (lan.base_url, lan.api_key) == (f"http://192.168.1.20:{port}/v1", ""), pid
+        keyed = build_profile(pid, "", p.models[0], KEY)                          # 开了令牌的照样能填
+        assert keyed.api_key == KEY
+        moved = build_profile(pid, f"http://192.168.1.20:{port}/v1", p.models[0], "", keyed)
+        assert moved.api_key == ""                                                # 换到别的本机地址：不带上旧密钥
+        with pytest.raises(ProfileError, match="重新填写"):                        # 换到外面的地址：要重新填
+            build_profile(pid, "https://models.example.com/v1", p.models[0], "", keyed)
+        with pytest.raises(ProfileError, match="请填写 API Key"):
+            build_profile(pid, "https://models.example.com/v1", p.models[0], "")
+        with pytest.raises(ProfileError, match="https"):                          # 外面的地址不能用 http
+            build_profile(pid, f"http://models.example.com:{port}/v1", p.models[0], KEY)
 
 
 def test_listing_rules_are_well_formed_and_stay_on_the_same_host():

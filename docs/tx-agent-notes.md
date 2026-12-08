@@ -256,7 +256,7 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
   以后别的跑代码的工具（装包、装模块、Python 指标 / 策略 / 因子）参数里没有 `code` 的，也照这样给。
 - 后端会话：`Store` 加一个公开的 `delete_messages_from(cid, message_id) -> int`（删掉一段对话里从某条消息起的全部消息），
   "从这里改"要用；加了以后 `service.delete_messages_from` 自动改用它。
-- 后端会话（12-09 记下，还没发）：不问用户的那条路（`tools.py` 的 `extra_tools()`：Managed Agents、演示大脑、助手模块没起来时的
+- 后端会话（terminal-server，12-09 发了）：不问用户的那条路（`tools.py` 的 `extra_tools()`：Managed Agents、演示大脑、助手模块没起来时的
   TurnHooks）和 MCP 的只读工具，现在也会带上**用户从文件装上的模块**自称只读的工具（`set_extra_tools` 的取法遍历注册表里全部模块）。
   助手这边已经改成先问（见 2.2）；那两条路要不要排除 `builtin=False` 的模块，由后端会话定。
 - `tests/test_server.py::test_signals_for_one_stock_and_the_watchlist` 断言 `features == ["screen", "signals"]`，
@@ -476,3 +476,31 @@ MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面）�
 - 只对本地的模拟模型服务验证过；没在真的模型上看过它会不会在该记的时候记、该查的时候查，也没看过技能照着做的效果。
 - 知识库只收文本；没有按文件夹导入磁盘上的一批文件（Talyx 是读磁盘上的文件夹），要的话以后加"导入一个文件夹"。
 - 记忆没有"自动从对话里总结"：只在用户明确让记、或者说了以后还会用到的偏好时，助手才调 `memory_save`（提示词里这么写的），记不记由模型判断。
+
+## 12. 第 10 项：本机模型（Ollama、LM Studio 两个预设）
+
+- 2026-12-09 读的官方文档：docs.ollama.com 的 openai-compatibility、anthropic-compatibility、faq、capabilities/tool-calling、
+  api/authentication；lmstudio.ai/docs/developer 的 openai-compat（含 tools、chat-completions、models）、anthropic-compat（含 messages）、
+  core/authentication、core/server。没凭记忆填。
+- 两个预设都用 OpenAI 兼容格式（`aiprofile.PRESETS`，排在"其他服务"前面）：
+  - **Ollama**：`http://localhost:11434/v1`。文档说客户端要给一个密钥值、Ollama 不看；本机接口不要认证。`/v1/chat/completions` 支持
+    `tools`、`stream_options`，**不支持 `tool_choice`**（wire 本来就不发它）；有 `/v1/models`。建议的模型 `qwen3:8b`、`gpt-oss:20b`
+    （文档示例里的名字），实际用哪个点「读取模型列表」挑。
+  - **LM Studio**：`http://localhost:1234/v1`（文档示例用的端口，文档没说它是默认值）。默认不要认证；0.4.0 起可以在开发者页面的服务设置里
+    打开「Require Authentication」、用令牌。工具调用支持，流式时工具调用分块送；有 `/v1/models`。建议的模型 `openai/gpt-oss-20b`（文档示例）。
+  - 两家都有 Anthropic 兼容的 `/v1/messages`，没选它：OpenAI 兼容这条在这里测得更全（模拟服务按各家的差异把关），LM Studio 的 Anthropic
+    接口文档没写工具支持到什么程度。想用的话选「其他服务」、格式选 Anthropic，地址填 `http://localhost:11434` 或 `http://localhost:1234`。
+- **没有密钥怎么处理**：不用新做。`aiprofile.is_local_host` 本来就让本机和局域网地址用 http、可以不填密钥，不填时请求不带 Authorization 头
+  （`tests/test_model_list.py::test_local_service_without_a_key_sends_no_auth_header`）。新加的
+  `test_local_presets_need_no_key_and_never_carry_one_elsewhere` 对两个预设逐个核对：不填能存；局域网另一台电脑的地址也能不填；
+  填了（LM Studio 开了令牌）照常用；换到别的本机地址不带上旧密钥；换到外面的地址要重新填；外面的地址不能用 http。
+  `test_every_preset_is_well_formed` 对其余 15 项的 https 要求不变，只对写明的两项（`LOCAL_PRESETS`）改成查 `http://localhost:`。
+- **上下文长度**：助手的系统提示词加工具说明约 2 万个 token（12-09 按默认给出的 57 个工具、约 4.3 万字估的）。Ollama 默认上下文只有
+  4096（它的 FAQ），设置页的提示写了启动前把 `OLLAMA_CONTEXT_LENGTH` 设到 32768 以上；LM Studio 写的是加载模型时把上下文长度调大。
+- **Swift 版**：预设经共用数据表给它。在干净副本（HEAD + aiprofile.py）里跑 `ios/shared_data.py export`，核对只多了这两项再拷回来；
+  `AIServerTests.swift` 里预设的个数 15 → 17，并核对最后三项的顺序。干净副本里 `test_ios_shared_data`、`test_ios_fixtures` 都过；
+  `swift test --package-path ios/KanpanCore` 202 条 XCTest 全过。
+- 没验证的：这台电脑上没有 Ollama、LM Studio，没连过真的本机服务。两家 `/v1/models` 的返回格式文档没给样例，按 OpenAI 的 `data[].id` 读；
+  Ollama 的 `/v1` 流式时工具调用、`usage` 怎么给，LM Studio 认不认 `stream_options`（不认时 wire 会去掉重试），都没核对过。
+  本机的小模型面对 57 个工具能不能用好，也没试过。
+- CLAUDE.md 里"服务预设……15 项"要改成 17 项（加 Ollama、LM Studio），那是 leader 管的文件，没动，最后汇报时说。

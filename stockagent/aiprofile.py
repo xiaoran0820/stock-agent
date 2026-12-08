@@ -44,8 +44,8 @@ class Preset:
     listing: dict = field(default_factory=dict)
 
 
-# 接口地址、模型名称和各家的特殊要求是 2026-11-22 对照各家官方文档核对的。模型名称更新很快，改这张表之前
-# 先重新查文档；用户也可以在设置页里直接填别的模型名称。
+# 接口地址、模型名称和各家的特殊要求是 2026-11-22 对照各家官方文档核对的（Ollama、LM Studio 两项是 2026-12-09）。
+# 模型名称更新很快，改这张表之前先重新查文档；用户也可以在设置页里直接填别的模型名称。
 PRESETS = (
     Preset("anthropic", "Claude（Anthropic）", "anthropic", f"https://{ANTHROPIC_HOST}",
            ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
@@ -103,6 +103,21 @@ PRESETS = (
                 "或者到它的网站上复制，要选支持工具调用的。",
            extra={"provider": {"require_parameters": True}},    # 只路由到支持工具调用的上游，否则工具会被悄悄忽略
            listing={"query": {"supported_parameters": "tools"}, "note": "只列出支持工具调用的模型"}),
+    # 本机的模型服务（地址是 http://localhost，is_local_host 放行 http 和不填密钥）。两家都用 OpenAI 兼容的 Chat Completions：
+    # Ollama 文档写明这个接口支持 tools、stream_options，不支持 tool_choice（wire 不发它）；LM Studio 文档写明支持工具调用、
+    # 流式时工具调用分块送。助手的提示词和工具说明约 2 万个 token（2026-12-09 按 57 个工具的字数估的），上下文要调大。
+    Preset("ollama", "Ollama（本机）", "openai", "http://localhost:11434/v1",
+           ("qwen3:8b", "gpt-oss:20b"),
+           note="在这台电脑上跑开源模型，不用填 API Key（Ollama 不检查密钥）。先用 ollama pull 下载模型，再点「读取模型列表」"
+                "挑一个支持工具调用的。Ollama 默认的上下文只有 4096 个 token，放不下助手的提示词和工具说明（约 2 万个 token）："
+                "启动 Ollama 之前把环境变量 OLLAMA_CONTEXT_LENGTH 设成 32768 或更大。模型在局域网另一台电脑上的，"
+                "那边设 OLLAMA_HOST=0.0.0.0:11434，这里把 localhost 换成那台电脑的地址。"),
+    Preset("lmstudio", "LM Studio（本机）", "openai", "http://localhost:1234/v1",
+           ("openai/gpt-oss-20b",),
+           note="在这台电脑上跑开源模型：在 LM Studio 里启动本机服务、加载模型，再点「读取模型列表」挑一个。地址里的 1234 是"
+                "它文档示例用的端口，改过就照实际的填。默认不用填 API Key；在开发者页面的服务设置里打开了「Require Authentication」"
+                "的，填在那里创建的令牌。加载模型时把上下文长度调到 32768 以上（助手的提示词和工具说明约 2 万个 token）。"
+                "模型在局域网另一台电脑上的，那边打开「Serve on Local Network」，这里把 localhost 换成那台电脑的地址。"),
     Preset("other", "其他服务", "", "", (),
            note="照服务商文档填写接口地址和模型名称。大多数服务（包括本机的模型服务）用的是 OpenAI 兼容格式。"),
 )

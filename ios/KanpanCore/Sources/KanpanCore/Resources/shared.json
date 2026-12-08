@@ -868,6 +868,33 @@
     }
    },
    {
+    "id": "ollama",
+    "name": "Ollama（本机）",
+    "format": "openai",
+    "base_url": "http://localhost:11434/v1",
+    "models": [
+     "qwen3:8b",
+     "gpt-oss:20b"
+    ],
+    "note": "在这台电脑上跑开源模型，不用填 API Key（Ollama 不检查密钥）。先用 ollama pull 下载模型，再点「读取模型列表」挑一个支持工具调用的。Ollama 默认的上下文只有 4096 个 token，放不下助手的提示词和工具说明（约 2 万个 token）：启动 Ollama 之前把环境变量 OLLAMA_CONTEXT_LENGTH 设成 32768 或更大。模型在局域网另一台电脑上的，那边设 OLLAMA_HOST=0.0.0.0:11434，这里把 localhost 换成那台电脑的地址。",
+    "extra": {},
+    "echo_reasoning": true,
+    "listing": {}
+   },
+   {
+    "id": "lmstudio",
+    "name": "LM Studio（本机）",
+    "format": "openai",
+    "base_url": "http://localhost:1234/v1",
+    "models": [
+     "openai/gpt-oss-20b"
+    ],
+    "note": "在这台电脑上跑开源模型：在 LM Studio 里启动本机服务、加载模型，再点「读取模型列表」挑一个。地址里的 1234 是它文档示例用的端口，改过就照实际的填。默认不用填 API Key；在开发者页面的服务设置里打开了「Require Authentication」的，填在那里创建的令牌。加载模型时把上下文长度调到 32768 以上（助手的提示词和工具说明约 2 万个 token）。模型在局域网另一台电脑上的，那边打开「Serve on Local Network」，这里把 localhost 换成那台电脑的地址。",
+    "extra": {},
+    "echo_reasoning": true,
+    "listing": {}
+   },
+   {
     "id": "other",
     "name": "其他服务",
     "format": "",
