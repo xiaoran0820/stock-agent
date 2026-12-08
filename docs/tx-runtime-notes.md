@@ -3,7 +3,7 @@
 方案在 `docs/terminal-plan.md` 8.7、8.9。这份是 tx-runtime 会话的记录：**先定下来的接口**（第 1~8 节，别的会话照着接）、
 参考了 Talyx 的什么（第 10 节）、做了什么、怎么验的、没做到和没验到的（第 11 节）。
 
-> 状态（随做随改）：接口已定，代码在写。第 11 节记每一项的提交号。
+> 状态（随做随改）：工作进程、安全开关、给别的模块的 Python 接口能用了（第 11 节）；笔记本、装包、装模块在写。
 
 ## 0. 一句话
 
@@ -26,6 +26,8 @@
   2. 带口令：请求头 `X-Runtime-Token: <口令>`。口令由页面加载时调 `GET /api/runtime/token` 取（每次打开页面取一个，
      只在这次服务运行期间有效，12 小时过期，同时最多 50 个，多了丢最旧的）。服务重启后旧口令作废，页面收到
      `{"code": "token"}` 的 403 时重取一次再试。
+  门槛没过一律 403，回应是 `{"error": 给人看的中文, "code": "off" | "remote" | "origin" | "token"}`
+  （`gate.Denied`，运行环境自己挂了这个异常的处理函数；它是 `HTTPException` 的子类，别的模块的路由里抛出来也是这个样子）。
   3. 全局已有的规矩照旧：非 GET 带 `X-Requested-With: stockagent`；设了口令要登录。
 - **工作进程的环境变量**：从服务的环境复制，去掉像凭据的变量——名字以 `ANTHROPIC_`、`OPENAI_`、`CLAUDE_`、`AWS_`、`AZURE_`
   开头的，名字里带 `TOKEN`、`SECRET`、`PASSWORD`、`PASSWD`、`API_KEY`、`APIKEY`、`ACCESS_KEY`、`CREDENTIAL`、`AUTH` 的，
@@ -51,10 +53,10 @@ rt = getattr(deps.app.state, "runtime", None)      # None = 运行环境模块�
 |---|---|
 | `rt.enabled` | 开关开着没有 |
 | `rt.why_not()` | 现在不能跑的原因（一句中文），能跑时是 `None`：开关没开 / 安装包版起不了工作进程 / … |
-| `rt.check(request)` | 网页请求的门槛（第 1 节），不通过抛 `HTTPException(403, …)`，`detail` 是给人看的中文 |
+| `rt.check(request)` | 网页请求的门槛（第 1 节），不通过抛 `gate.Denied`（`HTTPException` 403 的子类，`detail` 是给人看的中文，`code` 见第 1 节） |
 | `rt.run(code, inputs=None, *, returns=("result",), timeout=30, label="")` | 一次性跑一段代码，返回 `RunResult`（下面） |
 | `rt.session(label="", *, preload_q=False)` | 保留变量的会话，返回 `Session`；用完 `close()`，或者 `with rt.session() as s:` |
-| `rt.Problem` | 平台的问题（开关没开、起不了工作进程、会话已经关了）的异常类，`str(exc)` 是给人看的中文 |
+| `rt.Problem` | 平台的问题（开关没开、起不了工作进程、会话已经关了、inputs 传不过去）的异常类，`str(exc)` 是给人看的中文。路由里没接住时，运行环境挂的处理函数把它变成 409 `{"error": …}` |
 
 `rt.run` 的参数：
 
@@ -85,11 +87,17 @@ with rt.session(label="quant.strategy") as s:
     r = s.execute("sig = bars.close.rolling(20).mean()", timeout=60)
     sig = s.get("sig")                      # 取回来（没有这个变量抛 KeyError）
     s.variables()                           # [{name, type, shape, size, repr}]
+    s.table("df")                           # 一个变量的表格预览（DataFrame / Series / 数组），别的类型 None
     s.interrupt(); s.restart()              # 中断正在跑的；重启（变量全没）
 ```
 
-`execute` 不传 `timeout` 就一直等（笔记本这样用）；跑的时候想看输出，传 `on_output=lambda output: …`（在别的线程里回调）。
+`execute` 不传 `timeout` 就一直等（笔记本这样用）；跑的时候想看输出，传 `on_output=lambda output: …`
+（nbformat 的一条输出，在调用 `execute` 的那个线程里、`execute` 还没返回时回调）。
 会话里最后一行是表达式时，它的值作为 `execute_result` 输出（和 Jupyter 一样）。
+一个会话一次只做一件事：`execute` / `set` / `get` / `variables` 排队；`interrupt`、`restart`、`close` 随时可以在别的线程里调。
+`interrupt` 只发中断（代码不理会时不会自动杀，要停就 `restart`，正在跑的那次 `execute` 返回 `"interrupted"`）。
+进程意外退出后 `status` 是 `"crashed"`，下次用这个会话时自动起一个新进程（变量没了，和 Jupyter 一样）。
+开关被关掉时所有会话的进程都停掉（会话对象还在，开关再打开后接着用）。
 
 ## 3. 值怎么过进程边界
 
@@ -120,11 +128,15 @@ with rt.session(label="quant.strategy") as s:
 - 通信：工作进程的标准输入收请求、一个复制出来的私有管道发回应；它自己的文件描述符 1、2 都指到标准错误，
   服务这边一直读着（只留最后 64 KB），C 扩展直接写 fd 的输出、`faulthandler` 的崩溃记录在这里，进程意外退出时附在说明里。
 - 中断：服务发一条"中断"消息，工作进程的读线程把 SIGINT 发给自己的主线程（POSIX 用 `pthread_kill`，能把 `time.sleep`
-  这类阻塞叫醒）；Windows 上用 `_thread.interrupt_main()` 再置位 CPython 的 `_PyOS_SigintEvent`（办法取自 Talyx 的
-  `kernel_launch.py`，Apache-2.0）。2 秒还没停，界面给"强制停止"（重启）。
+  这类阻塞叫醒）；Windows 上先用 `signal.raise_signal(SIGINT)`（CPython 的 C 层处理函数会置位 SIGINT 事件，叫醒
+  `time.sleep`），不行时退到 `_thread.interrupt_main()` 再置位 `_PyOS_SigintEvent`（后一个办法取自 Talyx 的
+  `kernel_launch.py`，Apache-2.0）。一次性运行到点中断，2 秒还没停就杀；会话里只中断不杀，界面给"强制停止"（重启）。
+- 备用进程：真正启动服务时（`deps.live`），一次性运行用完以后在后台起一个备用的（先 import 好 numpy、pandas），
+  下一次直接用它；闲置 10 分钟收掉。测试里不起（测试里要试它，自己建 `RuntimeService(spare=True)`）。
 - 进程组：POSIX 上 `start_new_session=True`，Windows 上 `CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`，终端里的 Ctrl+C
   不会连带打断，也不弹黑窗口。服务退出时（标准输入读到结尾）工作进程自己退出；应用关闭时把还活着的都杀掉。
 - 测试里起的工作进程带一个只在测试里用的开关：进程里本机以外的连接一律拒绝（断网保护拦不到子进程）。
+  判断"在测试里"看环境变量 `PYTEST_CURRENT_TEST`（pytest 跑每个测试时设的），不用改 conftest。
 
 ## 5. 笔记本
 
@@ -308,4 +320,29 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 
 （随做随记。）
 
-- 待 leader 处理：`packaging/desktop/launch.py` 认 `--kanpan-runtime-worker`（第 4 节），安装包里才能起工作进程。
+- leader 已在 `0fd9341` 让 `packaging/desktop/launch.py` 认 `--kanpan-runtime-worker`（第 4 节）；有测试核对入口里还认这个参数。
+  **安装包里起工作进程没有实际打包试过**（没有在本机打 dmg、也没在 Windows 安装包里跑）。
+
+### 工作进程 + 安全开关（第 1~4 节）
+
+做了：`stockagent/server/runtime/` 的 `codec.py`、`worker.py`、`process.py`、`gate.py`、`service.py`、`api.py`
+（`/api/runtime/status`、`/token`、`/settings`、`/run`，工具目录里的 `runtime_run_python`）。
+
+验证（`tests/test_runtime_codec.py`、`test_runtime_worker.py`、`test_runtime_gate.py`，都起真的子进程、都断网）：
+- 值过进程边界：普通值、numpy 各种 dtype（含大端、不连续、0 维）、pandas 各种列和索引（带时区、MultiIndex、重复列名）原样回来；
+  解码遇到不认识的标签、object 数组的原始字节、字节数对不上、引用不存在的字节段都报错；200 万个数的数组来回不变成列表。
+- 一次性运行：输入输出、取不到的变量记在 `missing`、每次都是新进程、报错的行号和只留用户代码那几层、语法错误的行号、
+  `sys.exit` 算出错不算崩溃、超时中断（`time.sleep`）、不理中断的代码 2 秒后被杀、`os._exit` 和真的段错误不连累服务、
+  输出超过 1 MB 截断并说明、`input()` 不能用、中文和 emoji 来回、并行跑、开关关掉时正在跑的被停下并说明原因。
+- 环境：假的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`…_TOKEN`、`AWS_SECRET_…`、`…PASSWORD`、`…CREDENTIAL…`、`…AUTH`
+  都没传过去（只比较变量名，不打印值），普通变量照传；项目的 `.env` 不会被用户代码间接读进来；测试里的工作进程连不了外网。
+- 会话：放变量、取变量、变量列表、`execute_result`、`display(表)`、自带的 `chart()`、报错的格子号和行号、中断后变量还在、
+  重启后变量没了、不理中断的代码要重启才停、崩了以后下次自动起新的、`input()` 由调用方回答。
+- 门槛（HTTP）：默认关；关着时跑代码 403 `off`；写操作没带 Origin、别的网页的 Origin、本机别的端口、`null`、
+  `Sec-Fetch-Site: cross-site`、没带口令、编的口令都 403；别的网页取不到口令；开关本身也要 Origin 和口令；
+  服务重启后旧口令作废、开关留着；别的设备（登录了的）403 `remote`，不能自己打开"允许"，本机打开后能跑，
+  但开关仍然只能在本机改；没登录的设备在应用的登录检查那里就挡住了；口令 12 小时过期、最多 50 个；设置文件坏了算关。
+- 备用进程：用完一次以后起一个、下一次用的就是它（里面 pandas 已经 import 好）、关服务时杀掉。
+
+没验到：Windows 上的中断（`raise_signal` / `_PyOS_SigintEvent`）、杀进程、编码只能等 GitHub Actions 的 Windows 机器跑这些测试；
+Windows 上用户代码自己起的子进程，杀工作进程时不会跟着被杀（POSIX 上是整个进程组一起杀）。
