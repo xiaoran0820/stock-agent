@@ -154,7 +154,8 @@ export function heatmap({ xs, ys, grid, xName, yName, format, best = null, highe
     const s = (v - lo) / (hi - lo);
     return higherIsBetter ? s : 1 - s;
   };
-  const head = h("tr", {}, h("th", { scope: "col", class: "q-heat-corner" }, ys.length > 1 ? `${yName} ╲ ${xName}` : xName),
+  // 两个轴的名字写在表格上面一行（放在左上角那格里会把整张表撑宽，手机上第三列就看不到了）
+  const head = h("tr", {}, h("th", { scope: "col", class: "q-heat-corner" }, ""),
     ...xs.map((x) => h("th", { scope: "col" }, String(x))));
   const body = ys.map((y, yi) => h("tr", {}, h("th", { scope: "row" }, ys.length > 1 ? String(y) : "—"),
     ...xs.map((x, xi) => {
@@ -168,8 +169,10 @@ export function heatmap({ xs, ys, grid, xName, yName, format, best = null, highe
       const text = ok ? format(v) : "—";
       return h("td", attrs, onPick && ok ? h("button", { type: "button", class: "q-heat-btn", onClick: () => onPick(xi, yi) }, text) : text);
     })));
-  return h("div", { class: "table-wrap q-heat-wrap" },
-    h("table", { class: "q-heat" }, caption ? h("caption", { class: "sr-only" }, caption) : null, h("thead", {}, head), h("tbody", {}, ...body)));
+  return h("div", { class: "q-heat-block" },
+    h("p", { class: "q-heat-axes" }, ys.length > 1 ? `横着是${xName}，竖着是${yName}` : `横着是${xName}`),
+    h("div", { class: "table-wrap q-heat-wrap" },
+      h("table", { class: "q-heat" }, caption ? h("caption", { class: "sr-only" }, caption) : null, h("thead", {}, head), h("tbody", {}, ...body))));
 }
 
 /** 横条（衰减、分层的平均收益这类几个数的比较）：[{ label, value }]，正负分两边，0 在中间。不用涨跌色，用第一个数据色。 */

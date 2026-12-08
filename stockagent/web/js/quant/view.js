@@ -20,6 +20,7 @@ const LOADERS = {
   model: async () => (await import("./model.js")).ModelPart,
   alloc: async () => (await import("./alloc.js")).AllocPart,
   backtest: async () => (await import("./backtest.js")).BacktestPart,
+  check: async () => (await import("./check.js")).CheckPart,
 };
 const TABS = [["data", "数据仓"], ["factor", "因子"], ["model", "模型"], ["alloc", "资产配置"], ["backtest", "策略回测"],
   ["check", "扫描与验证"], ["holdout", "留出期"], ["library", "成果库"], ["runs", "运行记录"], ["colab", "Colab"]].filter(([id]) => LOADERS[id]);

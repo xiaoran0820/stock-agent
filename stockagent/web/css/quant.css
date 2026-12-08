@@ -63,6 +63,9 @@
 
 /* 表格：app.css 的 table.data；最后一列的小按钮贴右 */
 .q-table { min-width: 0; }
+/* 表格的读屏标题（caption.sr-only）是绝对定位的：外面没有定位过的祖先时它就逃出 .stage 的滚动区，
+   落在页面下方很远处，把整个文档撑得能滚（12-09 在 375 宽的扫描页量到文档高 1229）。表格外框定位一下就关在框里了 */
+.q-table, .q-heat-wrap { position: relative; }
 .q-table td.q-cell-btn, .q-table th.q-cell-btn { width: 1%; padding-left: 0; text-align: right; }
 .q-table td .tag { vertical-align: 1px; }
 /* 文字列（名称、来源、状态）靠左；table.data 默认除第一列外都靠右（给数字） */
@@ -127,7 +130,7 @@
 .q-checks { display: grid; }
 .q-check { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-2) var(--pad); border-top: 1px solid var(--line); }
 .q-check:first-child { border-top: 0; }
-.q-check > .tag { justify-self: start; margin-top: 2px; }
+.q-check > .tag { justify-self: start; align-self: start; margin-top: 2px; }   /* 不写 align-self 会被拉成整行高（窄屏一项好几行时是个高框） */
 .q-check-main { display: grid; gap: 2px; min-width: 0; }
 .q-check-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); font-size: var(--fs); }
 .q-check-line b { font-weight: 600; }
@@ -164,6 +167,17 @@
 .q-setting-line { font-size: var(--fs-sm); color: var(--text-2); }
 .q-holdout-line { margin-top: var(--sp-1); }
 .q-result > .q-panel > .q-panel-body > .q-done, .q-result > .q-panel > .q-panel-body > .notice-box { margin: 0 var(--pad) var(--sp-3); }
+
+/* 扫描与验证：底的那组（取「策略回测」里填的）、扫哪几个参数（横轴、纵轴各一行：参数、取值、去掉；下面一行小字是现在的值） */
+.q-base { display: grid; gap: var(--sp-1); }
+.q-base-text { font-size: var(--fs); line-height: var(--lead-note); overflow-wrap: anywhere; }
+.q-axes { display: grid; gap: var(--sp-2); }
+.q-axes:empty { display: none; }
+.q-axis { display: grid; grid-template-columns: 2.5em minmax(0, 11em) minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); align-items: center; }
+.q-axis-now { grid-column: 2 / -1; font-size: var(--fs-xs); }
+.q-axis-now:empty { display: none; }
+.q-rules { margin-top: var(--sp-2); }
+.q-metrics .v.is-watch { color: var(--watch-text); }
 
 /* 回测报告的目录（ui.js 的 toc）：11 部分一排小按钮，点了滚到那一部分；放不下就折行 */
 .q-report-nav { padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line); }
@@ -237,6 +251,8 @@
 .q-bars.has-neg .q-bar-track::after { content: ""; position: absolute; top: -2px; bottom: -2px; left: 50%; width: 1px; background: var(--line-3); }
 
 /* 热力图：格子底色 = 第一个数据色按 --mix 和卡片底色混；字一律正文色（最深的格子也看得清）。挑中的那格描一圈橙线 */
+.q-heat-block { display: grid; gap: var(--sp-1h); min-width: 0; }
+.q-heat-axes { font-size: var(--fs-xs); color: var(--text-2); }
 .q-heat-wrap { margin: 0; }
 .q-heat { border-collapse: separate; border-spacing: 2px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .q-heat th { padding: 0 var(--sp-2); font-weight: 500; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; text-align: center; }
