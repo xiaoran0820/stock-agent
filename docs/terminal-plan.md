@@ -450,6 +450,15 @@ POST /mcp                               JSON-RPC 2.0：initialize、ping、tools
 运行环境（会话 tx-runtime，8.7 加的第七个会话）的文件是 `stockagent/server/runtime/**`、`stockagent/web/js/runtime/**`、`web/css/runtime.css`、
 `tests/test_runtime_*.py`、`docs/tx-runtime-notes.md`；`packaging/desktop/launch.py` 里认工作进程参数的那几行是它提出、leader 改的。
 
+**12-09 06:40 再改的几处**：界面会话 05:49、行情会话 05:35 各卡在一个只有用户能点的确认框上（命令里 `cd …` 之后接了 `rm -f`），
+leader 停不了、也不能替用户点，要等用户醒来。卡住期间：
+
+- 「工具和调用记录」页（5.8 给人看的那一页）改由后端会话做，排在研究页面之后；装模块的页面 tx-runtime 放在自己的 `web/js/runtime/**` 里；
+  tx-agent 的页面照旧在 `web/js/agent/**`。各会话在 `stockagent/web/js/registry.js` 的 MODULES 里加、改**自己那一行**不用先问界面会话，
+  提交只带这一个文件。界面会话没提交的文件（`app.css`、`index.html`、`main.js`、`views/` 下几个、`web/js/workspace/`）别人不碰。
+- 行情模块的只读工具 `market_orderflow_bars`（8.7「警报的条件」要的）由 leader 代加，行情会话回来后接着做可登记的数据源。
+- 规矩加一条：**命令里别在 `cd …` 后面接 `rm`**（删 scratchpad 里的东西也算）。要干净目录用 `mktemp -d` 新建，要重写的文件直接覆盖或换个名字。
+
 第 6 节的规矩全部照旧，再加几条：
 
 - 要动别人名下的文件（比如现有的 `web/js/views/chat.js` 归界面会话，`tests/` 里已有的测试归后端会话），先发消息给文件的主人，说清要改哪几行，由对方改或者对方同意后再改。

@@ -169,7 +169,7 @@ def minute_bars_json(symbol: str, period: int, count: int | None, final_only: bo
 
 # ------------------------------------------------------------ 工具（给助手） ----
 
-def _tools(wl: Watchlists) -> list[dict]:
+def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None) -> list[dict]:
     def t_overview(args: dict):
         board = str(args.get("board") or "cn")
         out = ov.board(board)
@@ -206,7 +206,18 @@ def _tools(wl: Watchlists) -> list[dict]:
         return events_mod.by_symbols(wl.symbols(list_id), int(args.get("back_days") or 7),
                                      int(args.get("ahead_days") or 60))
 
-    return [
+    def t_orderflow_bars(args: dict):
+        # 和 GET /api/market/orderflow/bars 同样的参数、同样的返回（方案 8.7）。别的模块在后台要这份数时经
+        # deps.registry.read("market_orderflow_bars", …) 调它（图表的警报），不自己再录一份。只读录到的，不会替人开始录。
+        symbol = str(args.get("symbol") or "").strip()
+        if not symbol or len(symbol) > 20:
+            raise ValueError("symbol 要给，不超过 20 个字符")
+        end, step = args.get("end"), args.get("step")
+        return orderflow.bars(recorder, symbol, int(args.get("period") or 1), int(args.get("count") or 200),
+                              None if end is None else int(end), None if step is None else float(step),
+                              bool(args.get("levels")))
+
+    out = [
         {"name": "market_overview", "title": "看市场总览",
          "description": "某个市场此刻的主要指数，A 股和美股另带涨跌家数、涨跌幅分布（美股按标普500 成分股统计）。"
                         "board：cn（A 股）、hk（港股）、us（美股）、global（全球指数、汇率、商品、加密货币）。只读行情。",
@@ -248,6 +259,22 @@ def _tools(wl: Watchlists) -> list[dict]:
              "ahead_days": {"type": "integer", "minimum": 0, "maximum": 365}}},
          "handler": t_watch_events},
     ]
+    if recorder is not None:
+        out.append(
+            {"name": "market_orderflow_bars", "title": "看录到的订单流",
+             "description": "某个代码录到的逐笔成交按 K 线合起来：每根的主动买量、主动卖量、Delta、笔数、这一根录全了没有（coverage），"
+                            "levels 为真时带按价位的分布。只有在看板「数据源 → 订单流录制」里录过的时段才有数；没录过的返回空的 bars 和一句说明，"
+                            "不会替你开始录。period 是分钟数：A 股 1、5、15、30、60、1440（日），加密货币另有 240；"
+                            "end 是最后一根的截止时间（unix 秒），不给就是到最新；step 是价位步长。只读。",
+             "effects": ["read"],
+             "input_schema": {"type": "object", "properties": {
+                 "symbol": {"type": "string", "maxLength": 20, "description": "代码，如 600519.SH、BTCUSDT"},
+                 "period": {"type": "integer", "enum": [1, 5, 15, 30, 60, 240, 1440]},
+                 "count": {"type": "integer", "minimum": 1, "maximum": orderflow.MAX_BARS},
+                 "end": {"type": "integer", "minimum": 0}, "step": {"type": "number", "exclusiveMinimum": 0},
+                 "levels": {"type": "boolean"}}, "required": ["symbol"]},
+             "handler": t_orderflow_bars})
+    return out
 
 
 # ------------------------------------------------------------ 挂路由 ----
@@ -480,4 +507,4 @@ def register(deps):
             finally:
                 db.close()
 
-    return {"features": ["market"], "tools": _tools(wl), "close": close}
+    return {"features": ["market"], "tools": _tools(wl, recorder), "close": close}

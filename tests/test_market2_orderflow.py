@@ -455,6 +455,37 @@ def test_recording_endpoints(client, fake_net):
     no_recommending(json.dumps(client.get("/api/market/recordings").json(), ensure_ascii=False))
 
 
+def test_other_modules_read_recorded_bars_through_the_tool(client, fake_net):
+    """图表的警报在后台要订单流时，经注册表调只读工具 market_orderflow_bars：和接口同样的参数、同样的返回，
+    没录过的如实说没录过，不替人开始录（方案 8.7）。"""
+    from stockagent.server.registry import ToolUnavailable
+
+    reg = client.app.state.modules
+    empty = reg.read("market_orderflow_bars", {"symbol": "600519.SH"})
+    assert empty["bars"] == [] and empty["recording"] is None and "还没有录过" in empty["notes"][0]
+    assert client.get("/api/market/recordings").json()["items"] == []            # 问一下不会开始录
+
+    CnFeed(fake_net)
+    client.post("/api/market/recordings", json={"symbol": "600519.SH", "name": "贵州茅台"})
+    client.app.state.market["recorder"].run_once(cn_ts(DAY, "09:40:00"))
+    for args in ({"symbol": "600519.SH", "period": 1, "levels": True}, {"symbol": "600519.SH", "period": 5, "count": 3},
+                 {"symbol": "600519.SH", "period": 1, "step": 0.5, "end": int(cn_ts(DAY, "09:36:00"))}):
+        params = {k: (str(v).lower() if isinstance(v, bool) else v) for k, v in args.items()}
+        assert reg.read("market_orderflow_bars", args) == client.get("/api/market/orderflow/bars", params=params).json()
+    out = reg.read("market_orderflow_bars", {"symbol": "600519.SH", "levels": True})
+    assert out["bars"][0]["coverage"] == "full" and out["bars"][0]["levels"] and out["recording"] == "running"
+
+    with pytest.raises(ValueError, match="周期"):
+        reg.read("market_orderflow_bars", {"symbol": "600519.SH", "period": 7})
+    with pytest.raises(ValueError):
+        reg.read("market_orderflow_bars", {})
+    with pytest.raises(ToolUnavailable):                                          # 别的模块只调得了只读的
+        reg.read("market_no_such_tool", {})
+    spec = next(t for t in reg.tools() if t["name"] == "market_orderflow_bars")
+    assert spec["effects"] == ["read"]
+    no_recommending(spec["title"] + spec["description"])
+
+
 def test_recording_needs_the_csrf_header(client):
     r = client.post("/api/market/recordings", json={"symbol": "600519.SH"}, headers={"X-Requested-With": ""})
     assert r.status_code == 403
