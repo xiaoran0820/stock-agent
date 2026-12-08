@@ -293,7 +293,7 @@ def register_all(deps: Deps, modules: list[tuple[str, str, str]] | None = None) 
     states = [ModuleState(mid, name, package) for mid, name, package in (MODULES if modules is None else modules)]
     registry = Registry(states)
     deps.registry = registry
-    for state in states:
+    for state in list(states):      # 复制一份再遍历：模块在 register() 里调 registry.add 会往这张表里追加，别再装第二遍
         _load(state, deps)
 
     @deps.app.get("/api/modules")

@@ -191,3 +191,45 @@ def register(deps):
         assert "ext" not in client.get("/api/status").json()["features"]
         assert reg.remove(deps, "ext") is False
         assert reg.remove(deps, registry.MODULES[0][0]) is False              # 自带的不让卸
+
+
+def test_a_module_may_add_another_while_starting(monkeypatch):
+    """模块在自己的 register() 里又装了一个模块（运行环境把用户装的模块装回来）：那个模块只装一遍。"""
+    _package(monkeypatch, "fake_child", """
+calls = []
+def register(deps):
+    calls.append(1)
+    @deps.app.get("/api/child/ping")
+    def ping():
+        return {"child": True}
+""")
+    _package(monkeypatch, "fake_parent", """
+def register(deps):
+    deps.registry.add(deps, "child", "子模块", "fake_child")
+""")
+    deps = _deps()
+    reg = registry.register_all(deps, [("parent", "父模块", "fake_parent")])
+    assert [(s.id, s.ok, s.builtin) for s in reg.states] == [("parent", True, True), ("child", True, False)]
+    assert sys.modules["fake_child.api"].calls == [1]
+    paths = [getattr(r, "path", "") for r in deps.app.router.routes]
+    assert paths.count("/api/child/ping") == 1
+    assert TestClient(deps.app).get("/api/child/ping").json() == {"child": True}
+
+
+def test_desktop_entry_knows_the_worker_flag():
+    """安装包的入口认运行环境工作进程的参数（docs/tx-runtime-notes.md）：常量在、先判断它再开窗口。"""
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "packaging" / "desktop" / "launch.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    flags = [n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "RUNTIME_WORKER_FLAG"]
+    assert len(flags) == 1 and flags[0].value.value == "--kanpan-runtime-worker"
+    top_imports = [a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names]
+    top_from = [n.module for n in tree.body if isinstance(n, ast.ImportFrom)]
+    assert top_imports == ["sys"] and top_from == []          # 窗口那一套不在顶上 import：当工作进程启动时不该加载它
+    main_block = next(n for n in tree.body if isinstance(n, ast.If))
+    first = main_block.body[0]
+    assert isinstance(first, ast.If) and "RUNTIME_WORKER_FLAG" in ast.unparse(first.test)
+    assert "stockagent.server.runtime.worker" in ast.unparse(first)
+    assert "stockagent.desktop" in ast.unparse(main_block.body[1])
