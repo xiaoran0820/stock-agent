@@ -55,10 +55,15 @@ class EvidenceValidationError(ValueError):
 
 @dataclass(frozen=True)
 class EvidenceThreshold:
-    """证据达标门槛（v0，可调）。"""
+    """证据达标门槛（可调）。
+
+    require_beat_baseline（终端版方案 5.6，默认开）：平均每笔收益不能低于对照（同一段里每天都进场、持有同样天数的平均收益）。
+    开着的时候必须给出对照（context），没给就算不达标——宁可多一个"观察"，也不能因为漏传对照而放过。
+    """
 
     min_sample_size: int = 30
     require_out_of_sample: bool = True
+    require_beat_baseline: bool = True
 
 
 DEFAULT_THRESHOLD = EvidenceThreshold()
@@ -121,26 +126,35 @@ class Evidence:
             "data_source": self.data_source,
         }
 
-    def meets_trade_threshold(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD) -> bool:
-        """是否满足支撑 trade 结论的达标门槛。"""
-        if self.sample_size < threshold.min_sample_size:
-            return False
-        if threshold.require_out_of_sample and not self.out_of_sample:
-            return False
-        return True
-
-    def max_supported_action(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD) -> str:
-        """返回该证据最高可支撑的动作级别：trade 或 observe。"""
-        return "trade" if self.meets_trade_threshold(threshold) else "observe"
-
-    def threshold_failure_reason(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD) -> str | None:
-        if self.meets_trade_threshold(threshold):
-            return None
+    def _failures(self, threshold: EvidenceThreshold, context: Mapping[str, object] | None) -> list[str]:
         reasons: list[str] = []
         if self.sample_size < threshold.min_sample_size:
             reasons.append(f"sample_size={self.sample_size} < {threshold.min_sample_size}")
         if threshold.require_out_of_sample and not self.out_of_sample:
             reasons.append("out_of_sample=False（缺少样本外验证）")
+        if threshold.require_beat_baseline:
+            base = (context or {}).get("baseline_avg_return_pct")
+            if not _is_number(base):
+                reasons.append("缺少对照（每天都进场、持有同样天数的平均收益），无法确认不低于对照")
+            elif self.avg_return_pct < float(base):  # type: ignore[arg-type]
+                reasons.append(f"平均每笔 {self.avg_return_pct:.2f}% 低于对照 {float(base):.2f}%")  # type: ignore[arg-type]
+        return reasons
+
+    def meets_trade_threshold(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD,
+                              context: Mapping[str, object] | None = None) -> bool:
+        """是否满足支撑 trade 结论的达标门槛。context 是这条证据的对照（见 EvidenceThreshold）。"""
+        return not self._failures(threshold, context)
+
+    def max_supported_action(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD,
+                             context: Mapping[str, object] | None = None) -> str:
+        """返回该证据最高可支撑的动作级别：trade 或 observe。"""
+        return "trade" if self.meets_trade_threshold(threshold, context) else "observe"
+
+    def threshold_failure_reason(self, threshold: EvidenceThreshold = DEFAULT_THRESHOLD,
+                                 context: Mapping[str, object] | None = None) -> str | None:
+        reasons = self._failures(threshold, context)
+        if not reasons:
+            return None
         return f"{self.evidence_id} 未达标: " + "，".join(reasons)
 
     @classmethod
@@ -316,7 +330,7 @@ def _run_frame_for_evidence(
     oos_ratio: float,
     initial_capital: float,
     execution: str,
-) -> tuple[list[dict], dict]:
+) -> tuple[list[dict], dict, int, int]:
     if len(df) < 30:
         raise ValueError(f"行情长度不足，至少需要 30 根 K 线，收到 {len(df)}")
     if not (0.0 < oos_ratio < 1.0):
@@ -349,7 +363,7 @@ def _run_frame_for_evidence(
         initial_capital,
         cfg.rules.periods_per_year,
     )
-    return res.trades, m
+    return res.trades, m, i0, i1
 
 
 def compute_signal_stat_evidence(
@@ -366,8 +380,14 @@ def compute_signal_stat_evidence(
     data_source: str = "backtest:stockagent",
     initial_capital: float = 100_000.0,
     execution: str = "next_open",
+    details: dict | None = None,
 ) -> Evidence:
-    """对单个策略在单只或多只历史 K 线上计算 signal_stat 类型的 Evidence。"""
+    """对单个策略在单只或多只历史 K 线上计算 signal_stat 类型的 Evidence。
+
+    initial_capital 要够买一手：贵的股票（比如一手十几万的）用 10 万本金一笔都成交不了，调用方按
+    `runner._nice_capital(最高价 × 每手股数 × 10)` 给。details 不是 None 时，填进每只的成交记录和撮合区间
+    （`frames: [{trades, i0, i1}]`），算对照用。
+    """
     if strategy not in STRATEGIES:
         raise ValueError(f"未知策略: {strategy!r}")
 
@@ -381,7 +401,7 @@ def compute_signal_stat_evidence(
     mdd_vals: list[float] = []
 
     for df in frame_list:
-        trades, m = _run_frame_for_evidence(
+        trades, m, i0, i1 = _run_frame_for_evidence(
             df,
             strategy,
             norm_params,
@@ -392,6 +412,8 @@ def compute_signal_stat_evidence(
             execution=execution,
         )
         all_trades.extend(trades)
+        if details is not None:
+            details.setdefault("frames", []).append({"trades": trades, "i0": i0, "i1": i1})
         if m.get("annual_return_pct") is not None:
             ann_vals.append(float(m["annual_return_pct"]))
         if m.get("max_drawdown_pct") is not None:
@@ -433,8 +455,13 @@ def build_core_strategy_evidences(
     computed_at: str | None = None,
     data_source: str = "backtest:stockagent",
     id_prefix: str | None = None,
+    initial_capital: float = 100_000.0,
+    details: dict | None = None,
 ) -> dict[str, Evidence]:
-    """批量产出三套核心策略（chandelier / vol_target / trend_vote）的信号统计 Evidence。"""
+    """批量产出三套核心策略（chandelier / vol_target / trend_vote）的信号统计 Evidence。
+
+    details 不是 None 时按策略名填进各自的成交记录（见 compute_signal_stat_evidence）。
+    """
     ts = computed_at or _now_iso()
     prefix = id_prefix or f"ev_{ts[:10].replace('-', '')}"
     out: dict[str, Evidence] = {}
@@ -449,5 +476,7 @@ def build_core_strategy_evidences(
             evidence_id=f"{prefix}_{idx:03d}",
             computed_at=ts,
             data_source=data_source,
+            initial_capital=initial_capital,
+            details=None if details is None else details.setdefault(name, {}),
         )
     return out

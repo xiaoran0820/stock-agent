@@ -115,19 +115,26 @@ def test_evidence_threshold_rules():
         "data_source": "backtest:tencent",
     }
     ev_pass = validate_evidence(base)
-    assert ev_pass.meets_trade_threshold(DEFAULT_THRESHOLD) is True
-    assert ev_pass.max_supported_action(DEFAULT_THRESHOLD) == "trade"
+    ctx = {"baseline_avg_return_pct": 1.0, "buy_hold_pct": 12.0, "holding_days": 9}
+    assert ev_pass.meets_trade_threshold(DEFAULT_THRESHOLD, ctx) is True
+    assert ev_pass.max_supported_action(DEFAULT_THRESHOLD, ctx) == "trade"
+    # 不低于对照的开关默认开：没给对照、低于对照都不达标
+    assert ev_pass.meets_trade_threshold(DEFAULT_THRESHOLD) is False
+    assert "缺少对照" in ev_pass.threshold_failure_reason(DEFAULT_THRESHOLD)
+    assert "低于对照" in ev_pass.threshold_failure_reason(DEFAULT_THRESHOLD, {"baseline_avg_return_pct": 2.5})
+    p0 = EvidenceThreshold(require_beat_baseline=False)
+    assert ev_pass.meets_trade_threshold(p0) is True
 
     ev_no_oos = validate_evidence({**base, "out_of_sample": False})
-    assert ev_no_oos.meets_trade_threshold(DEFAULT_THRESHOLD) is False
+    assert ev_no_oos.meets_trade_threshold(DEFAULT_THRESHOLD, ctx) is False
     assert ev_no_oos.max_supported_action(DEFAULT_THRESHOLD) == "observe"
 
     ev_small = validate_evidence({**base, "sample_size": 29})
-    assert ev_small.meets_trade_threshold(DEFAULT_THRESHOLD) is False
+    assert ev_small.meets_trade_threshold(DEFAULT_THRESHOLD, ctx) is False
     assert ev_small.max_supported_action(DEFAULT_THRESHOLD) == "observe"
 
     # 可调门槛
-    relaxed = EvidenceThreshold(min_sample_size=20, require_out_of_sample=False)
+    relaxed = EvidenceThreshold(min_sample_size=20, require_out_of_sample=False, require_beat_baseline=False)
     assert ev_no_oos.meets_trade_threshold(relaxed) is True
 
 

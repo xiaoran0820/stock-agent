@@ -1,0 +1,119 @@
+# 终端版后端的过程记录（terminal-server）
+
+方案见 `docs/terminal-plan.md` 第 5、8 节。这里记做法、阈值和依据、在约定之外加的东西、踩过的坑。
+价格行为的算法按方案第 5 节的功能说明和这个领域的通用定义自己写的，没有看 PA_Agent 的任何东西。
+
+## 第一部分：程序模式（2026-12-08）
+
+### 文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `stockagent/server/features/kline.py` | 逐根特征：摆动点、六个问题、周期位置、把握度、关键位、单根形态 |
+| `stockagent/server/pa/plan.py` | 入场形态（三种 × A/B/C 档，外加 D）、止损止盈、仓位上限、最小价位 |
+| `stockagent/server/pa/stance.py` | 四档交易倾向 |
+| `stockagent/server/pa/stats.py` | 撮合规则（跟踪和形态统计共用）、形态统计和对照、下一根 / 下一段的历史频率、Brier |
+| `stockagent/server/pa/track.py` | 事后跟踪（含除权以后的换算） |
+| `stockagent/server/pa/checks.py` | 一致性检查（诊断、计划、不来回翻） |
+| `stockagent/server/pa/pipeline.py` | 一次分析的主流程、`/api/evidence` 的算法 |
+| `stockagent/server/pa/db.py` | 自己的库 `data/pa.db`（分析记录 500 条、预测 5000 条），不碰 `store.py` |
+| `stockagent/server/pa/texts.py` | 给人看的文字只在这里一份（元数据、标签、字段解释、局限、免责） |
+| `stockagent/server/pa/api.py` | 路由和给助手的两个工具 |
+| `stockagent/server/agent_api/api.py` | 把注册表里各模块报的工具接到电脑版助手上（`tools.set_extra_tools`） |
+| `tests/test_pa_*.py`、`tests/pa_helpers.py` | 测试和合成行情 |
+
+### 阈值和依据（代码注释里也有）
+
+- 摆动点左右各 3 根：比 2 根少些噪声，又不像 5 根那样在日线上晚一周确认。`snapshot(t)` 只用 `i + 3 ≤ t` 的摆动点。
+- 第 1 问：最近两个摆动高点、两个摆动低点都抬高算向上，都降低算向下；差不到 0.1 个 ATR 算一样高。
+- 第 2 问：20 根最高最低三等分。第 3 问：实体过半 + 收在顺着实体方向的三分之一里算强，占一样算中。
+- 第 4 问：这一根的量 ÷ 前 20 根均量（不含这一根），≥ 1.5 放大、≤ 0.7 萎缩。
+- 第 5 问：最近的关键位离收盘不到 1 个 ATR(14) 算近。第 6 问：ATR5 ÷ ATR20，≥ 1.2 扩张、≤ 0.8 收缩。
+- 周期位置依次判断：收盘破了最近的摆动低点（下降趋势里是摆动高点）→ 留意反转；震荡 → 盘整；
+  顺着趋势在区间上部、这根有力或创新高、而且没有收在反方向那头 → 推动段；其余 → 回调段。
+  "没有收在反方向那头"是拿真实行情核对时加的：茅台 2026-12-08 那根创了 250 日新高、却收在最低（外包阴线），
+  原来的规则把它算成推动段，明显不对。
+- 把握度 = 0.1 + 0.8 × 一致的核对项 ÷ 5，只能取 0.1、0.26、0.42、0.58、0.74、0.9。四档倾向的下限
+  （0.7 / 0.55 / 0.4 / 0.25）分别对应"5 项里至少 4 / 3 / 2 / 1 项一致"。
+- 止损 = min(保护位 − 0.5 ATR, 入场 − 1 ATR)；止盈 = 入场上方最近的前高（没有就量最近一段的幅度）；
+  整数关口和均线不当止盈位。仓位上限 = 单笔风险额度 ÷ 止损距离%，最多 100%。
+- 挂单最多等 5 根（方案 5.5 的 N），成交后最多拿 20 根（M）。同一根里止损止盈都碰到按止损；跳空按开盘价；
+  A 股成交那一根什么都不查。
+- 盈亏比下限：保守 2.0（P0 规格的数）、均衡 1.5、激进 1.2、极度激进 1.0（硬规则的底线）。
+  交易者方程（胜率 × 盈亏比 − (1 − 胜率)，胜率用形态统计样本外量出来的）：保守要 ≥ 0.2R、均衡 ≥ 0.1R、其余 ≥ 0。
+- 最小价位：A 股 0.01、ETF 0.001；美股 1 美元以上 0.01、以下 0.0001；港股按最近 20 根的原始价格推断
+  （能整除全部价格的、不大于旧价位表的最大候选值），因为港交所 2025 年起分阶段缩小了价位，旧表不一定对。
+- 预测：样本不到 30，或者挑出的那一种的 95% 区间（Wilson）包含不分条件的基准，就是"看不出来"。
+  下一根实体不到 0.1 个 ATR 算平。下一段 = 10 根以后的周期位置。
+
+### 形态统计按方案的原意逐日数
+
+一开始写成"一个人照做、一笔没结束不开下一笔"，真实行情上保守这一档样本外只有 1~2 笔，永远到不了 30。
+方案 5.6 写的是"逐日按同样的规则找会出计划的日子，按事后跟踪的规则算结果"，改成了逐日：每个会出计划的日子各算一笔。
+代价是相邻几天的样本常常是同一段行情、甚至同一根成交，笔数会显得比独立的多。处理：
+
+- 证据的 `detail.independent` 另给不重叠的笔数、胜率、平均收益；年化和最大回撤只按不重叠的算（逐日的样本复利没有意义）；
+- 证据说明和局限里写明了这一点。
+
+要不要把门槛的 30 笔改成按不重叠的笔数算，是 leader 定的事，没有改。
+
+### 在约定（方案 5.7）之外加的
+
+- `POST /api/pa/analyze` 还收 `stance`、`timeframe`（`1d` / `1w` / `1M`，别名 day、week、month 也认）。
+- 分析结果另有：`stance: {id, label, effects}`、`risk_pct`、`draft`（只有极度激进、硬规则没过、又算得出三个价时才有，
+  带 `blocked_by`）、`next_bar`、`next_phase`（形状照 8.3，另带 `basis.conditional`、`note`）、`features`（几项原始数字）、
+  `disclaimer`。`plan` 多一个 `setup: {id, grade}`。`previous` 多一个 `prediction`（上一次的两个预测和对出来的结果）。
+- 证据每项另有 `detail`：形态统计是样本外的起止日期、样本内的统计、`avg_r`、出场方式计数、不重叠的统计、
+  会出计划的日子数、没成交的、到最后还没结束的；自有策略是窗口和本金。
+- `checks` 里除了诊断、计划、不来回翻，还有 `evidence_recheck`：决策校验按门槛把引用的证据重新核对一遍，
+  没过就降成观察、不给计划（闸门被绕过时的第二道把关）。
+- `GET /api/pa/meta` 另有：`prediction_note`、`stances`、`hard_rules`、`timeframes`、`evidence_notes`、`thresholds`，
+  `tree[].help`。
+- 记录行（`/api/pa/runs`）另有 `stance`、`timeframe`、`direction`。
+- 新接口 `GET /api/pa/predictions/stats?symbol=&timeframe=` →
+  `{symbol, timeframe, recorded, next_bar: {resolved, predictable, unpredictable, hits, hit_rate, brier,
+  baseline: {hit_rate, brier, rule}}, next_phase: {…}, notes}`。
+- `GET /api/evidence` 还收 `stance`、`timeframe`，返回另有 `symbol`、`name`、`timeframe`、`stance`、`disclaimer`。
+- P0 的决策树：闸门一另外拦"诊断把握度不够这一档的下限""和上一次没结束的计划反向""A 股的做空"；闸门二的下限随倾向；
+  闸门三另外要求交易者方程的余量；问题文字在括号里补了这几条。默认参数下和 v0 的行为一样（`tests/test_pa_schemas.py` 照旧过）。
+- `EvidenceThreshold.require_beat_baseline`（默认开）：没给对照就算不达标。
+
+### 两个助手工具
+
+`analyze_price_action`、`get_evidence` 都标成只读：工具不存记录（存记录、跟踪、经验库只走页面上的"分析"），
+返回给模型的是精简过的 JSON（`pa/api.py` 的 `brief`）。
+
+`tools.TOOLS` 和 `prompts.SYSTEM_PROMPT` 是和 iPhone 版共用、由 `ios/shared_data.py` 导出的那一份，没往里加：
+模块工具经 `tools.set_extra_tools` 接到 `tools.assistant_tools()` / `find_tool()` / `execute()` 上，
+提示词多出的一段在 `prompts.PA_SECTION`，`prompts.assistant_prompt()` 把它插在"边界"一节前面。
+Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这两个工具和那一段。
+
+**还差一处，在 tx-agent 名下**：`stockagent/brain/direct.py` 按名字导入 `TOOLS`、`SYSTEM_PROMPT`，
+要换成 `tools.assistant_tools()` 和 `prompts.assistant_prompt()`，接上自己 API 的那条路才看得到这两个工具；
+换了以后 `tests/test_brain_direct.py` 里 `first["system"] == SYSTEM_PROMPT` 那条断言要跟着改。
+
+### 真实行情的样例
+
+`docs/progress-report-2026-12-08/pa-samples/`：2026-12-08 晚上（北京时间 19 点多）在 8020 端口、临时数据目录里跑的。
+
+- 贵州茅台（日线，保守）：上升、回调段、把握度 0.9；闸门二没过（盈亏比 0.91，上方 250 日高点只有 0.9 个 ATR）。
+- 腾讯控股（日线，保守）：下降、回调段；做空方向，闸门二没过（1.26 < 2）。同一只用极度激进：闸门二过、
+  闸门三没过（逐日 85 笔，平均每笔 −2.87%，低于对照 −0.45%），给了草案并写明卡在闸门三。
+- 苹果（日线 12-07，美股 12-08 还没收盘）：震荡，闸门一没过。周线：这一周没过完，用到 12-04。
+- 跑完以后 `fqkline`（`sh600036`）仍回 200。A 股只取了茅台一只的复权日 K（重启过一次实例，所以是两次）。
+
+### 坑
+
+- numpy 的比较结果是 `numpy.bool_`，存库时 `json.dumps` 不认：特征里的布尔值都包了 `bool()`，结果出接口前过一遍 `plain()`。
+- 先存记录、后对以前的预测答案，"上一次"里就看不到对出来的结果：对答案要放在拼结果之前。
+- 写请求要带 `X-Requested-With: stockagent`，测试客户端不带会是 403。
+- 模块工具不一定排在最后（行情模块也报了工具），测试只核对"共用的 16 个在前、这两个在后面"。
+
+### 测试
+
+`./run.sh test`：见提交说明。2026-12-08 第一次跑全部测试时，`tests/test_agent_permissions.py`（另一个会话正在写的、
+还没提交的文件）有 21 个失败，单独跑时只剩 0~1 个、而且每次不一样，判断是那边正在改；没动它。
+
+## 参考了 Talyx 的什么
+
+第一部分没有参考 Talyx。

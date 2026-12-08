@@ -24,6 +24,7 @@ from stockagent.server.pa.decision import REQUIRED_DECISION_FIELDS
 from stockagent.server.pa.diagnosis import REQUIRED_DIAGNOSIS_FIELDS
 from stockagent.server.quant.evidence import (
     Evidence,
+    EvidenceThreshold,
     build_core_strategy_evidences,
     validate_evidence,
 )
@@ -154,11 +155,27 @@ def test_decision_valid_trade_with_qualified_evidence():
         _sample_decision_dict(),
         evidence_store={ev.evidence_id: ev},
         diagnosis_refs={"diag_20261207_001"},
+        evidence_context={ev.evidence_id: {"baseline_avg_return_pct": 0.8}},     # 平均 2.4% 不低于对照 0.8%
     )
     assert res.downgraded is False
     assert res.downgrade_reasons == ()
     assert res.decision.action == "trade"
     assert tuple(res.decision.to_dict().keys()) == REQUIRED_DECISION_FIELDS
+
+
+def test_decision_downgrades_when_evidence_below_baseline_or_without_one():
+    """终端版方案 5.6：门槛里新加的"不低于对照"开关默认开着；没给对照也算不达标。关掉开关就是 P0 的门槛。"""
+    ev = _make_evidence("ev_20261207_001", sample_size=42, out_of_sample=True)
+    store = {ev.evidence_id: ev}
+    below = validate_decision(_sample_decision_dict(), evidence_store=store,
+                              evidence_context={ev.evidence_id: {"baseline_avg_return_pct": 3.1}})
+    assert below.downgraded and below.decision.action == "observe"
+    assert any("低于对照" in r for r in below.downgrade_reasons)
+    missing = validate_decision(_sample_decision_dict(), evidence_store=store)
+    assert missing.downgraded and any("缺少对照" in r for r in missing.downgrade_reasons)
+    p0 = validate_decision(_sample_decision_dict(), evidence_store=store,
+                           threshold=EvidenceThreshold(require_beat_baseline=False))
+    assert not p0.downgraded and p0.decision.action == "trade"
 
 
 def test_decision_trade_requires_nonempty_and_existing_evidence():
@@ -244,7 +261,8 @@ def test_validate_decision_with_retry_and_data_broadcast_fallback():
         assert last_errors
         return _sample_decision_dict()
 
-    ok = validate_decision_with_retry(flaky_producer, evidence_store=store, max_retries=2)
+    ok = validate_decision_with_retry(flaky_producer, evidence_store=store, max_retries=2,
+                                      evidence_context={ev.evidence_id: {"baseline_avg_return_pct": 0.0}})
     assert ok.mode == "decision"
     assert ok.attempts == 2
     assert ok.result is not None

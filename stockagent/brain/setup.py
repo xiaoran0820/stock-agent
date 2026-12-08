@@ -50,7 +50,7 @@ def render_agent() -> str:
         "---",
         "",
     ]
-    return "\n".join(head) + prompts.SYSTEM_PROMPT + "\n"
+    return "\n".join(head) + prompts.assistant_prompt() + "\n"
 
 
 def export() -> int:

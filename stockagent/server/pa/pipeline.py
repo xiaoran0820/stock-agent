@@ -1,0 +1,722 @@
+"""价格行为分析的程序模式（终端版方案 5.2~5.7、8.2~8.4）。
+
+一次分析：取定下来的 K 线 → 特征和六个问题 → 诊断 → 方向和入场形态 → 止损止盈仓位 → 证据（形态统计 + 三个自有策略）
+→ 五道闸门 → 决策 → 一致性检查 → 下一根 / 下一段的历史频率 → 和上一次对照 → 存记录。
+
+返回的形状照方案 5.7 的约定；在约定之外加了几个键（stance、draft、next_bar、next_phase、features、disclaimer），
+都写在 `docs/terminal-server-notes.md` 里。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+import numpy as np
+import pandas as pd
+
+from ...data import service as ds
+from ...data.http import DataError
+from ...markets import MARKET_TZ, Symbol, TradingRules, day_bar_final, default_rules
+from ..features.kline import KlineFeatures, Snapshot, snapshot_dict
+from ..quant import runner
+from ..quant.evidence import (
+    CORE_STRATEGIES, DEFAULT_THRESHOLD, Evidence, EvidenceThreshold, build_core_strategy_evidences,
+)
+from ..quant.strategies import STRATEGIES
+from . import checks as checks_mod
+from . import stats, texts, track as track_mod
+from .db import FINAL_OUTCOMES, PaStore
+from .decision import validate_decision
+from .decision_tree import ALL_NODES, evaluate_decision_tree
+from .diagnosis import validate_diagnosis
+from .plan import Choice, choose, fmt, tick_size, trend_direction
+from .stance import HARD_MIN_RR, Stance, get as get_stance
+
+YEARS = {"1d": 8, "1w": 15, "1M": 20}       # 各周期取几年日线：日线 8 年约 1950 根；周线 15 年约 780 根；月线 20 年 240 根
+PERIOD = {"1d": "day", "1w": "week", "1M": "month"}
+TF_ALIASES = {"1d": "1d", "d": "1d", "day": "1d", "daily": "1d",
+              "1w": "1w", "w": "1w", "week": "1w", "weekly": "1w",
+              "1M": "1M", "1mo": "1M", "m": "1M", "month": "1M", "monthly": "1M"}
+MIN_BARS = 80           # 至少 80 根定下来的 K 线：60 均线 + 20 根区间
+RISK_DEFAULT, RISK_MIN, RISK_MAX = 1.0, 0.1, 5.0
+CORE_OOS = 0.3
+
+
+class PaError(ValueError):
+    """请求不对（参数、数据不够）。消息原样给人看。"""
+
+
+def normalize_timeframe(tf: str | None) -> str:
+    key = str(tf or "1d").strip()
+    out = TF_ALIASES.get(key) or TF_ALIASES.get(key.lower())
+    if out is None:
+        raise PaError("周期只能是日线（1d）、周线（1w）或月线（1M）")
+    return out
+
+
+def normalize_risk(risk: float | None) -> float:
+    if risk is None:
+        return RISK_DEFAULT
+    try:
+        r = float(risk)
+    except (TypeError, ValueError):
+        raise PaError("单笔风险额度要是数字（百分比）") from None
+    if not math.isfinite(r) or not RISK_MIN <= r <= RISK_MAX:
+        raise PaError(f"单笔风险额度要在 {RISK_MIN:g}% 到 {RISK_MAX:g}% 之间")
+    return round(r, 2)
+
+
+# ------------------------------------------------------------------ 取数 ----
+
+@dataclass
+class Bars:
+    sym: Symbol
+    name: str
+    timeframe: str
+    unit: str
+    df: pd.DataFrame            # 这个周期的、已经定下来的 K 线
+    daily: pd.DataFrame         # 已经定下来的日 K（三个自有策略、最小价位用）
+    quality: str
+    quality_note: str
+    events: list[dict]
+    exhausted: bool
+    degraded: bool
+    dropped_day: bool           # 去掉了今天还没定下来的日 K
+    dropped_period: bool        # 去掉了还没过完的这一周 / 这个月
+    tick: float
+    rules: TradingRules
+    lot: int
+    now: datetime
+
+
+def _week_done(market: str, local: datetime) -> bool:
+    return local.weekday() >= 5 or (local.weekday() == 4 and day_bar_final(market, local))
+
+
+def _month_done(market: str, local: datetime) -> bool:
+    d = local.date()
+    nxt = d + timedelta(days=1)
+    while nxt.month == d.month:
+        if nxt.weekday() < 5:
+            return False
+        nxt += timedelta(days=1)
+    return d.weekday() >= 5 or day_bar_final(market, local)
+
+
+def finalize_period(daily: pd.DataFrame, timeframe: str, market: str, now: datetime) -> tuple[pd.DataFrame, bool]:
+    """日线合成周线 / 月线，去掉还没过完的那一根（不识别节假日：这一周的最后一个交易日是节假日时，要等到周末才算过完）。"""
+    if timeframe == "1d" or len(daily) == 0:
+        return daily, False
+    out = ds.resample(daily, PERIOD[timeframe])
+    local = now.astimezone(MARKET_TZ[market])
+    last = pd.Timestamp(daily["date"].iloc[-1]).date()
+    if timeframe == "1w":
+        same = last.isocalendar()[:2] == local.date().isocalendar()[:2]
+        done = _week_done(market, local)
+    else:
+        same = (last.year, last.month) == (local.year, local.month)
+        done = _month_done(market, local)
+    if same and not done:
+        return out.iloc[:-1].reset_index(drop=True), True
+    return out, False
+
+
+def load_bars(symbol: str, timeframe: str, now: datetime | None = None) -> Bars:
+    sym = ds.resolve(symbol)
+    tz = MARKET_TZ[sym.market]
+    now = (now or datetime.now(tz)).astimezone(tz)
+    start = now.date() - timedelta(days=int(365.25 * YEARS[timeframe]))
+    hist = ds.get_history(sym, start=start)
+    daily, dropped_day = ds.complete_bars(hist.df, sym.market, now)
+    daily = daily[daily["date"] >= pd.Timestamp(start)].reset_index(drop=True)
+    df, dropped_period = finalize_period(daily, timeframe, sym.market, now)
+    name, lot = sym.code, None
+    try:
+        q = ds.get_quote(sym)
+        name = q.get("name") or name
+        lot = q.get("lot_size")
+    except DataError:
+        pass
+    rules = default_rules(sym, int(lot) if lot else None)
+    return Bars(sym=sym, name=name, timeframe=timeframe, unit=texts.UNIT[timeframe], df=df, daily=daily,
+                quality=hist.quality, quality_note=hist.note, events=list(hist.events), exhausted=hist.exhausted,
+                degraded=hist.degraded, dropped_day=dropped_day, dropped_period=dropped_period,
+                tick=tick_size(sym, daily), rules=rules, lot=rules.lot_size, now=now)
+
+
+def _data_source(bars: Bars) -> str:
+    q = {"total_return": "按涨跌幅复权", "vendor": "腾讯前复权", "raw": "未复权"}.get(bars.quality, bars.quality)
+    d0 = pd.Timestamp(bars.df["date"].iloc[0]).strftime("%Y-%m-%d")
+    d1 = pd.Timestamp(bars.df["date"].iloc[-1]).strftime("%Y-%m-%d")
+    return f"腾讯财经{bars.unit} K（{q}）· {bars.sym.canonical} · {d0}~{d1}"
+
+
+def _computed_at(bars: Bars) -> str:
+    return bars.now.replace(microsecond=0).isoformat()
+
+
+def _as_of_iso(bars: Bars, as_of: str) -> str:
+    """诊断里的 as_of：最后一根那天的收盘时刻（当地时区）。"""
+    close_t = {"CN": (15, 0), "HK": (16, 0), "US": (16, 0)}[bars.sym.market]
+    d = date.fromisoformat(as_of)
+    return datetime(d.year, d.month, d.day, *close_t, tzinfo=MARKET_TZ[bars.sym.market]).isoformat()
+
+
+# ------------------------------------------------------------------ 证据 ----
+
+def _ev_id(as_of: str, idx: int) -> str:
+    return f"ev_{as_of.replace('-', '')}_{idx:03d}"
+
+
+def _evidence_item(ev: Evidence, label: str, context: dict | None, threshold: EvidenceThreshold,
+                   detail: dict | None = None) -> dict:
+    reason = ev.threshold_failure_reason(threshold, context)
+    item = {**ev.to_dict(), "qualified": reason is None, "fail_reason": reason, "label": label, "context": context}
+    if detail is not None:
+        item["detail"] = detail
+    return item
+
+
+def core_evidence(bars: Bars, as_of: str, threshold: EvidenceThreshold) -> list[dict]:
+    """三个自有策略在这只股票同一段日 K 上的回测（样本外 = 最后 30%）。本金按一手的价格放大，免得贵的股票一笔都成交不了。"""
+    df = bars.daily
+    if len(df) < 120:
+        return []
+    raw_max = float(df["raw_close"].max()) if "raw_close" in df else float(df["close"].max())
+    capital = max(100_000.0, runner._nice_capital(raw_max * bars.lot * 10))
+    details: dict = {}
+    try:
+        evs = build_core_strategy_evidences(
+            df, market=bars.sym, out_of_sample=True, oos_ratio=CORE_OOS, computed_at=_computed_at(bars),
+            data_source=_data_source(bars).replace(f"{bars.unit} K", "日 K"), id_prefix=f"ev_{as_of.replace('-', '')}",
+            initial_capital=capital, details=details)
+    except ValueError:
+        return []
+    c = df["close"].to_numpy(dtype=float)
+    out = []
+    for name in CORE_STRATEGIES:
+        ev = evs[name]
+        frames = (details.get(name) or {}).get("frames") or [{}]
+        fr = frames[0]
+        closed = [t for t in fr.get("trades", []) if not t.get("open")]
+        i0, i1 = int(fr.get("i0", 0)), int(fr.get("i1", len(c) - 1))
+        hold = max(1, int(round(float(np.mean([t["bars"] for t in closed]))))) if closed else 10
+        ctx = {"baseline_avg_return_pct": stats.baseline(c, i0, i1, hold, "long", bars.rules),
+               "buy_hold_pct": round((c[i1] / c[i0] - 1) * 100, 2), "holding_days": hold}
+        title = STRATEGIES[name].title
+        out.append(_evidence_item(ev, f"{title}（自有策略）· 这只股票的回测", ctx, threshold,
+                                  {"window": {"start": df["date"].iloc[i0].strftime("%Y-%m-%d"),
+                                              "end": df["date"].iloc[i1].strftime("%Y-%m-%d")},
+                                   "initial_capital": capital}))
+    return out
+
+
+def pattern_evidence(bars: Bars, feats: KlineFeatures, direction: str, stance: Stance, risk_pct: float, as_of: str,
+                     idx: int, threshold: EvidenceThreshold) -> dict:
+    scan = stats.scan_trades(feats, direction, stance, bars.tick, risk_pct, bars.rules)
+    ev, ctx, extra = stats.pattern_evidence(
+        scan, feats, direction, bars.rules, evidence_id=_ev_id(as_of, idx),
+        subject=f"price_action_{direction}_{stance.id}", computed_at=_computed_at(bars), data_source=_data_source(bars))
+    label = f"价格行为规则 · {texts.LABELS['direction'][direction]} · {stance.label} · 这只股票的形态统计"
+    return _evidence_item(ev, label, ctx, threshold, extra)
+
+
+def evidence_threshold() -> EvidenceThreshold:
+    return DEFAULT_THRESHOLD
+
+
+# ------------------------------------------------------------------ 预测 ----
+
+def _predictions(feats: KlineFeatures, t: int) -> tuple[dict, dict]:
+    nb, nph = stats.next_bar(feats, t), stats.next_phase(feats, t)
+    lab = texts.LABELS
+    snap = feats.snapshot(t)
+
+    def text_bar() -> str:
+        cond = f"周期位置是「{lab['cycle_position'][snap.cycle_position]}」、最后一根「{lab['bias'][snap.bar.bias]}」"
+        if nb["samples"] == 0:
+            return f"历史上没有{cond}的日子，看不出来"
+        p, b = nb["probabilities"], nb["base_rate"]
+        s = (f"历史上{cond}的 {nb['samples']} 根里，下一根收阳 {p['up']}%、收阴 {p['down']}%、平 {p['flat']}%；"
+             f"不分条件时是 {b['up']}% / {b['down']}% / {b['flat']}%。")
+        if nb["why"] == "few":
+            return s + f"样本不到 {stats.MIN_SAMPLES}，看不出来"
+        lo, hi = nb["interval"]
+        pick = lab["next_bar"][nb["pick"]]
+        if nb["why"] == "same":
+            return s + f"「{pick}」的 95% 区间 {lo:g}%~{hi:g}% 包含基准 {b[nb['pick']]}%，和基准比不出差别，看不出来"
+        return s + f"「{pick}」的 95% 区间 {lo:g}%~{hi:g}% 不含基准 {b[nb['pick']]}%"
+
+    def text_phase() -> str:
+        cond = f"周期位置是「{lab['cycle_position'][snap.cycle_position]}」、趋势「{lab['trend'][snap.trend]}」"
+        if nph["samples"] == 0:
+            return f"历史上没有{cond}的日子，看不出来"
+        p = nph["probabilities"]
+        parts = "、".join(f"{lab['cycle_position'][k]} {p[k]}%" for k in stats.PHASE_KEYS)
+        s = f"历史上{cond}的 {nph['samples']} 根里，{nph['horizon']} 根以后：{parts}。"
+        if nph["why"] == "few":
+            return s + f"样本不到 {stats.MIN_SAMPLES}，看不出来"
+        lo, hi = nph["interval"]
+        pick = lab["cycle_position"][nph["pick"]]
+        base = nph["base_rate"][nph["pick"]]
+        if nph["why"] == "same":
+            return s + f"「{pick}」的 95% 区间 {lo:g}%~{hi:g}% 包含基准 {base}%，看不出来"
+        return s + f"「{pick}」的 95% 区间 {lo:g}%~{hi:g}% 不含基准 {base}%"
+
+    bar_conds = [f"周期位置 = {lab['cycle_position'][snap.cycle_position]}", f"最后一根 = {lab['bias'][snap.bar.bias]}"]
+    phase_conds = [f"周期位置 = {lab['cycle_position'][snap.cycle_position]}", f"趋势 = {lab['trend'][snap.trend]}"]
+    next_bar = {
+        "unpredictable": nb["unpredictable"],
+        "direction": None if nb["unpredictable"] else nb["pick"],
+        "probabilities": None if nb["unpredictable"] else nb["probabilities"],
+        "reasoning": text_bar(),
+        "basis": {"samples": nb["samples"], "base_rate": nb["base_rate"], "conditions": bar_conds, "method": "history",
+                  "conditional": nb["probabilities"], "flat_atr": stats.FLAT_ATR},
+        "note": texts.PREDICTION_NOTE,
+    }
+    next_phase = {
+        "unpredictable": nph["unpredictable"],
+        "phase": None if nph["unpredictable"] else nph["pick"],
+        "probabilities": None if nph["unpredictable"] else nph["probabilities"],
+        "reasoning": text_phase(),
+        "basis": {"samples": nph["samples"], "base_rate": nph["base_rate"], "conditions": phase_conds, "method": "history",
+                  "conditional": nph["probabilities"], "horizon": nph["horizon"]},
+        "note": texts.PREDICTION_NOTE,
+    }
+    return next_bar, next_phase
+
+
+def _majority(rates: dict) -> str:
+    return max(rates, key=lambda k: (rates[k], -list(rates).index(k)))
+
+
+def resolve_predictions(store: PaStore, symbol: str, timeframe: str, feats: KlineFeatures) -> None:
+    """对还没对答案的预测：下一根 / 10 根以后已经定下来的，记下实际结果、是否命中、Brier 分数。"""
+    pos = {d: i for i, d in enumerate(feats.dates)}
+    for p in store.pending_predictions(symbol, timeframe):
+        i = pos.get(p["as_of"])
+        if i is None:
+            continue
+        j = i + int(p["horizon"])
+        if j > feats.n - 1:
+            continue
+        actual = stats.bar_outcome(feats, i) if p["kind"] == "next_bar" else feats.snapshot(j).cycle_position
+        base = p["base_rate"]
+        probs = p["probabilities"]
+        store.resolve_prediction(
+            p, actual=actual,
+            hit=None if p["unpredictable"] or not p["predicted"] else p["predicted"] == actual,
+            base_hit=_majority(base) == actual,
+            brier=None if not probs else stats.brier(probs, actual),
+            base_brier=stats.brier(base, actual))
+
+
+def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None) -> dict:
+    rows = store.resolved_predictions(symbol, timeframe)
+    out = {}
+    for kind in ("next_bar", "next_phase"):
+        rs = [r for r in rows if r["kind"] == kind]
+        pred = [r for r in rs if not r["unpredictable"] and r["predicted"]]
+        n = len(pred)
+        out[kind] = {
+            "resolved": len(rs), "predictable": n, "unpredictable": len(rs) - n,
+            "hits": sum(1 for r in pred if r["hit"]),
+            "hit_rate": round(sum(1 for r in pred if r["hit"]) / n, 4) if n else None,
+            "brier": round(float(np.mean([r["brier"] for r in pred])), 4) if n else None,
+            "baseline": {"hit_rate": round(sum(1 for r in pred if r["base_hit"]) / n, 4) if n else None,
+                         "brier": round(float(np.mean([r["base_brier"] for r in pred])), 4) if n else None,
+                         "rule": "永远猜不分条件的历史里最常见的那种"},
+        }
+    total = store.count_predictions(symbol, timeframe)
+    notes = [texts.PREDICTION_NOTE,
+             "只算已经对过答案的：下一根要等它定下来，下一段要等 10 根以后。"
+             "再分析一次这只股票、或者带 symbol 查这里，会补上还没对的。"]
+    if total and not rows:
+        notes.append("记下的预测还都没到对答案的时候")
+    return {"symbol": symbol, "timeframe": timeframe, "recorded": total, **out, "notes": notes}
+
+
+# --------------------------------------------------------------- 上一次 ----
+
+def _relation(prev: dict, action: str, direction: str) -> str:
+    pd_ = prev.get("decision") or {}
+    if pd_.get("action") == action and (pd_.get("direction") or "none") == direction:
+        return "same"
+    if {pd_.get("direction"), direction} == {"long", "short"}:
+        return "reversed"
+    return "changed"
+
+
+def _previous(store: PaStore | None, bars: Bars, feats_for_track: pd.DataFrame, as_of: str) -> dict | None:
+    if store is None:
+        return None
+    prev = store.previous_run(bars.sym.canonical, bars.timeframe, as_of)
+    if prev is None or prev["payload"] is None:
+        return None
+    payload, ref = prev["payload"], prev["ref"] or {}
+    status = None
+    if payload.get("plan"):
+        tr = ref.get("final") or track_mod.track(ref, feats_for_track)
+        status = tr["status"]
+        if status and not ref.get("final"):
+            store.set_outcome(prev["row"]["id"], status, tr)
+    return {"record_id": payload.get("record_id"), "as_of": payload.get("as_of"), "payload": payload,
+            "plan_direction": (payload.get("plan") or {}).get("direction"), "plan_status": status}
+
+
+def _previous_public(prev: dict | None, action: str, direction: str, store: PaStore | None, bars: Bars) -> dict | None:
+    if prev is None:
+        return None
+    payload = prev["payload"]
+    rel = _relation(payload, action, direction)
+    lab = texts.LABELS
+    pd_ = payload.get("decision") or {}
+    note = (f"上一次（{prev['as_of']}，{texts.LABELS['mode'].get(payload.get('mode'), '')}）："
+            f"{lab['action'].get(pd_.get('action'), pd_.get('action'))}"
+            + (f"，{lab['direction'][pd_['direction']]}" if pd_.get("direction") in ("long", "short") else "")
+            + f"；这次{lab['relation'][rel]}")
+    if prev["plan_status"]:
+        note += f"；上一次的计划{lab['status'].get(prev['plan_status'], prev['plan_status'])}"
+    prediction = None
+    if store is not None:
+        prediction = {}
+        for kind in ("next_bar", "next_phase"):
+            p = store.get_prediction(bars.sym.canonical, bars.timeframe, prev["as_of"], kind, "history")
+            if p is None:
+                continue
+            prediction[kind] = {"unpredictable": p["unpredictable"], "predicted": p["predicted"],
+                                "probabilities": p["probabilities"], "actual": p["actual"], "hit": p["hit"]}
+        prediction = prediction or None
+    return {"record_id": prev["record_id"], "as_of": prev["as_of"], "relation": rel, "plan_status": prev["plan_status"],
+            "note": note, "prediction": prediction}
+
+
+# ------------------------------------------------------------- 诊断和闸门 ----
+
+def risk_events(bars: Bars, feats: KlineFeatures, snap: Snapshot) -> list[str]:
+    out = []
+    t, df = snap.t, bars.df
+    recent = set(feats.dates[max(0, t - 19):t + 1])
+    for e in bars.events:
+        if e.get("date") in recent:
+            out.append(f"最近 20 根里有除权除息（{e['date']}{('，' + e['text']) if e.get('text') else ''}）")
+            break
+    if bars.timeframe == "1d" and bars.sym.market == "CN":
+        row = df.iloc[t]
+        if bool(row.get("up_close", False)):
+            out.append("最后一根收在涨停价")
+        elif bool(row.get("dn_close", False)):
+            out.append("最后一根收在跌停价")
+    if bars.timeframe == "1d":
+        ds_ = pd.to_datetime(df["date"]).iloc[max(0, t - 19):t + 1]
+        gaps = ds_.diff().dt.days.dropna()
+        if len(gaps) and gaps.max() > 10:
+            out.append(f"最近 20 根里有停牌（两根 K 线相隔 {int(gaps.max())} 天）")
+    if bars.exhausted and len(bars.daily) < 250:
+        out.append(f"上市不满一年（只有 {len(bars.daily)} 根日 K）")
+    if bars.degraded:
+        out.append("复权数据暂时没取到，用的是未复权价，除权前后的价位会对不上")
+    if bars.sym.kind == "index":
+        out.append("指数不能直接交易")
+    return out
+
+
+def _answer_texts(snap: Snapshot, tick: float) -> dict:
+    lab = texts.LABELS
+    sh = " → ".join(fmt(p, tick) for _, p in snap.swing_highs) or "不够两个"
+    sl = " → ".join(fmt(p, tick) for _, p in snap.swing_lows) or "不够两个"
+    near = snap.nearest
+    return {
+        "q1_trend_structure": f"{lab['q1_trend_structure'][snap.trend]}：摆动高点 {sh}，摆动低点 {sl}",
+        "q2_range_position": (f"{lab['q2_range_position'][snap.range_answer]}"
+                              + (f"（{snap.range_pos * 100:.0f}%，区间 {fmt(snap.range_low, tick)}~{fmt(snap.range_high, tick)}）"
+                                 if snap.range_pos is not None else "")),
+        "q3_last_bar_strength": (f"{lab['q3_last_bar_strength'][snap.bar.quality]}：{snap.bar.pattern}，"
+                                 f"实体占 {snap.bar.body_ratio * 100:.0f}%，收在 {snap.bar.close_pos * 100:.0f}% 处，"
+                                 f"{lab['bias'][snap.bar.bias]}"),
+        "q4_volume_state": (f"{lab['q4_volume_state'][snap.volume_state]}"
+                            + (f"（量比 {snap.vol_ratio:.2f}）" if snap.vol_ratio is not None else "（没有成交量数据）")),
+        "q5_near_key_level": (f"{lab['q5_near_key_level']['near' if snap.near else 'far']}"
+                              + (f"：最近的是{near.label} {fmt(near.price, tick)}，{near.distance_atr:+.2f} 个 ATR"
+                                 if near else "")),
+        "q6_volatility_state": (f"{lab['q6_volatility_state'][snap.volatility_state]}"
+                                + (f"（ATR5 ÷ ATR20 = {snap.vola_ratio:.2f}）" if snap.vola_ratio is not None else "")),
+    }
+
+
+def _diagnosis(bars: Bars, snap: Snapshot, as_of: str, events: list[str]) -> dict:
+    d = {
+        "symbol": bars.sym.canonical, "market": bars.sym.market, "timeframe": bars.timeframe,
+        "as_of": _as_of_iso(bars, as_of), "trend": snap.trend, "cycle_position": snap.cycle_position,
+        "key_levels": [{"price": lv.price, "kind": lv.kind, "distance_pct": lv.distance_pct} for lv in snap.levels[:8]],
+        "volume_state": snap.volume_state, "volatility_state": snap.volatility_state,
+        "last_bar_signal": {"quality": snap.bar.quality, "pattern": snap.bar.pattern},
+        "risk_events": events, "confidence": snap.confidence,
+    }
+    return validate_diagnosis(d).to_dict()
+
+
+def _edge(win_rate: float, rr: float) -> float:
+    """交易者方程：胜率 × 盈亏比 − (1 − 胜率)，单位 R。"""
+    return round(win_rate * rr - (1 - win_rate), 3)
+
+
+def _tree_nodes(trace, answer_texts: dict, lab: dict) -> list[dict]:
+    spec = {n.node_id: n for n in ALL_NODES}
+    out = []
+    for rec in trace.nodes:
+        n = spec[rec.node_id]
+        if rec.stage == "diagnosis":
+            at = answer_texts.get(rec.node_id, "")
+        else:
+            at = rec.note
+        out.append({"node_id": rec.node_id, "order": rec.order, "stage": rec.stage, "question": n.question,
+                    "answer": rec.answer, "answer_text": at, "passed": rec.passed, "note": rec.note})
+    return out
+
+
+# ------------------------------------------------------------------ 主流程 ----
+
+def plain(obj):
+    """把 numpy 的数换成 Python 自己的（存库、出接口都要能转 JSON）；NaN、无穷大换成 None。"""
+    if isinstance(obj, dict):
+        return {k: plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [plain(v) for v in obj]
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    return obj
+
+
+def request_key(symbol: str, timeframe: str, as_of: str, risk_pct: float, mode: str, stance: str) -> str:
+    digest = hashlib.sha1(json.dumps({"risk_pct": risk_pct, "mode": mode, "stance": stance}, sort_keys=True)
+                          .encode()).hexdigest()[:12]
+    return f"{symbol}|{timeframe}|{as_of}|{digest}"
+
+
+def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None, stance: str | None = None,
+            store: PaStore | None = None, save: bool = True, now: datetime | None = None,
+            bars: Bars | None = None, mode: str = "program", mode_note: str | None = None) -> dict:
+    """程序模式的一次分析。`mode` 是结果里写的模式：要 AI 模式但用不了时，接口传 "ai_degraded" 和一句说明，
+    存进库的记录和返回的一样（去重的键也按它算，AI 能用以后再分析不会撞上降级的那条）。"""
+    if mode not in ("program", "ai_degraded"):
+        raise PaError("mode 只能是 program 或 ai_degraded")
+    tf = normalize_timeframe(timeframe)
+    risk = normalize_risk(risk_pct)
+    st = get_stance(stance)
+    bars = bars or load_bars(symbol, tf, now)
+    if len(bars.df) < MIN_BARS:
+        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{bars.unit} K，至少要 {MIN_BARS} 根才分析")
+    feats = KlineFeatures(bars.df, bars.unit)
+    T = feats.n - 1
+    snap = feats.snapshot(T)
+    as_of = feats.dates[T]
+    threshold = evidence_threshold()
+    lab = texts.LABELS
+    sym = bars.sym
+    is_index = sym.kind == "index"
+
+    # 上一次（先刷新它的跟踪结果，"不来回翻"要用）
+    prev = _previous(store, bars, bars.df, as_of)
+    if store is not None:
+        for r in store.open_runs(sym.canonical, tf):
+            tr = track_mod.track(json.loads(r["ref"]), bars.df)
+            if tr["status"] and tr["status"] != r["outcome"]:
+                store.set_outcome(r["id"], tr["status"], tr)
+        resolve_predictions(store, sym.canonical, tf, feats)        # 以前的预测先对答案，"上一次"里要显示
+
+    # 方向
+    direction = trend_direction(snap.trend)
+    blockers: list[str] = []
+    short_allowed = sym.market != "CN"
+    if direction == "none":
+        blockers.append("趋势是震荡（第 1 问），没有可以顺着做的方向")
+    elif direction == "short" and not short_allowed:
+        blockers.append("趋势向下，但 A 股普通账户不能做空，下降趋势里不出计划")
+    if snap.confidence < st.min_confidence:
+        blockers.append(f"诊断把握度 {snap.confidence:g} 低于「{st.label}」这一档的下限 {st.min_confidence:g}")
+    cont = checks_mod.continuity_check(prev, direction)
+    if not cont["ok"]:
+        blockers.append(cont["message"])
+
+    # 形态和计划
+    can_plan = direction in ("long", "short") and (direction == "long" or short_allowed)
+    choice = choose(feats, snap, direction, st, bars.tick, risk) if can_plan else Choice(None, None, False, [])
+    plan = choice.plan
+
+    # 证据
+    evidence = core_evidence(bars, as_of, threshold)
+    pattern = None
+    if can_plan:
+        pattern = pattern_evidence(bars, feats, direction, st, risk, as_of, len(CORE_STRATEGIES) + 1, threshold)
+        evidence.append(pattern)
+
+    # 闸门
+    rr = plan.rr_ratio if plan else 0.0
+    rr_note = ""
+    if plan is None and can_plan:
+        rr_note = "没有算得出入场、止损、止盈三个价的形态（多半是上方没有前高、也量不出最近一段的幅度）"
+    elif plan is not None and rr < st.min_rr:
+        rr_note = f"盈亏比 {rr:.2f} 低于「{st.label}」这一档的下限 {st.min_rr:g}"
+    elif plan is not None:
+        rr_note = f"盈亏比 {rr:.2f}，「{st.label}」这一档的下限是 {st.min_rr:g}"
+    ev_ok, ev_note = False, ""
+    if pattern is not None:
+        edge = _edge(pattern["win_rate"], rr) if plan else None
+        if not pattern["qualified"]:
+            ev_note = "形态统计没达标：" + (pattern["fail_reason"] or "").split("未达标: ", 1)[-1]
+        elif edge is None:
+            ev_note = "没有计划，算不了交易者方程"
+        elif edge < st.min_edge:
+            ev_note = (f"交易者方程：胜率 {pattern['win_rate'] * 100:.0f}% × 盈亏比 {rr:.2f} − {100 - pattern['win_rate'] * 100:.0f}%"
+                       f" = {edge:+.2f}R，「{st.label}」要求至少 {st.min_edge:g}R")
+        else:
+            ev_ok = True
+            ev_note = (f"形态统计达标（样本外 {pattern['sample_size']} 笔，平均 {pattern['avg_return_pct']:+.2f}%，"
+                       f"对照 {pattern['context']['baseline_avg_return_pct']:+.2f}%）；交易者方程 {edge:+.2f}R")
+    risk_note = (f"仓位上限按你设的单笔风险额度 {risk:g}% 算出（{plan.position_size_pct:g}%），不会超"
+                 if plan else "没有计划")
+    if is_index:
+        entry_ok, entry_note = False, "指数不能直接交易，没有入场方式（可以看对应的 ETF）"
+    elif choice.setup is None:
+        entry_ok, entry_note = False, "没有认得出的入场形态"
+    elif choice.accepted:
+        entry_ok = True
+        entry_note = (f"{lab['setup'][choice.setup.id]}（{choice.setup.grade} 档：{lab['grade'][choice.setup.grade]}），"
+                      f"用{lab['order_type'][choice.setup.order_type]}")
+    else:
+        entry_ok = False
+        entry_note = (f"能认出的只有{lab['setup'][choice.setup.id]}的 {choice.setup.grade} 档（{lab['grade'][choice.setup.grade]}），"
+                      f"「{st.label}」这一档不认")
+    answers = snap.answers()
+    trace = evaluate_decision_tree(
+        answers, proposed_direction=direction, rr_ratio=rr, evidence_qualified=ev_ok, within_risk_budget=True,
+        entry_setup=choice.setup.id if choice.setup else "none", direction_blockers=blockers, min_rr=max(st.min_rr, HARD_MIN_RR),
+        rr_note=rr_note, evidence_note=ev_note, risk_note=risk_note, entry_accepted=entry_ok, entry_note=entry_note)
+    action, order_type = trace.final_action, trace.final_order_type
+    trade = action == "trade" and plan is not None
+
+    # 决策
+    diag = _diagnosis(bars, snap, as_of, risk_events(bars, feats, snap))
+    diag_ref = f"diag_{sym.canonical}_{tf}_{as_of}"
+    evidence_store = {e["evidence_id"]: Evidence(**{k: e[k] for k in Evidence.__dataclass_fields__}) for e in evidence}
+    ctx_map = {e["evidence_id"]: e["context"] for e in evidence if e.get("context")}
+    raw_decision = {
+        "action": action, "order_type": order_type if trade else "none",
+        "direction": direction if direction in ("long", "short") and can_plan else "none",
+        "entry": plan.entry if trade else 0.0, "stop_loss": plan.stop_loss if trade else 0.0,
+        "take_profit": plan.take_profit if trade else 0.0, "rr_ratio": plan.rr_ratio if trade else 0.0,
+        "position_size_pct": plan.position_size_pct if trade else 0.0, "confidence": snap.confidence,
+        "evidence_ids": [pattern["evidence_id"]] if pattern else [], "diagnosis_ref": diag_ref,
+        "notes": trace.reason,
+    }
+    verdict = validate_decision(raw_decision, evidence_store=evidence_store, diagnosis_refs={diag_ref},
+                                threshold=threshold, evidence_context=ctx_map)
+    decision = verdict.decision.to_dict()
+    if verdict.downgraded:              # 第二道把关：引用的证据按门槛重新核对，没过就降成观察，计划不给
+        trade = False
+
+    plan_public = plan.public() if trade else None
+    checks = ([{"id": "final_bars", "ok": True,
+                "message": "只用已经定下来的 K 线" + ("（今天的日 K 还没定下来，没用）" if bars.dropped_day else "")}]
+              + checks_mod.diagnosis_checks(diag, snap)
+              + checks_mod.plan_checks(plan_public, snap, risk, short_allowed=short_allowed)
+              + [cont,
+                 {"id": "evidence_recheck", "ok": not verdict.downgraded,
+                  "message": ("决策引用的证据按门槛重新核对过" if not verdict.downgraded else
+                              "决策引用的证据重新核对没过，结论降成观察：" + "；".join(verdict.downgrade_reasons))}])
+    draft = None
+    if st.draft and not trade and plan is not None:
+        draft = {**plan.public(), "blocked_by": [trace.reason] + list(verdict.downgrade_reasons)}
+
+    next_bar, next_phase = _predictions(feats, T)
+    notes = [f"截至 {as_of}（周{'一二三四五六日'[date.fromisoformat(as_of).weekday()]}）收盘的{bars.unit} K"]
+    if mode_note:
+        notes.append(mode_note)
+    if bars.dropped_day:
+        notes.append("今天的日 K 还没定下来（收盘后还要等一会儿），用的是上一个交易日为止的数据")
+    if bars.dropped_period:
+        notes.append(f"这一{'周' if tf == '1w' else '个月'}还没过完，最后一根{bars.unit} K 不算")
+    if bars.degraded and bars.quality_note:
+        notes.append(bars.quality_note)
+    if is_index:
+        notes.append("指数不能直接交易，这里只给诊断和证据")
+    if direction == "short" and not short_allowed:
+        notes.append("A 股普通账户不能做空：下降趋势里不出计划")
+    if st.id != "conservative":
+        notes.append(f"交易倾向是「{st.label}」：" + "；".join(st.effects()[:4]))
+    notes.append("策略是纪律，不是预测：每个结论都附上了证据、对照和局限")
+
+    result = {
+        "record_id": None, "symbol": sym.canonical, "name": bars.name, "market": sym.market, "timeframe": tf,
+        "as_of": as_of, "mode": mode, "stance": st.public(), "risk_pct": risk, "notes": notes,
+        "diagnosis": diag, "answers": answers, "levels": [lv.to_dict() for lv in snap.levels],
+        "tree": {"nodes": _tree_nodes(trace, _answer_texts(snap, bars.tick), lab), "stopped_at": trace.stopped_at,
+                 "final_action": trace.final_action, "final_order_type": trace.final_order_type, "reason": trace.reason},
+        "decision": decision, "plan": plan_public, "draft": draft, "evidence": evidence, "checks": checks,
+        "previous": _previous_public(prev, decision["action"], decision["direction"], store, bars),
+        "next_bar": next_bar, "next_phase": next_phase, "usage": None,
+        "features": {**snapshot_dict(snap), "tick": bars.tick, "lot": bars.lot},
+        "disclaimer": texts.DISCLAIMER,
+    }
+    result = plain(result)
+
+    if store is not None:
+        if save:
+            ref = track_mod.make_ref(as_of, float(snap.close), plan_public, bars.rules.t_plus_1, tf, bars.tick)
+            result["record_id"] = store.save_run(result, request_key(sym.canonical, tf, as_of, risk, mode, st.id), ref)
+            for kind, p in (("next_bar", next_bar), ("next_phase", next_phase)):
+                store.save_prediction(
+                    symbol=sym.canonical, timeframe=tf, as_of=as_of, kind=kind, method="history",
+                    horizon=1 if kind == "next_bar" else stats.PHASE_HORIZON, unpredictable=p["unpredictable"],
+                    predicted=p.get("direction") if kind == "next_bar" else p.get("phase"),
+                    probabilities=p["probabilities"], base_rate=p["basis"]["base_rate"])
+    return result
+
+
+def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = None, risk_pct: float | None = None,
+                 now: datetime | None = None, bars: Bars | None = None) -> dict:
+    """`GET /api/evidence`：三个自有策略 + 价格行为规则做多（港股、美股再加做空）的形态统计。"""
+    tf = normalize_timeframe(timeframe)
+    st = get_stance(stance)
+    risk = normalize_risk(risk_pct)
+    bars = bars or load_bars(symbol, tf, now)
+    if len(bars.df) < MIN_BARS:
+        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{bars.unit} K，至少要 {MIN_BARS} 根才算证据")
+    feats = KlineFeatures(bars.df, bars.unit)
+    as_of = feats.dates[-1]
+    threshold = evidence_threshold()
+    evidence = core_evidence(bars, as_of, threshold)
+    idx = len(CORE_STRATEGIES) + 1
+    for direction in ("long", "short") if bars.sym.market != "CN" else ("long",):
+        evidence.append(pattern_evidence(bars, feats, direction, st, risk, as_of, idx, threshold))
+        idx += 1
+    notes = [f"截至 {as_of} 收盘的{bars.unit} K", *texts.EVIDENCE_NOTES]
+    if bars.sym.market == "CN":
+        notes.append("A 股普通账户不能做空，只算做多方向")
+    return plain({"symbol": bars.sym.canonical, "name": bars.name, "timeframe": tf, "as_of": as_of, "stance": st.public(),
+                  "evidence": evidence, "notes": notes, "disclaimer": texts.DISCLAIMER})
+
+
+def track_run(store: PaStore, rid: str, now: datetime | None = None) -> dict | None:
+    ref = store.get_ref(rid)
+    if ref is None:
+        return None
+    if ref.get("final"):
+        return ref["final"]                     # 结果已经定了，不再取行情
+    payload = store.get_run(rid) or {}
+    bars = load_bars(payload.get("symbol") or "", ref.get("timeframe") or "1d", now)
+    out = track_mod.track(ref, bars.df)
+    if out["status"]:
+        store.set_outcome(rid, out["status"], out)
+    try:
+        resolve_predictions(store, bars.sym.canonical, bars.timeframe, KlineFeatures(bars.df, bars.unit))
+    except (ValueError, IndexError):
+        pass
+    return out

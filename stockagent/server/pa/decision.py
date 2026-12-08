@@ -112,8 +112,12 @@ def validate_decision(
     evidence_store: Mapping[str, Evidence | Mapping[str, object]] | None = None,
     diagnosis_refs: Collection[str] | None = None,
     threshold: EvidenceThreshold = DEFAULT_THRESHOLD,
+    evidence_context: Mapping[str, Mapping[str, object]] | None = None,
 ) -> DecisionValidationResult:
-    """校验 Decision 结构与证据引用，按硬规则处理 trade 降级。"""
+    """校验 Decision 结构与证据引用，按硬规则处理 trade 降级。
+
+    evidence_context：证据 id → 对照（`baseline_avg_return_pct` 等），门槛里"不低于对照"的开关要用（见 EvidenceThreshold）。
+    """
     if isinstance(data, Decision):
         raw: Mapping[str, object] = data.to_dict()
     elif isinstance(data, Mapping):
@@ -218,7 +222,7 @@ def validate_decision(
 
     if final_action == "trade":
         for ev in resolved:
-            reason = ev.threshold_failure_reason(threshold)
+            reason = ev.threshold_failure_reason(threshold, (evidence_context or {}).get(ev.evidence_id))
             if reason is not None:
                 downgrade_reasons.append(reason)
         if downgrade_reasons:
@@ -259,6 +263,7 @@ def validate_decision_with_retry(
     diagnosis_refs: Collection[str] | None = None,
     threshold: EvidenceThreshold = DEFAULT_THRESHOLD,
     max_retries: int = 2,
+    evidence_context: Mapping[str, Mapping[str, object]] | None = None,
 ) -> RetryOutcome:
     """校验失败自动重试；连续失败降级为纯数据播报（data_broadcast）。"""
     if max_retries < 0:
@@ -273,6 +278,7 @@ def validate_decision_with_retry(
                 evidence_store=evidence_store,
                 diagnosis_refs=diagnosis_refs,
                 threshold=threshold,
+                evidence_context=evidence_context,
             )
             return RetryOutcome(
                 mode="decision",

@@ -774,9 +774,76 @@ TOOLS: list[Tool] = [
 TOOL_MAP = {t.name: t for t in TOOLS}
 
 
+# ---- 功能模块的工具（终端版改造）--------------------------------------------
+# 各功能模块在 server/<模块>/api.py 里报自己的工具（server/registry.py），工具目录（server/agent_api）用
+# set_extra_tools() 把它们装到这里。TOOLS 和 SYSTEM_PROMPT 是和 iPhone 版共用的那一份（ios/shared_data.py 导出），
+# 不往里加；电脑版的助手用 assistant_tools() 拿全部工具，用 execute() 调用。
+_extra_provider: Callable[[], list[Tool]] | None = None
+
+
+def set_extra_tools(provider: Callable[[], list[Tool]] | None) -> None:
+    """登记"现在有哪些模块工具"的取法（每次调用时现取：后装上的模块也算在内）。传 None 撤掉。"""
+    global _extra_provider
+    _extra_provider = provider
+
+
+def extra_tools() -> list[Tool]:
+    if _extra_provider is None:
+        return []
+    try:
+        items = _extra_provider()
+    except Exception:  # noqa: BLE001 - 模块出错不能拖垮助手的基本工具
+        return []
+    return [t for t in items if t.name not in TOOL_MAP]
+
+
+def assistant_tools() -> list[Tool]:
+    """电脑版助手的全部工具：共用的 TOOLS 加上各功能模块的。"""
+    return TOOLS + extra_tools()
+
+
+def find_tool(name: str) -> Tool | None:
+    return TOOL_MAP.get(name) or next((t for t in extra_tools() if t.name == name), None)
+
+
+def module_tool(spec: dict) -> Tool:
+    """把模块报的工具（registry 的格式：handler(args) -> 能转 JSON 的东西）包成 Tool。
+    模块抛的 ValueError（参数不对、数据不够这类，消息是给人看的）原样转给模型。"""
+    handler = spec["handler"]
+
+    def run(args: dict, ctx: ToolContext) -> ToolResult:
+        try:
+            data = handler(args)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
+        return ToolResult(data if isinstance(data, dict) else {"result": data})
+
+    return Tool(spec["name"], spec.get("title") or spec["name"], spec.get("description") or "",
+                spec.get("input_schema") or {"type": "object"}, run)
+
+
+def module_tool_definitions() -> list[dict]:
+    """不起服务时（导出 Managed Agents 的定义）各功能模块的工具：取模块 api.py 里静态的 TOOLS 表。
+    没有这张表、或者导入出错的模块跳过（以服务里注册表装上的为准）。"""
+    import importlib
+
+    from .server.registry import MODULES
+
+    out: list[dict] = []
+    for _mid, _name, package in MODULES:
+        try:
+            mod = importlib.import_module(package + ".api")
+        except Exception:  # noqa: BLE001
+            continue
+        for spec in getattr(mod, "TOOLS", None) or []:
+            if spec.get("name") and spec["name"] not in TOOL_MAP:
+                out.append(spec)
+    return out
+
+
 def describe_call(name: str, args: dict) -> str:
     """把一次工具调用写成一行人话（网页上显示"正在做什么"）。"""
-    tool = TOOL_MAP.get(name)
+    tool = find_tool(name)
     title = tool.title if tool else name
     a = args if isinstance(args, dict) else {}
     detail = ""
@@ -811,7 +878,7 @@ def describe_call(name: str, args: dict) -> str:
 
 def execute(name: str, args: dict | None, ctx: ToolContext) -> ToolResult:
     """执行工具。任何失败都转成 is_error 的结果返回给模型，不抛异常。"""
-    tool = TOOL_MAP.get(name)
+    tool = find_tool(name)
     if tool is None:
         return ToolResult({"error": f"没有名为 {name} 的工具"}, is_error=True)
     if not isinstance(args, dict):
@@ -827,6 +894,8 @@ def execute(name: str, args: dict | None, ctx: ToolContext) -> ToolResult:
 
 
 def agent_tool_definitions() -> list[dict]:
-    """导出成 Managed Agents 的 custom 工具定义。"""
-    return [{"type": "custom", "name": t.name, "description": t.description, "input_schema": t.input_schema}
+    """导出成 Managed Agents 的 custom 工具定义：共用的 TOOLS 加上各功能模块的（电脑版的助手）。"""
+    base = [{"type": "custom", "name": t.name, "description": t.description, "input_schema": t.input_schema}
             for t in TOOLS]
+    return base + [{"type": "custom", "name": d["name"], "description": d.get("description") or "",
+                    "input_schema": d.get("input_schema") or {"type": "object"}} for d in module_tool_definitions()]
