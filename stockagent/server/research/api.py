@@ -23,6 +23,16 @@ class DownloadBody(BaseModel):
     symbols: list[str] | None = opt_list_field(MAX_CUSTOM + 50)
 
 
+class FormulaBody(BaseModel):
+    formula: str = Field(default="", max_length=600)
+    params: dict | None = None
+
+
+class SpecBody(BaseModel):
+    spec: dict = Field(default_factory=dict)
+    date: str = Field(default="", max_length=10)
+
+
 def _guard(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -70,6 +80,19 @@ def register(deps):
     def export_panel(pool: str = Query(..., max_length=60), field: str = Query("close", max_length=20)):
         text = _guard(research.warehouse.export_panel_csv, pool, field)
         return _csv(text, f"{pool}-{field}.csv")
+
+    # ------------------------------------------------------------ 因子 ----
+    @app.post("/api/research/factor/check")
+    def factor_check(body: FormulaBody):
+        return _guard(research.check_formula, body.formula, body.params)
+
+    @app.post("/api/research/factor/evaluate")
+    def factor_evaluate(body: SpecBody):
+        return _guard(research.start_factor, body.spec)
+
+    @app.post("/api/research/factor/snapshot")
+    def factor_snapshot(body: SpecBody):
+        return _guard(research.factor_snapshot, body.spec, body.date)
 
     # ------------------------------------------------------------ 任务 ----
     @app.get("/api/research/jobs")

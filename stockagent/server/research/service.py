@@ -1,4 +1,4 @@
-"""把研究模块的各部分装在一起：库、数据仓、后台任务。路由（api.py）和测试都从这里拿。"""
+"""把研究模块的各部分装在一起：库、数据仓、留出期、后台任务。路由（api.py）和测试都从这里拿。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,14 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
-from .common import CONCLUSION, DISCLAIMER, ResearchError, parse_day
+from . import factor as factor_mod
+from . import formula as formula_mod
+from . import specs
+from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
-from .jobs import JobRunner
-from .warehouse import DEFAULT_START, Bars, Warehouse, catalog
+from .holdout import Holdouts, cut_before
+from .jobs import Job, JobRunner
+from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
 
 
 class Research:
@@ -30,6 +34,7 @@ class Research:
         if retry_waits is not None:
             kw["retry_waits"] = retry_waits
         self.warehouse = Warehouse(self.root, self.db, **kw)
+        self.holdouts = Holdouts(self.db)
         self.jobs = JobRunner(lanes)
 
     def close(self) -> None:
@@ -47,11 +52,80 @@ class Research:
                                key=f"download:{pool['id']}")
         return {"job": job.public(), "estimate": est, "pool": {"id": pool["id"], "name": pool["name"]}}
 
+    # ---- 样本：平时只用留出期之前的数据 ----
+    def sample(self, pool_id: str, end: str | None = None) -> tuple[Panel, list[str]]:
+        """平时的计算用的面板：从数据的第一天（指标要预热）到 end，但不超过留出期起点的前一天。"""
+        panel = self.warehouse.panel(pool_id)
+        notes = []
+        ho = self.holdouts.start(pool_id)
+        stop = parse_day(end, "结束日期") if end else None
+        if ho is not None:
+            cut = cut_before(ho)
+            if stop is None or stop > cut:
+                stop = cut
+            notes.append(f"留出期从 {ho.isoformat()} 起，这次没有用到（只用 {cut.isoformat()} 及以前的数据）")
+        out = panel.until(stop) if stop else panel
+        if len(out.dates) < 30:
+            raise ResearchError("可用的数据不到 30 个交易日（留出期以前的数据太短，或者还没下载）")
+        return out, notes
+
+    def holdout_sample(self, pool_id: str) -> tuple[Panel, int, date]:
+        """在留出期验证用：整段数据（留出期以前的那段只当预热），返回 (面板, 留出期第一行的位置, 起点)。"""
+        ho = self.holdouts.start(pool_id)
+        if ho is None:
+            raise ResearchError("这个股票池还没设留出期")
+        panel = self.warehouse.panel(pool_id)
+        i0 = int(panel.index_of(cut_before(ho))) + 1
+        if i0 >= len(panel.dates) - 20:
+            raise ResearchError("留出期里的数据不到 20 个交易日，先更新数据")
+        return panel, i0, ho
+
+    # ---- 因子 ----
+    def check_formula(self, formula: str, params: dict | None = None) -> dict:
+        info = formula_mod.check(formula, params or {})
+        return dict(info, doc=formula_mod.DOC)
+
+    def factor_scores(self, spec: dict, panel: Panel):
+        return formula_mod.evaluate(panel, spec["formula"], spec["params"])
+
+    def run_factor(self, job: Job | None, spec: dict) -> dict:
+        panel, notes = self.sample(spec["pool"], spec["end"])
+        if job:
+            job.progress(stage="算公式", message="在算每天每只股票的值")
+        score = self.factor_scores(spec, panel)
+        i0 = panel.first_on_or_after(spec["start"]) if spec["start"] else 0
+        if job:
+            job.check()
+            job.progress(stage="评估", message="在算 IC、分层收益、换手、衰减")
+        result = factor_mod.evaluate(panel.slice(i0, len(panel.dates) - 1), score[i0:], horizon=spec["horizon"],
+                                     groups=spec["groups"], execution=spec["execution"], cost_bps=spec["cost_bps"])
+        result["notes"] = notes + result["notes"]
+        result["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
+        result["spec"] = spec
+        return result
+
+    def start_factor(self, body: dict) -> dict:
+        spec = specs.factor_spec(body)
+        self.warehouse.panel(spec["pool"])                     # 没下载的话马上报错，不进队列
+        job = self.jobs.submit("factor", "因子评估：" + spec["formula"][:40], lambda job: self.run_factor(job, spec),
+                               params={"pool": spec["pool"], "formula": spec["formula"]})
+        return {"job": job.public()}
+
+    def factor_snapshot(self, body: dict, day: str) -> dict:
+        spec = specs.factor_spec(body)
+        panel, _ = self.sample(spec["pool"], spec["end"])
+        score = self.factor_scores(spec, panel)
+        return factor_mod.snapshot(panel, score, day, spec["horizon"], spec["execution"])
+
+    # ---- 说明 ----
     def meta(self) -> dict:
         return {
             "pools": [{"id": p.id, "name": p.name, "market": p.market, "kind": p.kind, "help": p.help}
                       for p in catalog()],
             "default_start": DEFAULT_START,
+            "formula_doc": formula_mod.DOC,
+            "fields": formula_mod.FIELDS,
+            "factor_checks": factor_mod.FACTOR_CHECKS,
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }

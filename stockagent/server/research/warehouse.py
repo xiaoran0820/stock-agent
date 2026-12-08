@@ -299,6 +299,10 @@ class Panel:
         """不晚于 day 的最后一个交易日的位置（没有就是 -1）。"""
         return int(np.searchsorted(self.dates, np.datetime64(day_str(day)), side="right")) - 1
 
+    def first_on_or_after(self, day) -> int:
+        """不早于 day 的第一个交易日的位置（都早于它就是 len）。"""
+        return int(np.searchsorted(self.dates, np.datetime64(day_str(day)), side="left"))
+
     def slice(self, i0: int, i1: int) -> "Panel":
         """第 i0 到 i1 行（含两头）。"""
         s = slice(max(0, i0), i1 + 1)
