@@ -15,6 +15,9 @@
     LENGTH 文字因长度被截断     TRUNCATED 工具调用因长度被截断      EMPTY 什么都不返回
     REFUSE 拒绝回答            BADARGS 工具参数不是合法 JSON       BALANCE 返回 402 余额不足
     ECHOKEY 报错里回显密钥      FLAKY 第一次 503、重试后正常         THINK 先沉默几秒再回答
+    CALL 工具名 {参数}（单独一行，可以写几行）照着调用这些工具；请求里没给这个工具时（比如计划模式下改动类的
+         工具不给）不调用，改为写一份"计划"。消息里有"按计划执行"时，照之前最近一条带 CALL 的用户消息调用。
+         手工试权限档、批准卡片、计划模式、撤销用（助手模块，server/agent）
   只对 OpenAI 格式有意义的：
     SIGNED 工具调用带思考签名（Gemini 的写法）   DETAILS 思考以 reasoning_details 分片给出（OpenRouter 的写法）
     ENCRYPTED 另给一段加密的思考原文           NOINDEX 工具调用的分片不带 index 和 id
@@ -54,6 +57,8 @@ GOOD_KEY = "sk-test-not-a-real-key-1234"          # 测试专用，不是任何�
 M1 = "我先查一下行情和技术指标。"
 M2 = "根据工具返回的数据，这里是分析结论。"
 COMPLETION = "这是一次性补全的回答。"            # 不带工具的请求，没有排好的回答时回这一句
+CALL_TEXT = "好的，我来处理。"                   # CALL 剧本调用工具前说的话
+PLAN_GO = "按计划执行"
 DEFAULT_CALLS = [("get_quotes", {"symbols": ["600519"]}), ("get_technical_indicators", {"symbol": "600519"})]
 SIGNATURE = "sig-thought-0001"
 DETAILS_FRAGMENTS = [{"type": "reasoning.text", "text": "先", "index": 0, "format": "fake-v1"},
@@ -69,6 +74,19 @@ MODELS = [{"id": "test-model", "created": 1790000000, "kind": "chat", "tools": T
           {"id": "test-model-mini", "created": 1780000000, "kind": "chat", "tools": False}]
 LIST_ROUTES = {"/v1/models": "standard", "/models": "standard", "/v1/language-models": "xai",
                "/api/v1/models": "bailian"}
+
+
+def call_lines(text: str) -> list[tuple]:
+    """文字里每一行的 `CALL 工具名 {参数}` → 工具调用片段（行里 CALL 前面的字不管：重建的对话记录里带"用户："）。"""
+    out = []
+    for line in text.splitlines():
+        at = line.find("CALL ")
+        if at < 0:
+            continue
+        parts = line[at:].strip().split(None, 2)
+        if len(parts) >= 2:
+            out.append(("tool", parts[1], parts[2] if len(parts) > 2 else "{}"))
+    return out
 
 
 def _split(text: str, size: int = 5) -> list[str]:
@@ -290,11 +308,20 @@ class FakeLLM:
                         break
                 if messages and isinstance(messages[-1].get("content"), list):
                     after_tools = any(b.get("type") == "tool_result" for b in messages[-1]["content"])
+                earlier = []                    # 之前各条用户消息的文字（"按计划执行"要找之前的 CALL）
+                for m in messages:
+                    blocks = m.get("content") if isinstance(m.get("content"), list) else \
+                        [{"type": "text", "text": str(m.get("content") or "")}]
+                    if m.get("role") == "user" and not any(b.get("type") == "tool_result" for b in blocks):
+                        earlier.append("".join(b.get("text", "") for b in blocks if b.get("type") == "text"))
+                earlier = earlier[:-1] + [turn_text.rsplit("【记录结束】", 1)[0]] if "【记录结束】" in turn_text \
+                    else earlier[:-1]
                 turn_text = turn_text.rsplit("【记录结束】", 1)[-1]          # 关键词只看用户这次说的话，不看附带的记录
                 early = owner._early_failure(turn_text, key)
                 if early:
                     return fail(early[0], "invalid_request_error", early[1])
-                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")))
+                offered = {str(t.get("name")) for t in body.get("tools") or []}
+                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")), offered, earlier)
                 stop_reason = {"tools": "tool_use", "length": "max_tokens", "refusal": "refusal"}.get(stop, "end_turn")
 
                 def event(payload: dict) -> None:
@@ -354,6 +381,9 @@ class FakeLLM:
                 messages = body.get("messages") or []
                 turn_text = next((str(m.get("content") or "") for m in reversed(messages)
                                   if m.get("role") == "user"), "")
+                earlier = [str(m.get("content") or "") for m in messages if m.get("role") == "user"][:-1]
+                if "【记录结束】" in turn_text:
+                    earlier.append(turn_text.rsplit("【记录结束】", 1)[0])
                 turn_text = turn_text.rsplit("【记录结束】", 1)[-1]
                 known_calls: set[str] = set()
                 for m in messages:
@@ -379,7 +409,8 @@ class FakeLLM:
                 early = owner._early_failure(turn_text, key)
                 if early:
                     return fail(*early)
-                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")))
+                offered = {str((t.get("function") or {}).get("name")) for t in body.get("tools") or []}
+                parts, stop = owner._script(turn_text, after_tools, bool(body.get("tools")), offered, earlier)
                 finish = {"tools": "tool_calls", "length": "length", "refusal": "content_filter"}.get(stop, "stop")
                 usage = {"prompt_tokens": 1200, "completion_tokens": 50, "total_tokens": 1250}
 
@@ -475,8 +506,10 @@ class FakeLLM:
                     return 503, "upstream busy"
         return None
 
-    def _script(self, turn_text: str, after_tools: bool, has_tools: bool = True) -> tuple[list[tuple], str]:
-        """这一步模型"说"什么：内容片段列表和结束原因（end / tools / length / refusal）。"""
+    def _script(self, turn_text: str, after_tools: bool, has_tools: bool = True, offered: set | None = None,
+                earlier: list | tuple = ()) -> tuple[list[tuple], str]:
+        """这一步模型"说"什么：内容片段列表和结束原因（end / tools / length / refusal）。
+        offered：请求里给了哪些工具（None = 不管）；earlier：之前各条用户消息的文字。"""
         def tool(name: str, args: dict) -> tuple:
             return ("tool", name, json.dumps(args, ensure_ascii=False))
 
@@ -485,6 +518,16 @@ class FakeLLM:
 
         if "LOOP" in turn_text:
             return [("thinking", "还得再查"), tool("get_quotes", {"symbols": ["600519"]})], "tools"
+        calls = call_lines(turn_text)
+        if not calls and PLAN_GO in turn_text:
+            calls = next((found for found in (call_lines(t) for t in reversed(list(earlier))) if found), [])
+        if calls and not after_tools:
+            usable = [c for c in calls if offered is None or c[1] in offered]
+            if usable:
+                return [("thinking", "照用户说的调用工具"), ("text", CALL_TEXT), *usable], "tools"
+            steps = "\n".join(f"{i}. 调用 {c[1]}，参数 {c[2]}" for i, c in enumerate(calls, 1))
+            return [("thinking", "这些工具现在用不了，先写计划"),
+                    ("text", f"计划：先确认现状，再做这些改动。\n{steps}\n你同意后我再执行。")], "end"
         if after_tools:
             return [("thinking", "数据拿到了"), ("text", M2)], "end"
         if "THINK" in turn_text:

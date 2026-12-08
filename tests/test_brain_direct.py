@@ -8,11 +8,11 @@ import pytest
 from stockagent.aiprofile import PRESET_MAP, ApiProfile, ProfileStore
 from stockagent.brain import SwitchBrain, agent_status, create_brain, direct, wire
 from stockagent.brain.direct import NOT_CONNECTED, DirectBrain, transcript_digest, trim_history
-from stockagent.brain.prompts import SYSTEM_PROMPT
+from stockagent.brain.prompts import SYSTEM_PROMPT, assistant_prompt
 from stockagent.brain.wire import AnthropicWire, WireError, check_connection
 from stockagent.config import Settings
 from stockagent.store import Store
-from stockagent.tools import TOOLS, ToolContext, ToolResult
+from stockagent.tools import TOOLS, Tool, ToolContext, ToolResult
 
 from .conftest import Recorder
 from .fake_llm import DETAILS_MERGED, GOOD_KEY, M1, M2, SIGNATURE, FakeLLM
@@ -73,6 +73,7 @@ def llm(monkeypatch):
         return ToolResult({"quotes": [{"symbol": "600519.SH", "price": 1485.75}]}, {"type": "quotes", "items": []})
 
     monkeypatch.setattr(direct.tools, "execute", fake_execute)
+    monkeypatch.setattr(direct.tools, "_extra_provider", None)       # 只看共用的 16 个（别的测试装过模块工具也不影响）
     monkeypatch.setattr(wire.time, "sleep", lambda s: None)          # 重试不用真的等
     fake.executed = executed
     yield fake
@@ -115,12 +116,24 @@ def test_full_turn_streams_text_and_round_trips_tools(rig, llm):
     assert GOOD_KEY not in json.dumps(saved)
 
 
+def test_module_tools_are_offered_too(llm, monkeypatch):
+    """电脑版：各功能模块报的工具（tools.set_extra_tools 接上的）也给模型。"""
+    extra = Tool("analyze_price_action", "价格行为分析", "看一只股票的价格行为", {"type": "object", "properties": {}},
+                 lambda args, ctx: ToolResult({}))
+    monkeypatch.setattr(direct.tools, "_extra_provider", lambda: [extra])
+    rig = Rig(llm, "openai")
+    rig.ask("PLAIN 你好")
+    names = [t["function"]["name"] for t in llm.bodies[0]["tools"]]
+    assert names == [t.name for t in TOOLS] + ["analyze_price_action"]
+
+
 def test_anthropic_request_shape(llm):
     rig = Rig(llm, "anthropic")
     rig.ask("茅台怎么样")
     first, second = llm.bodies
     assert llm.requests[0]["path"] == "/v1/messages"
-    assert first["system"] == SYSTEM_PROMPT and first["max_tokens"] == wire.MAX_TOKENS
+    assert first["system"] == assistant_prompt() and first["max_tokens"] == wire.MAX_TOKENS
+    assert first["system"].startswith(SYSTEM_PROMPT[:200])                  # 共用的那份在前面
     assert all(set(t) == {"name", "description", "input_schema"} for t in first["tools"])     # 不带 type 字段
     assert "cache_control" not in json.dumps(llm.bodies)             # 兼容服务不一定支持缓存标记，不发
     assert llm.requests[0]["headers"]["x-api-key"] == GOOD_KEY       # 非官方地址：两种带密钥的头都给
@@ -149,7 +162,7 @@ def test_openai_request_shape(llm):
     rig.ask("茅台怎么样")
     first, second = llm.bodies
     assert llm.requests[0]["path"] == "/v1/chat/completions"
-    assert first["messages"][0] == {"role": "system", "content": SYSTEM_PROMPT}
+    assert first["messages"][0] == {"role": "system", "content": assistant_prompt()}
     assert first["stream_options"] == {"include_usage": True} and "max_tokens" not in first
     assert first["tools"][0]["type"] == "function" and set(first["tools"][0]["function"]) == {"name", "description", "parameters"}
     assert "x-api-key" not in llm.requests[0]["headers"]

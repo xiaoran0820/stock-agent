@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 from .brain import Brain
 from .store import Store
@@ -17,6 +18,8 @@ from .tools import ToolResult, describe_call
 
 MAX_ACTIVE_TURNS = 4
 MAX_MESSAGE_CHARS = 4000
+
+log = logging.getLogger(__name__)
 
 
 class ChatError(Exception):
@@ -101,6 +104,17 @@ class _Sink:
         msg = self.store.add_message(self.turn.cid, "assistant", "error", {"text": text})
         self.turn.emit({"type": "message", "message": msg})
 
+    def card(self, kind: str, content: dict) -> dict:
+        """助手模块的卡片（批准、计划……）：和别的消息一样落库、推给正在看的设备。kind 由助手模块定。"""
+        msg = self.store.add_message(self.turn.cid, "assistant", kind, content)
+        self.turn.emit({"type": "message", "message": msg})
+        return msg
+
+    def update_card(self, msg: dict, content: dict) -> None:
+        msg["content"] = content
+        self.store.update_message(msg["id"], content)
+        self.turn.emit({"type": "message", "message": msg})
+
     def usage(self, input_tokens: int, output_tokens: int) -> None:
         self.turn.tokens[0] += int(input_tokens or 0)
         self.turn.tokens[1] += int(output_tokens or 0)
@@ -112,6 +126,7 @@ class ChatService:
         self.brain = brain
         self.turns: dict[str, Turn] = {}
         self._lock = threading.Lock()
+        self.on_delete: list[Callable[[str], None]] = []     # 对话删掉以后调用（助手模块清理它自己的记录）
 
     # ------------------------------------------------------------ 查询 ----
     def view(self, cid: str) -> dict:
@@ -150,8 +165,13 @@ class ChatService:
             conv["title"] = title
         msg = self.store.add_message(cid, "user", "text", {"text": text})
         turn.emit({"type": "message", "message": msg})
+        conv = {**conv, "turn_id": msg["id"]}          # 这一轮的编号：助手模块按它记改动、撤销
         threading.Thread(target=self._run, args=(turn, conv, text), name=f"turn-{cid}", daemon=True).start()
         return {"message": msg, "seq": 0}
+
+    def busy(self, cid: str) -> bool:
+        turn = self.turns.get(cid)
+        return turn is not None and not turn.done
 
     def _run(self, turn: Turn, conv: dict, text: str) -> None:
         sink = _Sink(turn, self.store)
@@ -197,6 +217,11 @@ class ChatService:
         self.turns.pop(cid, None)
         self.store.delete_conversation(cid)
         threading.Thread(target=self.brain.forget, args=(conv,), daemon=True).start()
+        for fn in list(self.on_delete):
+            try:
+                fn(cid)
+            except Exception:                                   # noqa: BLE001 —— 清理出错不影响删除本身
+                log.exception("删除对话 %s 后的清理出错", cid)
 
     # ------------------------------------------------------------ 推送 ----
     async def stream(self, cid: str, after: int) -> AsyncIterator[str]:

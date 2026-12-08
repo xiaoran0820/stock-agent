@@ -11,14 +11,15 @@ from __future__ import annotations
 import json
 import threading
 import time
-from typing import Callable
+from dataclasses import dataclass
+from typing import Callable, Sequence
 
 from .. import tools
 from ..aiprofile import ApiProfile, ProfileStore
-from ..tools import TOOLS, ToolContext, ToolResult, describe_call
+from ..tools import Tool, ToolContext, ToolResult, describe_call
 from . import TurnSink
-from .prompts import SYSTEM_PROMPT, context_note
-from .wire import WireError, make_wire
+from .prompts import assistant_prompt, context_note
+from .wire import ToolCall, WireError, make_wire
 
 MAX_STEPS = 12                 # 一轮里最多向模型发几次请求（每次工具往返算一次）
 TURN_TIMEOUT = 600             # 一轮最长用时（秒）
@@ -86,10 +87,50 @@ def trim_history(messages: list[dict], limit: int = MAX_HISTORY_CHARS) -> list[d
     return messages[starts[-1]:] if starts else messages
 
 
+@dataclass
+class TurnInfo:
+    """一轮对话里交给 TurnHooks 的东西。"""
+    conversation: dict          # ChatService 交给大脑的那个 dict：id、title，以及这一轮用户消息的 turn_id
+    profile: ApiProfile         # 这一轮实际用的接入配置
+    sink: TurnSink
+    stop: threading.Event
+    ctx: ToolContext
+    paused: float = 0.0         # 这一轮里等用户（比如批准卡片）花掉的秒数，不算进这一轮的时限
+    last_text: str = ""         # 模型最后说的一段完整文字
+
+
+class TurnHooks:
+    """助手模块（server/agent）在一轮对话里插手的几处。这个类本身就是原来的行为：没挂助手模块时用它。"""
+
+    def begin(self, conversation: dict, profile: ApiProfile) -> tuple[ApiProfile, str]:
+        """这一轮用哪个接入配置（对话可以单独选模型）。第二项不为空时这一轮不开始，那句话作为错误告诉用户
+        （比如本月用量到了上限）。"""
+        return profile, ""
+
+    def system_prompt(self, info: TurnInfo) -> str:
+        return assistant_prompt()          # 共用的提示词加上电脑版多出的段落（prompts.py）
+
+    def tools(self, info: TurnInfo) -> Sequence[Tool]:
+        return tools.assistant_tools()     # 共用的 16 个加上各功能模块的（没装模块时就是那 16 个）
+
+    def execute(self, info: TurnInfo, tool_id: str, call: ToolCall, args: dict) -> ToolResult:
+        """执行一次工具调用（要不要先问用户、记不记改动，都在这里决定）。"""
+        return tools.execute(call.name, args, info.ctx)
+
+    def usage(self, info: TurnInfo, used: tuple[int, int]) -> None:
+        """模型的一次回答用掉的 token（输入, 输出）。"""
+        return None
+
+    def finish(self, info: TurnInfo, outcome: str) -> None:
+        """这一轮结束：done / stopped / refused / failed。"""
+        return None
+
+
 class DirectBrain:
-    def __init__(self, ctx: ToolContext, profiles: ProfileStore) -> None:
+    def __init__(self, ctx: ToolContext, profiles: ProfileStore, hooks: TurnHooks | None = None) -> None:
         self.ctx = ctx
         self.profiles = profiles
+        self.hooks = hooks or TurnHooks()   # 助手模块启动时换成它自己的（server/agent/hooks.py）
         self._closers: dict[str, Callable[[], None]] = {}
         self._wire: tuple[ApiProfile, object] | None = None
         self._lock = threading.Lock()
@@ -115,6 +156,12 @@ class DirectBrain:
         if profile is None:
             sink.error(NOT_CONNECTED)
             return
+        hooks = self.hooks
+        profile, refusal = hooks.begin(conversation, profile)
+        if refusal:
+            sink.error(refusal)
+            return
+        info = TurnInfo(conversation, profile, sink, stop, self.ctx)
         cid = str(conversation["id"])
         store = self.ctx.store
         state = store.get_brain_state(cid) or {}
@@ -138,7 +185,7 @@ class DirectBrain:
                 closer()                                   # 停止按钮按在了连接建立之前：现在补上
 
         try:
-            outcome = self._loop(wire, history, turn, log, sink, stop, hold)
+            outcome = self._loop(wire, history, turn, log, sink, stop, hold, info)
         except WireError as exc:
             outcome = "stopped" if stop.is_set() else "failed"
             if stop.is_set():
@@ -161,16 +208,19 @@ class DirectBrain:
             saved = {"fingerprint": fingerprint, "messages": history,
                      "carry": _clip_tail((carry + "\n" if carry else "") + _unfinished_digest(log), CARRY_CHARS)}
         store.set_brain_state(cid, saved)
+        hooks.finish(info, outcome)
 
     def _loop(self, wire, history: list[dict], turn: list[dict], log: list[str], sink: TurnSink,
-              stop: threading.Event, hold: Callable) -> str:
+              stop: threading.Event, hold: Callable, info: TurnInfo) -> str:
         """返回这一轮的结局：done / stopped / refused / failed。turn 里攒着这一轮新增的消息。"""
         deadline = time.monotonic() + TURN_TIMEOUT
+        hooks = self.hooks
+        system, offered = hooks.system_prompt(info), hooks.tools(info)
         for step in range(MAX_STEPS):
             if stop.is_set():
                 sink.notice(STOPPED)
                 return "stopped"
-            if time.monotonic() > deadline:
+            if time.monotonic() - info.paused > deadline:
                 sink.error("这一轮用时过长，已中止。可以把问题拆小一点再试。")
                 return "failed"
             partial: list[str] = []
@@ -182,12 +232,13 @@ class DirectBrain:
                 sink.delta(piece)
 
             try:
-                reply = wire.send(SYSTEM_PROMPT, TOOLS, history + turn, on_text, hold)
+                reply = wire.send(system, offered, history + turn, on_text, hold)
             except BaseException:
                 if partial:
                     log.append("助手（没说完）：" + "".join(partial))
                 raise
             sink.usage(*reply.usage)
+            hooks.usage(info, reply.usage)
             if stop.is_set():
                 if partial:
                     log.append("助手（没说完）：" + "".join(partial))
@@ -196,6 +247,7 @@ class DirectBrain:
             if reply.text.strip():
                 sink.message(reply.text)
                 log.append("助手：" + reply.text)
+                info.last_text = reply.text
             if reply.stop == "refusal":
                 sink.notice("模型没有回应这个请求。")
                 return "refused"
@@ -225,7 +277,7 @@ class DirectBrain:
                     result = ToolResult({"error": "工具参数不是合法的 JSON 对象，请重新给出参数",
                                          "received": call.raw[:300]}, is_error=True)
                 else:
-                    result = tools.execute(call.name, call.args, self.ctx)
+                    result = hooks.execute(info, tool_id, call, call.args)
                 sink.tool_end(tool_id, result)
                 log.append(f"（调用了工具：{describe_call(call.name, args)}）")
                 results.append((call, result))
