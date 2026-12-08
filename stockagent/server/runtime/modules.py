@@ -775,6 +775,9 @@ class Modules:
         if not state.ok:
             self._live.pop(mid, None)                           # 原因在注册表的 state.error 里（/api/modules 也看得到）
             if not state.present:
+                # 注册表把"找不到 api"当成自带模块"还没做"（present 为假），/api/modules 的读者（外壳齿轮上的点、设置页的
+                # 「需要处理」）不算它；从文件装的清单里写了后端，找不到就是坏了（装好以后文件被删了），要让人看见
+                state.present = True
                 state.error = f"后端「{man.backend}」导入不了（找不到 {man.package}.api）"
             return
         problem = self._check_registered(mid, state)

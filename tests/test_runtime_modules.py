@@ -293,6 +293,22 @@ def test_a_backend_that_fails_to_import_is_reported(client, tmp_path):
     m = install_path(client, src).json()["module"]
     assert m["up"] is False and "缺少依赖：kanpan_no_such_dependency" in m["error"]
     assert client.get("/api/status").status_code == 200                 # 别的照常
+    # 外壳（齿轮上的点、设置页的「需要处理」）读 /api/modules，只算 present 为真、ok 为假的
+    listed = {x["id"]: x for x in client.get("/api/modules").json()["modules"]}
+    assert (listed["hello_echo"]["present"], listed["hello_echo"]["ok"]) == (True, False)
+
+
+def test_a_backend_deleted_after_install_is_explained_in_the_list(client):
+    """装好以后后端的文件被删了：重新加载时清单检查先拦下，不进注册表（/api/modules 里没有它），原因在模块列表里——
+    GET /api/runtime/modules 不设门槛，开着（enabled）却没起来（up 为假）的就是要处理的。"""
+    install_path(client, FIXTURE)
+    (code_root(client) / "hello_echo" / "backend" / "api.py").unlink()
+    m = client.post("/api/runtime/modules/hello_echo/reload").json()["module"]
+    assert (m["enabled"], m["up"]) == (True, False) and "没有 api.py" in m["error"]
+    assert "hello_echo" not in {x["id"] for x in client.get("/api/modules").json()["modules"]}
+    plain = client.get("/api/runtime/modules", headers={"Origin": "", "X-Runtime-Token": ""})
+    assert plain.status_code == 200 and plain.json()["on"] is True
+    assert {x["id"]: x["error"] for x in plain.json()["modules"]}["hello_echo"] == m["error"]
 
 
 # ------------------------------------------------- 启用、停用、重新加载 ----

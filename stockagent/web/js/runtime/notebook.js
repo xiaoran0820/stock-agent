@@ -941,12 +941,12 @@ export class NotebookEditor {
 
   /** 宽屏上「变量」是开关（右边一栏）；窄屏上它只是打开浮层，不显示成按下的样子。 */
   paintVarsBtn() {
-    if (this.app.stageWidth() >= WIDE) this.varsBtn.setAttribute("aria-pressed", String(this.varsOpen));
+    if (this.app.stageWidth(this.el) >= WIDE) this.varsBtn.setAttribute("aria-pressed", String(this.varsOpen));
     else this.varsBtn.removeAttribute("aria-pressed");
   }
 
   toggleVars() {
-    if (this.app.stageWidth() < WIDE) { this.paintVarsBtn(); this.varsSheet(); return; }
+    if (this.app.stageWidth(this.el) < WIDE) { this.paintVarsBtn(); this.varsSheet(); return; }
     this.setVarsOpen(!this.varsOpen);
     this.renderVars();
   }

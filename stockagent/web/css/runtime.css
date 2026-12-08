@@ -92,7 +92,7 @@
   .rt-nb-main[data-vars="open"] { grid-template-columns: minmax(0, 1fr) 280px; }
   .rt-nb-main[data-vars="open"] > .rt-vars {
     display: block; position: sticky; top: calc(var(--top) + 60px); align-self: start;
-    max-height: calc(100dvh - var(--top) - 76px); overflow: auto;
+    max-height: calc(var(--stage-h, 100dvh) - var(--top) - 76px); overflow: auto;   /* 工作区的面板里是那一块的高 */
     padding: var(--sp-3); background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--r);
   }
 }

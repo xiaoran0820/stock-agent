@@ -219,6 +219,7 @@ export class ModulesPanel {
     }
     fill(this.slot);
     this.view.host.drop(r.module.id);
+    this.view.backendsChanged();
     this.data = r;
     this.render(r.module.id);
     const m = r.module;
@@ -254,6 +255,7 @@ export class ModulesPanel {
     try {
       const r = await rt.modAction(m.id, action);
       this.view.host.drop(m.id);
+      this.view.backendsChanged();
       this.data = r;
       this.render(m.id);
       const now = r.module;
@@ -283,6 +285,7 @@ export class ModulesPanel {
         const r = await rt.modUninstall(m.id);
         close();
         this.view.host.drop(m.id);
+        this.view.backendsChanged();
         this.data = r;
         this.render(m.id);
         toast(`卸载了「${m.name}」`);
@@ -385,6 +388,7 @@ export class ModuleHost {
       return;
     }
     this.drop(m.id);
+    this.view.backendsChanged();
     if (seq === this.view.seq) this.view.show(`m/${m.id}`);
   }
 

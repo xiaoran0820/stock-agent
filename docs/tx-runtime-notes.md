@@ -244,8 +244,17 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 - 入口 `export default` 一个页面的类：`constructor(app)`、`el`（根节点）、`show(参数, fresh)`，可选 `hide()`、`context()`
   （给助手看现在在看什么，和内置页一样）。`参数` 是地址里 `#/runtime/m/<id>/` 后面那一段，没有就是 `null`；`fresh` 是不是刚换到这一页。
 - 页面放在「运行环境」页里：地址 `#/runtime/m/<id>`，上面一条是返回「全部模块」、名字和版本。照内置页写了 `.view` 也行
-  （外面已经留了边，`.view` 的内边距在这里归零）。**还没有进全局导航**：导航在 `main.js` 和 `server/registry.py`，
-  不归运行环境改（已告诉 leader）；`icon` 先存着，等导航接上再用。
+  （外面已经留了边，`.view` 的内边距在这里归零）。**不进全局导航**：12-09 界面会话定的，模块页就留在 `#/runtime/m/<id>`；
+  「运行环境 → 模块」就是 Talyx 社区页里「已安装」那一半，没有「发现」（没有在线的模块目录，模块只从文件装）。
+  界面会话说过，要让每个模块单独成为工作区的一块面板，它可以在 `registry.js` 加 `registry.add / remove`——现在没要，`icon` 先存着。
+- 宽屏（≥ 900）时几页同时在屏幕上（界面会话的工作区，`docs/terminal-ui-notes.md` 1.3），运行环境页可能只是其中一块面板，
+  模块的页面在它里面。所以：量宽度用 `app.stageWidth(this.el)`；高度写 `var(--stage-h, 100dvh)`，不写 `100dvh`；挂在
+  document / window 上的快捷键先问 `app.isFocused(this.el)`；定时刷新在 `hide()` 里停（运行环境页被藏起来、换到别的模块页时都会调，
+  回来时再调 `show(参数, true)`）。
+- 外壳的齿轮上的点和设置页的「需要处理」读 `GET /api/modules`（界面会话 a772939）：里面只有**导入或 `register` 出错**的从文件装的
+  模块。运行环境自己的检查没过的（清单有问题、要的模块没开、接口路径或工具名越界）不进注册表，只在 `GET /api/runtime/modules`
+  （不设门槛）里：`on` 为真、`enabled` 为真、`up` 为假的就是没起来，原因在 `error`（已告诉界面会话）。模块页上装、启用、停用、
+  重新加载、卸载做完，以及开关运行环境以后，页面调一次 `app.refreshBackends()`（外壳有这个方法时），点马上跟上。
 - 文件从 `/api/runtime/modules/<id>/files/<记号>/<相对入口所在文件夹的路径>` 取。`记号`（stamp）在装、换版本、重新加载时换，
   浏览器会取新的，不会用缓存里的旧代码。引用软件自己的东西写绝对路径：`import { h, toast } from "/js/ui.js";`；
   引用模块自己的文件用相对路径（`./helper.js`）。样式只用 `app.css` 的令牌。能取的文件：js、mjs、css、json、svg、png、jpg、
@@ -394,10 +403,13 @@ rt.colab.on_import("rl_tune", handler)    # handler(Imported) -> {"text": "记�
   （在哪儿跑的 colab、python 版本、用时、分段进度的新算 / 接着用段数）`。**结果文件当不可信的数据读**：JSON / CSV /
   `np.load(..., allow_pickle=False)`，不要 `pickle.load`。"偷看未来"的检查照样做（方案 8.9）。
 - **不带密钥**：只放你给的源码、参数、数据和 `colab_helper.py`，不读环境变量、不读设置；另外导出前查一遍看盘助手自己存的
-  密钥（数据目录里 JSON 设置文件中名字像 key / token / secret / password / webhook 的值），出现在源码、参数、数据里就拒绝导出；
-  像密钥的写法（`sk-…`、`api_key = "…"`）出现就在 `warnings` 里提醒。存在数据库里的口令（外部 AI 的接入口令）不在查的范围。
-- 安装包版（PyInstaller）里没有 `.py` 源码：`colab_helper.py` 和 `collect_sources` 都读不到，导出会说"安装包里没带……"。
-  要在安装包里也能导出，`packaging/desktop/kanpan.spec` 的 `datas` 里要加上 `colab_helper.py`（训练任务还要加它要带的源码）——归 leader。
+  密钥（数据目录里 JSON 设置文件中名字像 key / token / secret / password / webhook 的值，加上数据目录里 SQLite 库名叫 `secrets`
+  的列——助手把通知渠道的 Telegram 令牌、PushPlus token、飞书和 Discord 的 webhook、飞书签名密钥存在 agent.db 的 `notify_channels`
+  表这一列，tx-agent 12-09 说的；webhook 这类网址另记最后一段路径和查询参数里的令牌，只抄了那一段也认得出），出现在源码、参数、
+  数据里就拒绝导出；像密钥的写法（`sk-…`、`api_key = "…"`）出现就在 `warnings` 里提醒。库里别的列（地址、chat_id、用量价格）不看；
+  外部 AI 的接入口令不在查的范围。`tests/test_runtime_colab.py` 有一条照助手自己的接口存通知渠道再导出的测试，表名、列名改了它会挂。
+- 安装包版：leader 在 8ddcf16 里让安装包带上 `stockagent` 的 `.py` 源码（`kanpan.spec` 的 `module_collection_mode` 是 `pyz+py`），
+  `helper_source()`、`collect_sources()` 在包里读得到（leader 拿包里的程序当工作进程验过）。读不到源码时导出仍会说"安装包里没带……"。
 
 运行环境页自己的用法：笔记本的「…」菜单里「导出到 Colab…」（kind 是 `notebook`：格子原样带过去，前面加辅助代码和选的数据文件，
 最后一格把格子在工作目录里新写、改过的文件打包；导回的文件放到工作目录的 `colab/<任务号>/` 下）。笔记本任务靠 IPython 的
@@ -434,7 +446,7 @@ HTTP（都在 `/api/runtime/` 下，过门槛）：`GET notebooks/{id}/colab`（
 ### 9.4 tx-agent：工具、批准、别的设备
 
 - 运行环境给工具目录的工具：`runtime_run_python`、`runtime_notebook_run`（都是 `code`、`write`、`delete`、`external`；
-  前者参数里有 `code`，后者带 `code_for(args) -> str`，返回那一格存下来的源码）、`runtime_notebook_edit`（`write`）、
+  前者参数里有 `code`，后者带 `code_for(args) -> str`，返回那一格存下来的源码，找不到是空字符串）、`runtime_notebook_edit`（`write`）、
   `runtime_notebooks`、`runtime_notebook_read`、`runtime_packages`、`runtime_modules`（只读）。开关关着时都回"运行环境没有打开"。
   装包、装模块不给工具。
 - 装上的模块的工具：名字以 `<模块 id>_` 开头；`registry.states` 里那个模块的 `builtin` 是 `False`（`agent_api/catalog.py` 的
@@ -442,6 +454,12 @@ HTTP（都在 `/api/runtime/` 下，过门槛）：`GET notebooks/{id}/colab`（
   "不为空"，核对不了真假——模块的代码本来就在软件的进程里跑，装上就等于信了它。要不要给这类工具另标来源、或者一律先问，
   由你定。停用、重新加载、卸载以后，它的工具从 `registry.tools()` 里没了或者换成新的：工具目录每一轮现取就不会用到旧的。
 - "允许别的设备使用"：`app.state.runtime.gate.allow_remote`（第 2 节，只读）。你现在就是这么用的，这个名字不改。
+- **给用户看过的代码和真跑的要是同一份**：`runtime_notebook_run` 跑的时候才读那一格，批准卡片上给用户看过以后这一格要是又被改了
+  （页面上、别的对话用 `runtime_notebook_edit`、外部 AI），跑的就不是用户看过的。所以执行时请把给用户看的那份（`code_for` 当时返回的）
+  放在参数的 `_shown_code` 里传回来：和现在存着的对不上就不跑，回"这一格在给用户看过以后又改过了"，对得上就跑这一份（核对和跑之间不再读文件）。
+  没带 `_shown_code` 的照旧跑读到的（旧的调用方不受影响）。`_shown_code` 不在 `input_schema` 里，模型自己填了也只会让它对不上而不跑。
+  （12-09 tx-agent 来要 `code_for` 时核对过：b097c8e 起就有，`agent/catalog.py` 从注册表的工具 dict 取它，用真实的应用走了一遍，
+  `service.code_for` 取得出那一格的源码，运行环境关着也取得出。）以后加的跑代码工具，参数里没有代码的都照这样给 `code_for`。
 
 ## 10. 参考了 Talyx 的什么
 
@@ -630,3 +648,23 @@ iPhone 版（Swift）不跑 Python，没有运行环境，模块也就不搬。�
 
 没验到的和以前一样：WebKit（Safari、Mac 版窗口）里没走；真的 Colab、真的 PyPI 没碰；Windows 没试；真的系统选文件夹对话框没点
 （是脚本塞的文件）；安装包版里没跑。
+
+### 12-09 走查以后的配合
+
+- tx-agent 要 `runtime_notebook_run` 的 `code_for`：已经有了（b097c8e），核对了助手那边确实拿得到（见 9.4）。另加了 `_shown_code`：
+  批准以后这一格又被改了就不跑（`tests/test_runtime_notebook.py` 的助手工具那条）。要 tx-agent 那边执行时传回来才起作用，已告诉它。
+- 导出到 Colab 前认得出助手存在 agent.db 里的通知渠道密钥（9.1）：`_db_secrets` 只读打开数据目录里的 `*.db`，只看名叫 `secrets` 的列；
+  测试一条是自己造同样的表，一条照助手自己的接口存四种渠道再从页面的接口导出（409，说明里不复述密钥）。把这段扫描关掉，三条都挂。
+- 界面会话的工作区（宽屏几页同时在屏幕上）：笔记本页量宽度改成 `app.stageWidth(this.el)`，变量栏的高度改成 `var(--stage-h, 100dvh)`。
+  核对了其余约定：运行环境页没有挂在 document / window 上的快捷键（只有 `beforeunload`）；`hide()` 停掉笔记本的轮询并存改动、
+  停掉装包和模块页的刷新，回来时同一个笔记本原样接上（不重新取，光标和没存的改动都在）。模块作者要守的同样几条写进了 7.1。
+- 齿轮上的点（界面会话 a772939，读 `/api/modules`）：模块页上的操作和开关做完调 `app.refreshBackends()`；从文件装的模块找不到 `api`
+  时注册表会当成"还没做"（`present` 为假，外壳不算），现在标成 `present` 为真、带着原因（平时清单检查会先拦下，只有很少见的导入失败走到这里）。
+  运行环境自己的检查没过的不进注册表，告诉了界面会话可以另读 `/api/runtime/modules`（7.1），由它定。
+- 在浏览器面板里验过（8070 的临时实例、临时数据目录，装的是 `tests/runtime_fixtures/hello_echo`）：把装好的那份后端改坏、在模块页点
+  「重新加载」，齿轮的读屏文字当场变成「设置（1 个模块没能启动）」（外壳多问了一次 `/api/modules`，没刷新页面），键盘焦点留在那一行的「操作」上；
+  改回来再「重新加载」，当场变回「设置」。工作区里一整块（内容宽 1207）时变量栏在右边、按钮是按下的样子、最大高度跟着面板（746px，窗口是 900）；
+  把运行环境拆到右边（603 宽）以后变量栏收起、按钮不再显示成按下，点它出浮层。没验到：运行环境那块没得到焦点时后台刷新变量的那一下
+  （两块都窄于 1100，分不出旧写法和新写法）；WebKit 里没看。面板的控制台里有一条「An unknown error occurred when fetching the script.」，
+  是外壳注册 `/sw.js` 时浏览器面板不让（`/sw.js` 本身 200），和这次的改动无关。
+

@@ -146,7 +146,14 @@ export default class RuntimeView {
       toast(`没改成：${e.message}`);
     }
     if (btn) btn.disabled = false;
+    this.backendsChanged();                              // 开关带着从文件装的模块一起起、停
     this.show(this.currentArg());
+  }
+
+  /** 从文件装的模块起了、停了、坏了、修好了：让外壳重新问一次 /api/modules，齿轮上的点和设置页的「需要处理」马上跟上
+   *  （外壳平时只在打开页面、回到页面时问）。iPhone 版、旧的外壳没有这个方法，就不管。 */
+  backendsChanged() {
+    if (typeof this.app.refreshBackends === "function") this.app.refreshBackends();
   }
 
   /** 编辑器那边碰到开关关了、别的设备不让用：刷新状态，换成对应的说明。 */
