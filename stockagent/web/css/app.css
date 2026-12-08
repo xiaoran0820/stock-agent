@@ -461,17 +461,18 @@ details[open]::details-content { block-size: auto; }
   mask-composite: exclude;
   pointer-events: none;
 }
-.modnav a {
+/* 项：模块的链接、「更多」，宽屏时是工作区的标签和后面的 "+"（workspace.css）。当前项带 aria-current */
+.modnav :is(a, button) {
   position: relative; z-index: 1; display: inline-flex; align-items: center; gap: var(--sp-1h);
-  height: var(--control); padding: 0 var(--sp-3); border-radius: var(--r-pill);
-  font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); white-space: nowrap;
+  height: var(--control); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-pill); background: none;
+  font: inherit; font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); white-space: nowrap; cursor: pointer;
   transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease);
 }
-@media (hover: hover) { .modnav a:not([aria-current="page"]):hover { color: var(--text); background: var(--hover); } }
-.modnav a:active:not([aria-current="page"]) { background: var(--press); }
-.modnav a[aria-current="page"] { color: var(--text); }
+@media (hover: hover) { .modnav :is(a, button):not([aria-current]):hover { color: var(--text); background: var(--hover); } }
+.modnav :is(a, button):active:not([aria-current]) { background: var(--press); }
+.modnav [aria-current] { color: var(--text); }
 /* 镜片还没就位时（刚排版），由当前项自己的底顶着 */
-.modnav:not([data-marked]) a[aria-current="page"] { background: var(--glass-lens); box-shadow: inset 0 1px 0 var(--glass-inset-lens); }
+.modnav:not([data-marked]) [aria-current] { background: var(--glass-lens); box-shadow: inset 0 1px 0 var(--glass-inset-lens); }
 .modnav > .sel-mark {
   z-index: 0; top: var(--sp-half); bottom: var(--sp-half); border-radius: var(--r-pill);
   background: var(--glass-lens);
@@ -499,8 +500,6 @@ details[open]::details-content { block-size: auto; }
 .assist-toggle[aria-pressed="true"] { color: var(--text); background: var(--chosen); }
 /* 模块导航放不下时，后面的几项收进「更多」（main.js 量了再收）；当前页在里面时，「更多」顶着镜片 */
 .modnav .mod-more svg { width: 12px; height: 12px; margin-right: -2px; }
-.modnav a[hidden], .modnav button[hidden] { display: none; }
-.modnav button { border: 0; background: none; font: inherit; }
 /* 模块的后端没起来（/api/modules 里 ok 为 false）：入口照样在，名字后面一个琥珀色的点，页面里说原因 */
 .mod-warn { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--watch); }
 .tab-item .mod-warn { position: absolute; top: 7px; left: calc(50% + 9px); }
@@ -1046,7 +1045,7 @@ table.data tr[aria-selected="true"] td:first-child, table.data tr.is-current td:
 .watch-head h2 { flex: 1; font-size: var(--fs-sm); font-weight: 600; }
 @container stage (min-width: 860px) {
   .market-cols { grid-template-columns: 320px minmax(0, 1fr); align-items: start; }
-  .market-cols .watch { position: sticky; top: calc(var(--top) + var(--sp-3)); max-height: calc(100dvh - var(--top) - var(--sp-6)); overflow-y: auto; }
+  .market-cols .watch { position: sticky; top: calc(var(--top) + var(--sp-3)); max-height: calc(var(--stage-h, 100dvh) - var(--top) - var(--sp-6)); overflow-y: auto; }
 }
 @container stage (max-width: 859px) {
   .view-market[data-detail="1"] .index-strip, .view-market[data-detail="1"] .watch, .view-market[data-detail="1"] .view-head,
@@ -1156,7 +1155,7 @@ table.data tr[aria-selected="true"] td:first-child, table.data tr.is-current td:
 .bt-cols > * { min-width: 0; }
 @container stage (min-width: 940px) {
   .bt-cols { grid-template-columns: 320px minmax(0, 1fr); align-items: start; }
-  .bt-form { position: sticky; top: calc(var(--top) + var(--sp-3)); max-height: calc(100dvh - var(--top) - var(--sp-6)); overflow-y: auto; }
+  .bt-form { position: sticky; top: calc(var(--top) + var(--sp-3)); max-height: calc(var(--stage-h, 100dvh) - var(--top) - var(--sp-6)); overflow-y: auto; }
 }
 .bt-form { padding: var(--sp-3) var(--pad) var(--pad); display: grid; gap: var(--sp-3); }
 .bt-form .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2h); }
@@ -1707,7 +1706,7 @@ table.data td.sc-err { font-size: var(--fs-xs); color: var(--text-2); font-famil
   .btn-small { height: 36px; padding: 0 var(--sp-3); }
   .seg button { height: 32px; }
   .chip { height: 36px; padding: 0 var(--sp-3); }
-  .modnav a { height: 36px; }
+  .modnav :is(a, button) { height: 36px; }
   .composer .send { width: 36px; height: 36px; }
   .check { min-height: 40px; }
   .search-results button, .palette-item { min-height: 44px; }

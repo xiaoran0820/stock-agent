@@ -1,0 +1,171 @@
+/* 工作区（方案 8.5）：宽屏（≥ 900）时内容区是几组面板（js/workspace/dock.js），顶栏上是工作区的标签（js/workspace/bar.js）。
+
+   出处：TalyxTerminal（github.com/TalyxTerminal/TalyxTerminal，Apache-2.0）的 web/src/shell/ExperienceDockview.css
+   （面板的框）和 ShellTopBar.css（顶栏的胶囊）。照着取值、没有复制代码；它用 dockview 库，这里交互是自己写的。
+   取了哪些、哪里不一样，记在 docs/terminal-ui-notes.md「工作区」。
+   · 组和组之间只有 1px 的线（--line-2），没有标题栏、间隙、圆角、阴影；拖动的手柄 2px，只在悬停、拖动时亮（--text-3），
+     键盘聚焦时是橙色（同助手面板的分隔线）。好抓的范围两边各多 4
+   · 标签行 30 高，底下一条 1px 的 --line；标签和名字一样宽、最宽 220；左 10 右 4，图标和名字间隔 6；字 12、500
+   · 标签的字色照它给 dockview 的四个变量：得到焦点的组里显示着的 = 正文，别的组里显示着的 = 第二级，
+     没显示的 = 第三级；鼠标下的换正文色、垫 --w-02。得到焦点的组里显示着的标签，底下一条 2px 的橙线
+   · 关闭按钮 18（它的 --tx-space-4-half）、图标 12，在当前标签和鼠标下的标签上出现，位置一直留着（标签不跳）
+   · "+"、还原 24（--button-sm），离两边 4；"+" 在鼠标移到标签行上、或键盘聚焦时才出现（触屏上一直在）
+   · 落点：橙色的淡底（--ember-14）加 1px 的橙边（--ember-55）、圆角 6，比落点往里缩 4（它用 4px 的透明边框加
+     background-clip 缩，这里在 dock.js 里算好位置）；插在两个标签之间时是一条 2px 的橙线
+   · 刚停好的那一组边上亮一下：1px 的橙边 280ms 淡掉（它动的是 box-shadow，这里放在 ::after 上只动透明度）
+   · 拖着的标签：28 高、左右 12、圆角 6、--raised 底、1px --line-3 的内边加玻璃的投影；被拖出来的那一组内容淡到一半
+   和它不一样的
+   · 面板的底色用 --bg（它用 --panel）：各页本来是照「--bg 上放 --panel 的卡片」设计的，底换成 --panel 卡片就看不出来了
+   · 触屏：标签行 40 高、关闭按钮 28（它的 comfortable 档的行高；它没有给触屏单独的数） */
+
+/* ------------------------------------------------------------ 面板区 ---- */
+.dock {
+  grid-column: 1; grid-row: 2 / 4;
+  position: relative; isolation: isolate;
+  display: flex; min-width: 0; min-height: 0;
+  padding: 0 var(--safe-r) 0 var(--safe-l);
+}
+.shell[data-assist-mode="dock"][data-assist="open"] .dock { padding-right: 0; }
+.dock > :is(.dock-split, .dock-group, .dock-empty) { flex: 1 1 auto; }
+
+.dock-split { display: flex; min-width: 0; min-height: 0; }
+.dock-split[data-dir="col"] { flex-direction: column; }
+
+.dock-group { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
+
+/* 面板里的那一块：还是「内容区」（容器名 stage，页面的 @container stage 断点照样量它），只是不再从顶栏底下开始：
+   --top 归零（吸顶的东西贴着这一块的顶）；高度也按这一块算（--stage-h，原来写 100dvh 的地方改用它） */
+.dock-stage {
+  --top: 0px;
+  --stage-h: 100cqh;
+  flex: 1 1 0; min-height: 0; padding: 0;
+  container: stage / size;
+}
+.dock-stage:focus { outline: none; }
+
+/* ------------------------------------------------------------ 分隔线 ---- */
+.dock-sash { position: relative; z-index: 3; flex: none; background: var(--line-2); outline: none; touch-action: none; }
+.dock-split[data-dir="row"] > .dock-sash { width: 1px; cursor: col-resize; }
+.dock-split[data-dir="col"] > .dock-sash { height: 1px; cursor: row-resize; }
+.dock-sash::before { content: ""; position: absolute; inset: 0 calc(-1 * var(--sp-1)); }
+.dock-split[data-dir="col"] > .dock-sash::before { inset: calc(-1 * var(--sp-1)) 0; }
+/* 横竖两条线相交（丁字口）的地方，外层那条在上面：按住交点拖的是大的那一块 */
+.dock-split .dock-split > .dock-sash { z-index: 2; }
+.dock-sash::after { content: ""; position: absolute; background: transparent; transition: background-color var(--fast) var(--ease); }
+.dock-split[data-dir="row"] > .dock-sash::after { top: 0; bottom: 0; left: 50%; width: var(--sp-half); transform: translateX(-50%); }
+.dock-split[data-dir="col"] > .dock-sash::after { left: 0; right: 0; top: 50%; height: var(--sp-half); transform: translateY(-50%); }
+@media (hover: hover) { .dock-sash:hover::after { background: var(--text-3); transition-delay: var(--fast); } }
+.dock-sash:active::after { background: var(--text-3); }
+.dock-sash:focus-visible::after { background: var(--ember); }
+.dock.is-resizing { user-select: none; -webkit-user-select: none; }
+.dock.is-resizing[data-resizing="row"] { cursor: col-resize; }
+.dock.is-resizing[data-resizing="col"] { cursor: row-resize; }
+/* 拖分隔线、拖标签时，页面不接指针（图表的十字线、悬停样式不跟着乱动） */
+.dock:is(.is-resizing, .is-dragging) .dock-stage { pointer-events: none; }
+
+/* ------------------------------------------------------------ 标签行 ---- */
+.dock-head {
+  display: flex; align-items: center; flex: none; height: 30px; min-width: 0;
+  box-shadow: inset 0 -1px 0 var(--line);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.dock[data-single] .dock-head { display: none; }        /* 整个工作区只有一个面板：没有标签行 */
+.dock-tabs { display: flex; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.dock-tabs::-webkit-scrollbar { display: none; }
+
+.dock-tab {
+  position: relative; display: flex; align-items: center; gap: var(--sp-1h); flex: none;
+  max-width: 220px; padding: 0 var(--sp-1) 0 var(--sp-2h);
+  font-size: var(--fs-sm); font-weight: 500; letter-spacing: var(--track); white-space: nowrap;
+  color: var(--text-3); cursor: default; outline: none;
+  transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease);
+}
+.dock-tab[aria-selected="true"] { color: var(--text-2); }
+.dock-group[data-focused] .dock-tab[aria-selected="true"] { color: var(--text); }
+@media (hover: hover) { .dock-tab:hover { color: var(--text); background: var(--w-02); } }
+.dock-tab:focus-visible { box-shadow: inset 0 0 0 1px var(--ember); }
+.dock-tab > svg { flex: none; width: var(--icon-sm); height: var(--icon-sm); color: var(--text-3); }
+.dock-tab[aria-selected="true"] > svg { color: var(--text-2); }
+.dock-tab-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dock-group[data-focused] .dock-tab[aria-selected="true"]::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--sp-half); background: var(--ember);
+}
+.dock-tab.is-dragged { color: var(--text-3); }
+
+.dock-tab-close {
+  display: grid; place-items: center; flex: none; width: 18px; height: 18px; padding: 0;
+  border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-3); cursor: pointer;
+  visibility: hidden;
+}
+.dock-tab-close svg { width: 12px; height: 12px; }
+.dock-tab[aria-selected="true"] .dock-tab-close { visibility: visible; }
+@media (hover: hover) {
+  .dock-tab:hover .dock-tab-close { visibility: visible; }
+  .dock-tab-close:hover { background: var(--press); color: var(--text); }
+}
+
+/* 标签后面的 "+"，最大化时最右边的还原 */
+.dock-act {
+  display: grid; place-items: center; flex: none; width: var(--button-sm); height: var(--button-sm); margin: 0 var(--sp-1);
+  padding: 0; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--text-3); cursor: pointer;
+  transition: opacity var(--fast) var(--ease), background-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.dock-act svg { width: var(--icon-sm); height: var(--icon-sm); }
+@media (hover: hover) { .dock-act:hover { background: var(--hover); color: var(--text); } }
+.dock-act:focus-visible { outline: 1px solid var(--ember); outline-offset: 0; }
+.dock-add { opacity: 0; }
+.dock-head:hover .dock-add, .dock-add:focus-visible, .dock-add[aria-expanded="true"] { opacity: 1; }
+.dock-restore { margin-left: auto; }
+
+/* 工作区是空的（新建的）：只有一句话和「添加模块」 */
+.dock-empty {
+  display: grid; place-content: center; justify-items: center; gap: var(--sp-3); padding: var(--sp-6);
+  font-size: var(--fs); color: var(--text-2); text-align: center;
+}
+.dock-empty p { margin: 0; }
+
+/* ---------------------------------------------------------------- 拖动 ---- */
+.dock-group.is-drag-source > .dock-stage { opacity: .5; transition: opacity var(--fast) var(--ease); }
+.dock-hint {
+  position: absolute; z-index: 40; pointer-events: none;
+  border-radius: var(--r-sm); background: var(--ember-14); box-shadow: inset 0 0 0 1px var(--ember-55);
+}
+.dock-hint[data-line] { margin-left: -1px; border-radius: 0; background: var(--ember); box-shadow: none; }
+.dock-ghost {
+  position: fixed; left: 0; top: 0; z-index: 70; pointer-events: none; will-change: transform;
+  display: flex; align-items: center; gap: var(--sp-1h); height: var(--button); padding: 0 var(--sp-3);
+  border-radius: var(--r-sm); background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-3), var(--glass-shadow);
+  color: var(--text); font-size: var(--fs-sm); white-space: nowrap;
+}
+.dock-ghost svg { width: var(--icon-sm); height: var(--icon-sm); color: var(--text-3); }
+.dock-group::after {
+  content: ""; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--ember-55); opacity: 0;
+}
+.dock-group.just-docked::after { animation: dock-settle var(--slow) var(--ease); }
+@keyframes dock-settle { from { opacity: 1; } to { opacity: 0; } }
+
+/* ---------------------------------------------------------- 顶栏的工作区 ---- */
+/* 和模块导航同一个胶囊（.modnav 的样式在 app.css）；这里是工作区标签自己的东西 */
+.wsnav .ws-tab { max-width: 220px; }
+.ws-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-dirty { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--ember); }
+.wsnav .ws-tab svg { width: 12px; height: 12px; flex: none; margin-right: -2px; color: var(--text-3); }
+.wsnav .ws-add { aspect-ratio: 1; padding: 0; justify-content: center; color: var(--text-3); }
+.wsnav .ws-add svg { width: var(--icon-sm); height: var(--icon-sm); }
+
+/* 工作区的几个对话框（重命名、关掉前问一句、别处改过了） */
+.ws-form { display: grid; gap: var(--sp-3); }
+.ws-form p { margin: 0; font-size: var(--fs); line-height: var(--lead-prose); color: var(--text-2); }
+.ws-form-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
+.ws-form-error { font-size: var(--fs-sm); color: var(--ember-text); }
+.ws-choices { display: grid; gap: var(--sp-1); margin: 0; padding-left: 1.2em; font-size: var(--fs); line-height: var(--lead-note); color: var(--text-2); }
+.ws-choices b { font-weight: 600; color: var(--text); }
+
+/* ---------------------------------------------------------------- 触屏 ---- */
+@media (pointer: coarse) {
+  .dock-head { height: 40px; }
+  .dock-tab-close { width: 28px; height: 28px; }
+  .dock-tab-close svg { width: 14px; height: 14px; }
+}
+@media (hover: none) { .dock-add { opacity: 1; } }

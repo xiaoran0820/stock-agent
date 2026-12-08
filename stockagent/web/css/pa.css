@@ -64,7 +64,7 @@
 .pa-chart-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); white-space: nowrap; }
 .pa-chart { position: relative; height: 300px; }
 /* 吸着的图要整个放得进窗口：顶栏、面板里图上下的几行（约 160）、上下留白 */
-@container stage (min-width: 940px) { .pa-chart { height: clamp(300px, calc(100dvh - var(--top) - 210px), 520px); } }
+@container stage (min-width: 940px) { .pa-chart { height: clamp(300px, calc(var(--stage-h, 100dvh) - var(--top) - 210px), 520px); } }
 /* 关键位的名字（charts.js 的 levelLines）：贴着图的左边，半透明底压在早先的 K 线上；高 14，挨得近时 JS 上下推开 */
 .level-labels { position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 3; pointer-events: none; }
 .level-labels span {

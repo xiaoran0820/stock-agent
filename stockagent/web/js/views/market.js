@@ -94,7 +94,7 @@ export class MarketView {
   async show(arg, fresh) {
     const seq = (this.showSeq = (this.showSeq || 0) + 1);
     const [symbol = null, tab = null] = arg ? arg.split("/") : [];
-    const wide = this.app.stageWidth() >= 860;
+    const wide = this.app.stageWidth(this.el) >= 860;
     const now = symbol ? "1" : "0";
     const swap = !wide && !fresh && this.started && this.el.dataset.detail !== now;     // 窄屏上列表 ⇄ 详情换屏
     const stage = this.el.closest(".stage");
@@ -137,7 +137,7 @@ export class MarketView {
    *  没打开股票时是自选列表。 */
   context() {
     const q = this.quote;
-    const showing = this.symbol && q && q.symbol === this.symbol && (this.el.dataset.detail === "1" || this.app.stageWidth() >= 860);
+    const showing = this.symbol && q && q.symbol === this.symbol && (this.el.dataset.detail === "1" || this.app.stageWidth(this.el) >= 860);
     if (showing) {
       const label = `${q.name} ${q.symbol} · ${PERIOD_NAME[this.period] || "日 K"}`;
       const price = isNum(q.price) ? `；最新价 ${fmtPrice(q.price)}${isNum(q.change_pct) ? `，${fmtPct(q.change_pct)}` : ""}（${fmtQuoteTime(q.time, q.market)}）` : "";

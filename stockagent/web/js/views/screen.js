@@ -520,7 +520,7 @@ export class ScreenView {
   /** 窄屏上表单和结果上下排：结果出来后滚过去，让开顶上的吸顶条（断点同 app.css 的 .bt-cols）。 */
   revealResult(smooth) {
     const stage = this.el.closest(".stage");
-    if (!stage || this.app.stageWidth() >= 940) return;
+    if (!stage || this.app.stageWidth(this.el) >= 940) return;
     const head = this.el.querySelector(".view-head");
     const top = this.main.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
       - (head ? head.offsetHeight : 0) - 8;

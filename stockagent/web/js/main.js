@@ -1,22 +1,29 @@
 // 入口：登录检查、外壳、页面切换、命令面板。
 // 外壳照 TalyxTerminal 的工作台（Apache-2.0；取了哪些值见 app.css 开头和 docs/terminal-ui-notes.md）：
-//   顶栏 48：标志、模块导航（玻璃胶囊）、搜索 / 命令入口（Ctrl/⌘+K）、助手开关、设置
+//   顶栏 48：标志、工作区的标签（玻璃胶囊）、搜索 / 命令入口（Ctrl/⌘+K）、助手开关、设置
 //   下面：左边是内容区，右边是助手面板。助手怎么放，看窗口宽度（shell 的 data-assist-mode）：
 //     ≥ 1100     dock    右侧常驻、和内容并排；宽度可拖（320~720，内容区至少留 600），开关和宽度记在本机
 //     900~1099   drawer  从右边盖在内容上的抽屉，点外面或按 Esc 收起；每次打开页面时是收着的
 //     < 900      page    手机和窄窗口：顶栏只留标志、搜索、设置，底部是标签栏，助手是单独一页（#/chat）
-// 页面从 registry.js 的模块登记表来；设置、新功能、窄屏的助手页是外壳自己的。
+// 内容区（方案 8.5）：900 及以上是工作区——几组面板拼在一起，标签能拖来拖去（workspace/dock.js）；几套布局存成工作区
+//   （workspace/workspaces.js），顶栏上一个工作区一个标签（workspace/bar.js）。窄屏、或者工作区读不出来时，一次显示一页，
+//   顶栏是模块导航。设置、新功能这几页是外壳自己的，宽屏时盖在面板上面显示（面板先收起来，回来时重新放上）。
+// 页面从 registry.js 的模块登记表来。
 
 import { api } from "./api.js";
 import { sweepCharts } from "./cards.js";
 import { Guide } from "./guide.js";
 import { Palette } from "./palette.js";
 import { createView, loadBackends, MODULES, moduleState } from "./registry.js";
-import { brandMark, enter, errorBox, fill, h, icon, loading, openMenu, readPref, reducedMotion, slideMark, writePref } from "./ui.js";
+import { brandMark, enter, errorBox, fill, h, icon, loading, openMenu, readPref, reducedMotion, slideMark, toast, writePref } from "./ui.js";
 import { EDITION } from "./whatsnew.js";
 import { ChatView } from "./views/chat.js";
 import { SettingsView } from "./views/settings.js";
 import { WhatsNewView } from "./views/whatsnew.js";
+import { WorkspaceBar } from "./workspace/bar.js";
+import { Dock } from "./workspace/dock.js";
+import * as Lay from "./workspace/layout.js";
+import { LocalStore, ServerStore, WorkspaceSession } from "./workspace/workspaces.js";
 
 const root = document.getElementById("app");
 const SEEN_KEY = "sa-whatsnew";            // 看过的那一期新功能
@@ -26,6 +33,7 @@ const ASSIST_W = { def: 392, min: 320, max: 720, keep: 600, step: 16 };   // 默
 const dockQuery = window.matchMedia("(min-width: 1100px)");
 const pageQuery = window.matchMedia("(max-width: 899px)");
 const SYSTEM_PAGES = new Set(["settings", "whatsnew", "chat"]);
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 const app = {
   status: null,
@@ -45,12 +53,24 @@ const app = {
     location.hash = "#/market";
     views.market.focusSearch(text);
   },
-  /** 内容区的宽度，和样式表里容器断点（@container stage）量的是同一个东西：不含左右内边距（刘海屏横屏时的安全区）。 */
-  stageWidth() {
-    if (!stage) return window.innerWidth;
-    const cs = getComputedStyle(stage);
-    return stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  /** 内容区的宽度，和样式表里容器断点（@container stage）量的是同一个东西：不含左右内边距（刘海屏横屏时的安全区）。
+   *  宽屏几个面板并排时，每个面板是一块自己的内容区：传页面的根节点（this.el）量它所在的那一块；不传时量正在调
+   *  show() 的那一页所在的那一块，再不然量得到焦点的那一块。 */
+  stageWidth(el) {
+    const s = stageFor(el);
+    if (!s) return window.innerWidth;
+    const cs = getComputedStyle(s);
+    return s.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   },
+  /** 这一页现在是不是"在用的那一个"：宽屏几个面板同时在屏幕上时，只有得到焦点的那一组算；一次显示一页时总是。
+   *  不在输入框里按的全局快捷键（Delete、方向键、空格）先问这个，免得同时动了旁边的面板。 */
+  isFocused(el) {
+    if (!docked() || !el || !el.closest) return true;
+    const g = el.closest(".dock-group");
+    return !g || g.dataset.gid === dock.focusedGroup();
+  },
+  /** 这台设备上的工作区（workspace/workspaces.js）；一次显示一页、读不出来时是 null。 */
+  workspace() { return session; },
   /** AI 接口在设置页里接上或断开了：更新状态，并让助手跟着变（不用刷新页面）。 */
   setAgent(agent) {
     app.status.agent = agent;
@@ -75,7 +95,8 @@ const app = {
     setAssist(false, false);
   },
   toggleAssist() { if (app.assistOpen()) app.closeAssist(); else app.openAssist({ focus: true }); },
-  /** 内容区里那一页的上下文（registry.js 里说的 context()）；窄屏在助手页时，取进助手页之前的那一页。 */
+  /** 内容区里那一页的上下文（registry.js 里说的 context()）；宽屏几个面板时取得到焦点的那一个；
+   *  窄屏在助手页时，取进助手页之前的那一页。 */
   pageContext() {
     const v = contentView();
     try { return v && v.context ? v.context() : null; } catch (e) { return null; }
@@ -122,14 +143,19 @@ const app = {
 let views = null;               // id -> 页面对象（内置页一开始就造好；按需加载的模块第一次打开时才有）
 let modules = [];               // 这次显示的模块：[{ ...登记的那一行, state }]
 let shell = null;
-let stage = null;
+let stage = null;               // 一次显示一页时的内容区；宽屏时设置、新功能这几页也显示在这里（盖在面板上面）
+let dockEl = null;              // 宽屏时的面板区
+let dock = null;                // workspace/dock.js 的 Dock
+let session = null;             // workspace/workspaces.js 的 WorkspaceSession；读不出来时是 null，一次显示一页
+let wsBar = null;               // workspace/bar.js 的 WorkspaceBar
+let wsnav = null;               // 顶栏上放工作区标签的胶囊
 let assist = null;
 let modnav = null;
 let placeLens = () => {};
 let tabbar = null;
 let palette = null;
-let current = null;
-let currentName = "";            // 导航上标着的那一页（按需加载的模块还在载入时也算它）
+let current = null;              // 一次显示一页时（和宽屏时盖在面板上的设置页这些）显示着的页面
+let currentName = "";            // 导航上标着的那一页（按需加载的模块还在载入时也算它）；宽屏时是得到焦点的面板
 let shownName = "";              // 内容区里真正显示着的那一页（决定换页的过渡、行情页的 fresh）
 let lastContent = "market";     // 最近一次在内容区的页（窄屏进了助手页时，上下文从它取）
 let routeSeq = 0;
@@ -137,6 +163,12 @@ let seenNow = false;
 let mode = "dock";
 let assistOpen = false;
 let updateScrollState = () => {};
+let showing = null;              // 正在调 show() 的页面（stageWidth 不带参数时量它所在的那一块）
+const justMounted = new Set();   // 面板区这一次画的时候刚放上的面板（它们的 show 已经调过了）
+const loadingViews = new Map();  // 正在载入的模块页面：id -> Promise
+
+/** 内容区现在是不是面板（工作区）。 */
+function docked() { return Boolean(session) && mode !== "page"; }
 
 /** 根元素上标出新功能看过没有，样式表据此在齿轮上显示小点。 */
 function markWhatsNew() {
@@ -181,7 +213,7 @@ function renderLogin() {
 }
 
 // ---------------------------------------------------------------- 外壳 ----
-function renderShell() {
+async function renderShell() {
   app.features = new Set((app.status && app.status.features) || []);
   app.guide = new Guide(app);
   views = { chat: new ChatView(app), settings: new SettingsView(app), whatsnew: new WhatsNewView(app) };
@@ -190,31 +222,35 @@ function renderShell() {
   markWhatsNew();
 
   stage = h("main", { class: "stage", id: "stage" });
+  dockEl = h("div", { id: "dock", hidden: true });
   assist = h("aside", { class: "assist", id: "assist", "aria-label": "助手" });
   const resizer = h("div", { class: "assist-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical",
     "aria-controls": "assist", "aria-label": "助手面板的宽度：左右方向键调整，双击恢复默认" });
   const scrim = h("div", { class: "assist-scrim", "aria-hidden": "true", onClick: () => app.closeAssist() });
   modnav = h("nav", { class: "modnav", "aria-label": "模块" });
+  wsnav = h("nav", { class: "modnav wsnav", "aria-label": "工作区", hidden: true });
   tabbar = h("nav", { class: "tabbar", "aria-label": "主导航" });
   const assistBtn = h("button", { class: "btn btn-quiet assist-toggle", type: "button", "aria-controls": "assist",
     "aria-pressed": "false", title: "助手", onClick: () => app.toggleAssist() }, icon("chat"), h("span", {}, "助手"));
   const cmd = h("button", { class: "cmd-trigger", type: "button", "aria-label": "搜索股票、功能和操作（Ctrl+K）",
     onClick: () => app.openPalette() },
     icon("search"), h("span", { class: "cmd-label" }, "搜索股票、功能"),
-    h("kbd", { "aria-hidden": "true" }, /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"));
+    h("kbd", { "aria-hidden": "true" }, MAC ? "⌘K" : "Ctrl K"));
   const topbar = h("header", { class: "topbar" },
     h("a", { class: "brand", href: "#/market", "aria-label": "看盘助手：回到行情" }, brandMark("brand-mark"),
       h("span", { class: "wordmark", "aria-hidden": "true" }, "看盘助手")),
-    modnav,
+    modnav, wsnav,
     h("span", { class: "topbar-gap" }),
     cmd, assistBtn,
     h("a", { class: "icon-btn gear", href: "#/settings", "aria-label": "设置" }, icon("settings"), h("i", { class: "dot", "aria-hidden": "true" })));
-  shell = h("div", { class: "shell" }, topbar, stage, resizer, assist, scrim, tabbar);
+  shell = h("div", { class: "shell" }, topbar, stage, dockEl, resizer, assist, scrim, tabbar);
   fill(root, shell);
   buildNav();
 
   palette = new Palette({ commands, openStock: (r) => { location.hash = `#/market/${encodeURIComponent(r.symbol)}`; } });
   watchAssistWidth(resizer);
+  await startWorkspaces();
+  if (!shell) return;                                   // 等工作区的时候口令过期了，已经换成了登录页
   applyMode();
   window.addEventListener("hashchange", route);
   dockQuery.addEventListener("change", () => { applyMode(); route(); });
@@ -235,9 +271,17 @@ async function refreshBackends() {
   app.backends = await loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))));
   if (!app.backends) return;
-  const before = modules.map((m) => m.state).join();
+  const before = new Map(modules.map((m) => [m.id, m.state]));
   modules = modules.map((m) => ({ ...m, state: moduleState(m, app.features, app.backends) }));
-  if (modules.map((m) => m.state).join() !== before) { buildNav(); markNav(); }
+  const changed = modules.filter((m) => before.get(m.id) !== m.state).map((m) => m.id);
+  if (!changed.length) return;
+  buildNav();
+  markNav();
+  if (docked() && !dockEl.hidden) {
+    // 面板里的那一页跟着换（比如原来以为没有这个模块，其实是后端没起来：换成说明原因的那一页），标签上的标记也跟着变
+    for (const id of changed) if (dock.stageOf(id)) dock.remount(id);
+    dock.render(session.active.layout);
+  }
 }
 
 /** 顶栏的模块导航、窄屏的标签栏。不显示（state 为 off）的模块不进来。 */
@@ -258,17 +302,17 @@ function buildNav() {
   fitNav();
 }
 
-/** 模块导航放不下时，从后面往前收进「更多」（当前页也可能被收进去，那时「更多」顶着镜片）。
+/** 模块导航（宽屏时是工作区的标签）放不下时，从后面往前收进「更多」（当前页也可能被收进去，那时「更多」顶着镜片）。
  *  "放不下"指搜索框被挤得窄于 180（它的字「搜索股票、功能」加图标和快捷键约 160）：顶栏里只有搜索框会缩。 */
 const CMD_MIN = 180;
+const tight = () => shell.querySelector(".cmd-trigger").getBoundingClientRect().width < CMD_MIN;
 function fitNav() {
   if (!modnav || mode === "page") return;
-  const cmd = shell.querySelector(".cmd-trigger");
+  if (docked()) { if (wsBar) wsBar.fit(); return; }
   const links = [...modnav.querySelectorAll("a[data-id]")];
   const more = modnav.querySelector(".mod-more");
   links.forEach((a) => { a.hidden = false; });
   more.hidden = true;
-  const tight = () => cmd.getBoundingClientRect().width < CMD_MIN;
   if (tight()) {
     more.hidden = false;
     for (let i = links.length - 1; i >= 0 && tight(); i -= 1) links[i].hidden = true;
@@ -295,14 +339,21 @@ function markNav() {
 }
 
 // ------------------------------------------------------------ 助手面板 ----
-/** 按窗口宽度定助手怎么放；从宽变窄、从窄变宽时，助手的节点搬到该去的地方。 */
+/** 按窗口宽度定助手怎么放、内容区是面板还是一页一页；从宽变窄、从窄变宽时，助手和页面的节点搬到该去的地方。 */
 function applyMode() {
   const next = pageQuery.matches ? "page" : dockQuery.matches ? "dock" : "drawer";
   const prev = mode;
+  const wasDocked = docked();
   mode = next;
   shell.dataset.assistMode = next;
   if (next === "dock") assistOpen = readPref(ASSIST_KEY, "open") !== "closed";
   else if (next === "drawer" && prev !== "drawer") assistOpen = false;       // 抽屉每次都从收着开始
+  const nowDocked = docked();
+  if (wasDocked && !nowDocked && dock) dock.suspend();                      // 面板里的页面收起来，route() 把当前这页放进内容区
+  shell.dataset.workspace = nowDocked ? "on" : "off";
+  modnav.hidden = nowDocked;
+  wsnav.hidden = !nowDocked;
+  if (!nowDocked) showDock(false);
   syncAssist();
   requestAnimationFrame(fitNav);
 }
@@ -382,6 +433,155 @@ function watchAssistWidth(resizer) {
   window.addEventListener("resize", () => { set(Number(readPref(ASSIST_W_KEY)) || ASSIST_W.def, false); fitNav(); });
 }
 
+// ---------------------------------------------------------------- 工作区 ----
+/** 读工作区：后端有这个功能就存后端，没有（iPhone 版的后端、旧版）就存本机。读不出来时这次一页一页地显示。 */
+async function startWorkspaces() {
+  const store = app.has("workspace") ? new ServerStore() : new LocalStore();
+  const s = new WorkspaceSession(store, { defaultLayout, onChange: onWorkspaceChange });
+  try {
+    await s.load();
+  } catch (e) {
+    toast(`工作区没读出来（${e.message}），这次先一页一页地显示`);
+    return;
+  }
+  session = s;
+  dock = new Dock(dockEl, {
+    label: panelLabel, icon: panelIcon, mark: panelMark, addable,
+    mount: mountPanel, unmount: unmountPanel, change: onDockChange,
+    activate: (id) => { const want = hashFor(id); if (location.hash === want) route(); else location.hash = want; },
+    focus: () => syncFocus(),
+  });
+  wsBar = new WorkspaceBar(wsnav, session, { addable, tight, addModule: (anchor) => dock.addMenu(anchor, null),
+    covered: () => docked() && dockEl.hidden, reveal: goToFocused });
+  wsBar.render();
+  if (session.notice) toast(session.notice);
+}
+
+/** 第一次用的时候那个「默认」工作区：一组面板，标签是导航里的那些模块（和原来顶栏的模块导航一样）。 */
+function defaultLayout() {
+  const ids = modules.filter((m) => m.state !== "off" && m.nav !== false).map((m) => m.id);
+  return ids.length ? Lay.defaultLayout(ids) : null;
+}
+
+const infoOf = (id) => modules.find((m) => m.id === id) || null;
+const panelLabel = (id) => (infoOf(id) ? infoOf(id).label : id);
+const panelIcon = (id) => (infoOf(id) ? infoOf(id).icon : "panel");
+function panelMark(id) {
+  const m = infoOf(id);
+  if (!m || m.state === "off") return "missing";
+  return m.state === "broken" ? "broken" : null;
+}
+
+/** 还能加进这个工作区的模块。 */
+function addable() {
+  const inside = new Set(Lay.modulesIn(session.active.layout));
+  return modules.filter((m) => m.state !== "off" && !inside.has(m.id)).map((m) => ({ id: m.id, label: m.label, icon: m.icon }));
+}
+
+const argOf = (id) => (session && session.active.args[id]) || null;
+
+/** 一个面板的地址：#/<模块>/<它停在的参数>（参数按 / 分段编码，和 parseHash 解出来的一样）。 */
+function hashFor(id) {
+  const arg = argOf(id);
+  return arg ? `#/${id}/${String(arg).split("/").map(encodeURIComponent).join("/")}` : `#/${id}`;
+}
+
+/** 得到焦点的那一组里显示着的模块（工作区是空的时是 null）。 */
+function focusedModule() {
+  if (!session || !dock) return null;
+  const layout = session.active.layout;
+  const grp = Lay.findGroup(layout, dock.focusedGroup()) || Lay.groups(layout)[0];
+  return grp ? grp.active : null;
+}
+
+/** 面板开始显示：页面放进这一块，调 show(它停在的地址, true)。按需加载的模块先放占位，载到了还显示着才换上。 */
+function mountPanel(id, el) {
+  justMounted.add(id);
+  const m = moduleOf(id);
+  if (!m) { fill(el, missingView(id)); return; }
+  if (views[id]) { attach(views[id], el, id); return; }
+  if (m.state === "broken") { attach(brokenView(m), el, id); return; }
+  fill(el, loadingView(m.label));
+  loadView(m).then((v) => {
+    if (dock.stageOf(id) === el) attach(v, el, id);
+  }, (e) => {
+    if (dock.stageOf(id) === el) fill(el, failedView(m, e, () => { delete views[m.id]; dock.remount(id); }));
+  });
+}
+
+function attach(view, el, id) {
+  if (el.firstChild !== view.el || el.childNodes.length !== 1) fill(el, view.el);
+  el.scrollTop = 0;
+  watchStage(el);
+  callShow(view, argOf(id), true);
+  enter(view.el);
+  if (id === focusedModule()) app.contextChanged();
+}
+
+function unmountPanel(id) {
+  const v = views[id];
+  if (v && v.hide) { try { v.hide(); } catch (e) { /* 一个页面收起时出错不影响别的 */ } }
+}
+
+/** 用户改了布局（拖、关、拆、改比例、加模块）：画出来、记下来，地址栏跟着得到焦点的面板。 */
+function onDockChange(next) {
+  justMounted.clear();
+  dock.render(next);
+  session.setLayout(next);
+  syncFocus();
+  sweepCharts();
+}
+
+/** 得到焦点的面板换了（点了另一组、关了、拖了）：地址栏、助手的上下文跟着它。换焦点不进浏览器的历史。 */
+function syncFocus() {
+  if (!docked() || dockEl.hidden) return;
+  const id = focusedModule();
+  if ((id || "") !== currentName) {
+    currentName = id || "";
+    shownName = currentName;
+    if (id) lastContent = id;
+    app.contextChanged();
+  }
+  const want = id ? hashFor(id) : "#/";
+  if (location.hash !== want && !(want === "#/" && !location.hash)) history.replaceState(null, "", want);
+  markNav();
+}
+
+/** 工作区这一层变了（换了、新建、关了、存了、改名……）：顶栏重画；面板换成那个工作区的。 */
+function onWorkspaceChange(why) {
+  if (!wsBar) return;
+  wsBar.render();
+  if (why === "dirty" || !docked()) return;
+  const moved = ["switch", "close", "create", "duplicate", "theirs"].includes(why);
+  if (moved) dock.reset();
+  if (dockEl.hidden) {
+    // 在设置这类盖在上面的页：换了工作区就回到面板去看它；别的变化等回来的时候再画
+    if (moved) goToFocused();
+    return;
+  }
+  if (!moved && dock.layout === session.active.layout) return;
+  justMounted.clear();
+  dock.render(session.active.layout);
+  syncFocus();
+  sweepCharts();
+}
+
+/** 去得到焦点的面板（地址变了就走 hashchange，没变就直接 route）。 */
+function goToFocused() {
+  const f = focusedModule();
+  const want = f ? hashFor(f) : "#/";
+  if (location.hash !== want) location.hash = want;
+  else route();
+}
+
+/** 宽屏时内容区是面板还是盖在上面的那一页。 */
+function showDock(on) {
+  if (!dockEl) return;
+  const show = on && docked();
+  dockEl.hidden = !show;
+  stage.hidden = show;
+}
+
 // ---------------------------------------------------------------- 路由 ----
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
@@ -392,9 +592,37 @@ function parseHash() {
 
 const moduleOf = (name) => modules.find((m) => m.id === name && m.state !== "off");
 
-/** 内容区现在（窄屏在助手页时：进助手页之前）的那一页。 */
+/** 内容区现在（宽屏时：得到焦点的面板；窄屏在助手页时：进助手页之前）的那一页。 */
 function contentView() {
   return views ? views[currentName !== "chat" ? currentName : lastContent] : null;
+}
+
+/** 按需加载的模块：同一个模块同时只载一次（面板区和一页一页的两条路可能同时要它）。 */
+function loadView(m) {
+  if (views[m.id]) return Promise.resolve(views[m.id]);
+  if (!loadingViews.has(m.id)) {
+    loadingViews.set(m.id, createView(m, app)
+      .then((v) => { views[m.id] = views[m.id] || v; return views[m.id]; })
+      .finally(() => loadingViews.delete(m.id)));
+  }
+  return loadingViews.get(m.id);
+}
+
+/** 调页面的 show：调的这一会儿，stageWidth() 不带参数时量这一页所在的那一块。 */
+function callShow(view, arg, fresh) {
+  const prev = showing;
+  showing = view;
+  try { view.show(arg, fresh); } finally { showing = prev; }
+}
+
+/** stageWidth 量哪一块：页面根节点所在的那块；正在 show 的那页所在的那块；得到焦点的面板；一次显示一页时的内容区。 */
+function stageFor(el) {
+  const own = el && el.closest ? el.closest(".stage") : null;
+  if (own) return own;
+  const busy = showing && showing.el && showing.el.closest ? showing.el.closest(".stage") : null;
+  if (busy) return busy;
+  if (docked() && dockEl && !dockEl.hidden) return dock.focusedStage() || stage;
+  return stage;
 }
 
 async function route() {
@@ -405,24 +633,37 @@ async function route() {
   if (name === "chat" && mode !== "page") {
     // 宽屏没有助手页：打开右侧面板，内容区留在原来的页
     setAssist(true, true);
-    history.replaceState(null, "", `#/${currentName && currentName !== "chat" ? currentName : "market"}`);
-    if (currentName && currentName !== "chat") return;
-    name = "market";
-    arg = null;
+    if (currentName && currentName !== "chat") {
+      history.replaceState(null, "", docked() && moduleOf(currentName) ? hashFor(currentName) : `#/${currentName}`);
+      return;
+    }
+    name = docked() ? focusedModule() || "" : "market";      // 一打开页面就是 #/chat
+    arg = docked() && name ? argOf(name) : null;
+    history.replaceState(null, "", name ? (docked() ? hashFor(name) : `#/${name}`) : "#/");
   }
   const m = moduleOf(name);
+  if (docked() && !SYSTEM_PAGES.has(name)) {
+    if (m) { routeDocked(name, arg); return; }
+    // 认不出的地址（或者 #/）：留在得到焦点的面板上；工作区是空的就显示空的
+    const f = focusedModule();
+    if (f) history.replaceState(null, "", hashFor(f));
+    routeDocked(f, f ? argOf(f) : null);
+    return;
+  }
   if (!SYSTEM_PAGES.has(name) && !m) { name = "market"; arg = null; }
 
+  if (docked() && !dockEl.hidden) dock.suspend();      // 设置这类页盖在面板上面：面板里的页面先收起来（停掉定时刷新）
+  showDock(false);
   let view = views[name];
   if (!view && m && m.state === "broken") view = brokenView(m);
   if (!view && m) {
     // 按需加载的模块：先在内容区放一个占位，脚本和样式到了再换上（这期间又切走了，就不换）
     showPending(name, loadingView(m.label));
     try {
-      view = views[name] || (views[name] = await createView(m, app));
+      view = await loadView(m);
     } catch (e) {
       if (seq !== routeSeq) return;
-      showPending(name, failedView(m, e));
+      showPending(name, failedView(m, e, () => { delete views[m.id]; route(); }));
       return;
     }
     if (seq !== routeSeq) return;
@@ -438,7 +679,7 @@ async function route() {
     views.chat.toBottom();
   } else {
     if (stage.firstChild !== view.el) fill(stage, view.el);
-    view.show(arg, fresh);      // 第二个参数：是不是刚从别的页面切过来（行情页据此决定要不要放列表⇄详情的过渡）
+    callShow(view, arg, fresh);      // 第二个参数：是不是刚从别的页面切过来（行情页据此决定要不要放列表⇄详情的过渡）
     lastContent = name;
   }
   if (fresh) {
@@ -451,6 +692,40 @@ async function route() {
   updateScrollState();
   markNav();
   if (name !== "chat") app.contextChanged();
+  sweepCharts();
+}
+
+/** 宽屏：去 name 那个面板。不在这个工作区里就加进得到焦点的那一组；在别的标签后面就换到它；最大化着别的组就先还原。
+ *  name 为 null：工作区是空的，显示"添加模块"。 */
+function routeDocked(name, arg) {
+  if (current) { if (current.hide) current.hide(); current = null; }       // 从设置这类盖在上面的页回来
+  showDock(true);
+  justMounted.clear();
+  if (!name) {
+    dock.render(session.active.layout);
+    syncFocus();
+    return;
+  }
+  let layout = session.active.layout;
+  const grp = Lay.groupOf(layout, name);
+  if (!grp) {
+    const target = Lay.findGroup(layout, dock.focusedGroup()) ? dock.focusedGroup() : (Lay.groups(layout)[0] || {}).id;
+    layout = Lay.addTab(layout, target, name);
+  } else if (grp.active !== name) layout = Lay.activate(layout, name);
+  const landed = Lay.groupOf(layout, name);
+  if (dock.maximized && landed && landed.id !== dock.maximized) dock.maximized = null;
+  session.setArg(name, arg);
+  dock.render(layout);
+  if (layout !== session.active.layout) session.setLayout(layout);
+  dock.focusModule(name);
+  const v = views[name];
+  const at = dock.stageOf(name);
+  if (!justMounted.has(name) && v && at && v.el.parentNode === at) callShow(v, arg, false);
+  currentName = name;
+  shownName = name;
+  lastContent = name;
+  markNav();
+  app.contextChanged();
   sweepCharts();
 }
 
@@ -469,10 +744,10 @@ function loadingView(label) {
     h("div", { class: "head-text" }, h("h1", { class: "page-title" }, label))), loading("正在打开"));
 }
 
-function failedView(m, e) {
+function failedView(m, e, retry) {
   return h("section", { class: "view view-pending" }, h("header", { class: "view-head" },
     h("div", { class: "head-text" }, h("h1", { class: "page-title" }, m.label))),
-    errorBox(`这个模块的页面没能载入：${e && e.message ? e.message : e}`, () => { delete views[m.id]; route(); }));
+    errorBox(`这个模块的页面没能载入：${e && e.message ? e.message : e}`, retry));
 }
 
 /** 后端那个模块没起来：页面换成一段说明，原因取 /api/modules。 */
@@ -486,6 +761,17 @@ function brokenView(m) {
   return { el, show() {} };
 }
 
+/** 工作区里有、这次却没有的模块（停用、卸载了，或者这台设备的后端没有这项功能）：面板留着，说明情况。 */
+function missingView(id) {
+  const label = panelLabel(id);
+  return h("section", { class: "view view-pending" }, h("header", { class: "view-head" },
+    h("div", { class: "head-text" }, h("h1", { class: "page-title" }, label), h("p", { class: "page-status" }, "这次没有这个模块"))),
+    h("div", { class: "notice-box" }, `这个面板是「${label}」的。它这次没有加载：可能停用或卸载了，也可能这台设备的后端没有这项功能。重新启用或装回来以后，它会在这里接着出现。`,
+      h("p", { class: "hint", style: { marginTop: "8px" } },
+        h("button", { class: "btn btn-line btn-small", type: "button", onClick: () => onDockChange(Lay.removeTab(session.active.layout, id)) },
+          "关掉这个面板"))));
+}
+
 // ------------------------------------------------------------ 命令面板 ----
 const THEMES = [["dark", "深色"], ["light", "浅色"], ["auto", "跟随系统"]];
 
@@ -493,19 +779,37 @@ function commands() {
   const out = [];
   const go = (label, hash, ic, keywords = "", hint = "") => out.push({ group: "去哪儿", label, icon: ic, keywords, hint,
     run: () => { location.hash = hash; } });
-  for (const m of modules) if (m.state !== "off") go(m.label, `#/${m.id}`, m.icon, m.keywords || "", m.id === currentName ? "当前" : "");
+  const inside = docked() ? new Set(Lay.modulesIn(session.active.layout)) : new Set();
+  for (const m of modules) {
+    if (m.state === "off") continue;
+    go(m.label, docked() && inside.has(m.id) ? hashFor(m.id) : `#/${m.id}`, m.icon, m.keywords || "",
+      m.id === currentName ? "当前" : inside.has(m.id) ? "已在工作区里" : docked() ? "加到工作区" : "");
+  }
   go("设置", "#/settings", "settings", "sz settings 外观 主题");
   go("接入 AI 接口", "#/settings/ai", "plug", "ai api 模型 key 密钥 接入 设置");
   if (app.has("tools")) go("让外部 AI 调用（MCP）", "#/settings/tools", "link", "mcp claude code 外部 工具 调用记录 接入");
   go("新功能", "#/whatsnew", "spark", "xgn whatsnew 更新");
   out.push({ group: "去哪儿", label: "从这里开始（上手引导）", icon: "flag", keywords: "guide 引导 上手",
     run: () => { app.guide.reset(); location.hash = "#/market"; } });
+  if (session) {
+    for (const w of session.open) {
+      if (w.id !== session.activeId) out.push({ group: "去哪儿", label: `工作区：${w.name}`, icon: "panel", keywords: "gzq workspace 工作区 换",
+        run: () => session.switchTo(w.id) });
+    }
+    for (const w of session.closed()) {
+      out.push({ group: "去哪儿", label: `打开工作区：${w.name}`, icon: "panel", keywords: "gzq workspace 工作区 打开", run: () => session.switchTo(w.id) });
+    }
+  }
 
   const act = (label, run, ic, keywords = "", hint = "") => out.push({ group: "操作", label, run, icon: ic, keywords, hint });
   const open = app.assistOpen();
   act(open ? "收起助手" : "打开助手", () => app.toggleAssist(), mode === "page" ? "chat" : "panel", "zs assistant chat 对话 ai");
   act("新对话", () => { views.chat.newConversation(); app.openAssist({ focus: true }); }, "plus", "new chat 对话");
   act("历史对话", () => { app.openAssist(); views.chat.openList(); }, "history", "history 对话");
+  if (session) {
+    act(`保存工作区「${session.active.name}」`, () => wsBar.save(), "save", "bc save 保存 工作区 workspace", MAC ? "⌘S" : "Ctrl+S");
+    act("新建工作区", () => wsBar.create(), "plus", "xj new 新建 工作区 workspace");
+  }
   const themeNow = readPref("sa-theme", "dark");
   for (const [v, label] of THEMES) {
     if (v !== themeNow) act(`外观换成${label}`, () => setTheme(v), "theme", "theme 主题 外观 深色 浅色 dark light");
@@ -531,12 +835,16 @@ function setUpColor(v) { writePref("sa-updown", v); applyLook(); }
 app.setTheme = setTheme;
 app.setUpColor = setUpColor;
 
-// Ctrl / ⌘ + K：在哪儿都能叫出命令面板（输入框里也行），再按一次收起
+// Ctrl / ⌘ + K：在哪儿都能叫出命令面板（输入框里也行），再按一次收起；Ctrl / ⌘ + S：保存工作区（Talyx 同样的键）
 window.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+  if (mod && (e.key === "k" || e.key === "K")) {
     if (!palette) return;
     e.preventDefault();
     palette.toggle();
+  } else if (mod && (e.key === "s" || e.key === "S") && wsBar) {
+    e.preventDefault();
+    wsBar.save();
   } else if (e.key === "Escape" && mode === "drawer" && assistOpen && !palette?.isOpen && !document.querySelector(".overlay, .menu, .term-pop")) {
     e.preventDefault();
     app.closeAssist();
@@ -544,16 +852,42 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ---------------------------------------------------------------- 宽度 ----
-/** 内容区宽度跨过行情页双栏的断点（转动平板、拖动窗口、拖宽助手面板）时，重新安排行情页：变宽了在右侧补上详情。
- *  只管行情页：别的页面的 show() 会重画整页（比如设置页），转一下屏就丢掉正在填的内容。 */
+/** 内容区宽度跨过行情页双栏的断点（转动平板、拖动窗口、拖宽助手面板、拖面板之间的分隔线）时，重新安排行情页：
+ *  变宽了在右侧补上详情。只管行情页：别的页面的 show() 会重画整页（比如设置页），转一下屏就丢掉正在填的内容。
+ *  一次显示一页时量内容区；宽屏时每个面板各量各的（watchStage 把面板的那一块也加进来）。 */
+let stageRO = null;
+const twoCols = new WeakMap();
+const watchedStages = new WeakSet();
 function watchStageWidth() {
   if (!("ResizeObserver" in window)) return;
-  let twoCols = null;
-  new ResizeObserver(() => {
-    const now = app.stageWidth() >= 860;           // 与 market.js、app.css 里的双栏断点一致
-    if (twoCols !== null && now !== twoCols && currentName === "market") route();
-    twoCols = now;
-  }).observe(stage);
+  stageRO = new ResizeObserver((entries) => {
+    for (const ent of entries) {
+      const s = ent.target;
+      if (!s.isConnected || !s.clientWidth) continue;            // 藏起来的（设置页盖着、窄屏时的面板区）不算
+      const now = app.stageWidth(s) >= 860;            // 与 market.js、app.css 里的双栏断点一致
+      const was = twoCols.get(s);
+      twoCols.set(s, now);
+      if (was === undefined || was === now) continue;
+      if (s === stage) {
+        if (!docked() && currentName === "market") route();
+      } else if (s.dataset.view === "market" && views.market && views.market.el.parentNode === s) {
+        callShow(views.market, argOf("market"), false);
+      }
+    }
+  });
+  stageRO.observe(stage);
+}
+
+/** 面板的那一块：量宽度（同上）、滚离顶端时加 is-scrolled（同内容区）。每块只挂一次。 */
+function watchStage(el) {
+  if (watchedStages.has(el)) return;
+  watchedStages.add(el);
+  if (stageRO) stageRO.observe(el);
+  let scrolled = false;
+  el.addEventListener("scroll", () => {
+    const now = el.scrollTop > 2;
+    if (now !== scrolled) { scrolled = now; el.classList.toggle("is-scrolled", now); }
+  }, { passive: true });
 }
 
 /** 内容区滚离顶端就加 is-scrolled（窄屏个股详情的吸顶头部据此出现细线）。只在变了时改类名。 */

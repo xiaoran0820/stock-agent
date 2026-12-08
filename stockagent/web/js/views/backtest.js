@@ -466,7 +466,7 @@ export class BacktestView {
   /** 窄屏上表单和结果上下排，结果在长表单的下面：滚到结果处，并让开顶上吸附着的标题栏。 */
   revealResult(smooth) {
     const stage = this.el.closest(".stage");
-    if (!stage || this.app.stageWidth() >= 940) return;     // 宽屏时左右排，结果本来就在眼前（断点同 app.css 的 .bt-cols）
+    if (!stage || this.app.stageWidth(this.el) >= 940) return;     // 宽屏时左右排，结果本来就在眼前（断点同 app.css 的 .bt-cols）
     const head = this.el.querySelector(".view-head");
     const top = this.result.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
       - (head ? head.offsetHeight : 0) - 8;
