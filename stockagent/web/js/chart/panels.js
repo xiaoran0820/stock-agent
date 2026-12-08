@@ -824,12 +824,16 @@ export async function alertsSheet(view) {
   } }, label);
   const alertRow = (a) => {
     const texts = (a.texts || []).join("，且 ");
+    // 判断出错、线没了被停掉的：在这一行里说出来（不然只是不响，看不出为什么）
+    const trouble = a.status === "paused" && a.state?.reason ? `停了：${a.state.reason}`
+      : a.status === "active" && a.state?.error ? `上次判断出错：${a.state.error}` : "";
     return row(
       [h("b", {}, a.name || texts), h("span", { class: `tag${a.status === "active" ? " tag-ok" : ""}` }, STATUS[a.status] || a.status)],
       [a.name ? `${texts} · ` : "",
        h("button", { class: "text-btn", type: "button", onClick: () => openChart(a.symbol) }, `${stockOf(a.symbol)} ${a.symbol}`.trim()),
        ` · ${view.periodName(a.period)} · ${meta.alerts.frequencies[a.frequency] || a.frequency}`,
-       a.expires_at ? ` · ${isoDay(a.expires_at)} 到期` : ""],
+       a.expires_at ? ` · ${isoDay(a.expires_at)} 到期` : "",
+       trouble ? h("span", { class: "ct-row-warn" }, trouble) : ""],
       [a.status === "active" ? act("暂停", () => chartApi.pauseAlert(a.id))
         : a.status === "expired" ? null : act(a.status === "paused" ? "恢复" : "再开", () => chartApi.resumeAlert(a.id)),
        h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => { close(); alertEditor(view, a, {}, reopen); } }, "改"),
@@ -853,9 +857,9 @@ export async function alertsSheet(view) {
         : emptyState({ title: "还没有触发过", text: "警报到了条件会记在这里（留 90 天），页面上也会弹出来、响一声。" }));
       return;
     }
+    // 「新建警报」在面板顶上一直有，空的时候不再放第二个
     fill(list, alerts.length ? alerts.map(alertRow) : emptyState({ title: "还没有警报",
-      text: "价格穿过一条线、涨跌幅、成交量、指标到了某个值……到了条件会在页面上弹出来、响一声，并记在触发记录里。也可以在图上选中一条画的线，点「设警报」。",
-      action: { label: "新建警报", onClick: () => { close(); alertEditor(view, null, {}, reopen); } } }));
+      text: "价格穿过一条线、涨跌幅、成交量、指标到了某个值……到了条件会在页面上弹出来、响一声，并记在触发记录里。也可以在图上选中一条画的线，点「设警报」。" }));
   };
   const head = h("div", { class: "ct-sheet-bar" }, tabs.el, h("span", { class: "grow" }),
     h("button", { class: "btn btn-small btn-primary", type: "button", onClick: () => { close(); alertEditor(view, null, {}, reopen); } },
@@ -864,14 +868,16 @@ export async function alertsSheet(view) {
   try {
     const [a, l] = await Promise.all([chartApi.alerts(), chartApi.alertLog(0, 200)]);
     alerts = a.alerts || [];
-    lastCheck = a.last_check;
+    lastCheck = a.last_check && isNum(a.last_check.at) ? a.last_check : null;      // {at, alerts, fired, errors | error}
     live = a.live !== false;
     log = l.items || [];
     paint();
   } catch (e) {
     fill(list, h("p", { class: "ct-empty" }, `警报没读到：${e.message}`));
   }
-  fill(hint, `每 ${meta.alerts.check_seconds} 秒查一次${lastCheck ? `（上次 ${fmtTime(lastCheck).slice(-8)}）` : ""}，只在软件开着的时候查，关着的那段不补。`,
+  const last = !lastCheck ? "" : lastCheck.error ? `（上次 ${fmtTime(lastCheck.at).slice(-8)} 没查成：${lastCheck.error}）`
+    : `（上次 ${fmtTime(lastCheck.at).slice(-8)}${lastCheck.errors ? `，${lastCheck.errors} 个判断出错` : ""}）`;
+  fill(hint, `每 ${meta.alerts.check_seconds} 秒查一次${last}，只在软件开着的时候查，关着的那段不补。`,
     live ? "" : "这个实例没有开定时任务，警报不会自动查。", "只是提醒，不会下单。");
 }
 
@@ -1062,7 +1068,10 @@ export function orderflowSheet(view, cell) {
       h("label", { class: "check" }, heat, "在价格背后画挂单的厚薄"),
       h("p", { class: "ct-hint" }, noHeat ? of.heatmap_cn_hk : of.has_book ? "用行情模块录下来的盘口快照。" : "要行情模块录下来的盘口快照，现在还没有，开了也是空的。")),
     h("section", { class: "ct-sec" }, h("h3", {}, "数据"),
-      h("p", { class: "ct-desc" }, of.has_trades ? "逐笔成交：行情模块录下来的那段才有。" : of.no_trades),
+      recordable(s.symbol) && view.app.has("market")
+        ? h("p", { class: "ct-desc" }, "A 股的分笔用行情模块录下来的（看板的数据源页里开始录），录到的那段才有；"
+          + "别的 K 线按蜡烛画，Delta 按推算。", " ", h("a", { class: "text-btn", href: "#/board/sources", onClick: () => close() }, "去录制"))
+        : h("p", { class: "ct-desc" }, of.has_trades ? "逐笔成交：行情模块录下来的那段才有。" : of.no_trades),
       h("label", { class: "check" }, sample, "用示例数据看看样子"),
       h("p", { class: "ct-hint" }, of.sample_note)),
     msg,

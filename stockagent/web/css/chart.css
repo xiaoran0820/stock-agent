@@ -128,10 +128,11 @@
 /* 图例：每个窗格左上角一行（view 按窗格的高度往下推），名字点了改参数，× 去掉 */
 .ct-legends { position: absolute; z-index: 2; left: var(--sp-1h); top: var(--sp-1); right: 72px; pointer-events: none; }
 .ct-legend { position: absolute; left: 0; top: 0; display: flex; flex-wrap: wrap; gap: 2px var(--sp-1); max-width: 100%; }
+/* 一个指标一块；放不下时块里的数值折到下一行（每个数值本身不折），不压到价格轴上 */
 .ct-leg {
-  display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 2px 0 var(--sp-1h);
-  border-radius: var(--r-xs); background: var(--chart-legend); font-size: var(--fs-xs); color: var(--text-2);
-  white-space: nowrap; pointer-events: auto;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 5px; min-height: 20px; max-width: 100%;
+  padding: 0 2px 0 var(--sp-1h); border-radius: var(--r-xs); background: var(--chart-legend);
+  font-size: var(--fs-xs); line-height: 20px; color: var(--text-2); white-space: nowrap; pointer-events: auto;
 }
 .ct-leg i { display: inline-block; flex: none; width: 8px; height: 2px; border-radius: 1px; }
 .ct-leg b { font: 500 var(--fs-xs) var(--font-num); letter-spacing: var(--track-tight); color: var(--text); }
@@ -258,6 +259,7 @@
 .ct-row-title b { font-weight: 600; }
 .ct-row-title .code { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
 .ct-row-meta { font-size: var(--fs-xs); color: var(--text-2); }
+.ct-row-warn { display: block; margin-top: 2px; color: var(--watch-text); }
 .ct-row-sub {
   margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
@@ -316,7 +318,7 @@
   .ct-swatch { width: 26px; height: 26px; }
   .ct-sym { height: 40px; line-height: 40px; }
   .ct-chip { height: 32px; }
-  .ct-leg { height: 28px; }
+  .ct-leg { min-height: 28px; line-height: 28px; }
   .ct-leg-x { width: 28px; height: 28px; }
   .ct-cell-head .icon-btn, .ct-replay .icon-btn { width: 40px; height: 40px; }
   .ct-cond-body .input[type="number"] { width: 110px; }

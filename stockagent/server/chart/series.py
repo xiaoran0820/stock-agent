@@ -224,7 +224,8 @@ def build(req: dict, store=None, now: datetime | None = None, python=None) -> di
                  "period": period, "adjust": b.adjust, "chart_type": chart_type, "forming": b.forming,
                  "quality": b.quality, "time_axis": "index" if bricks else "time",
                  "tick": ct.min_tick(b.sym.kind, float(b.df["close"].iloc[-1])),
-                 "events": b.events, "replay": {"until": req.get("until"), "next": b.next_date, "total": b.total}}
+                 "events": b.events, "replay": {"until": req.get("until"), "next": b.next_date, "total": b.total,
+                            "left": b.left}}
     if b.forming:
         notes.append("最后一根还没走完，价格还会变")
     ctx = {"period": period, "visible": req.get("visible") or {}, "python": python}

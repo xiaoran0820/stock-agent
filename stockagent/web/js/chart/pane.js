@@ -69,12 +69,13 @@ export function niceStep(base, want) {
   return Number((mult * base).toPrecision(10));
 }
 
-/** 指标、对比线的数字：大数用"万 / 亿"，小数按大小留位数。 */
+/** 指标、对比线的数字：大数用"万 / 亿"，小数按大小留位数。digits 只给叠在价格上的（和价格同样的位数）；
+ *  别的（成交量、Delta 这类）过了一万就用"万"，和顶上那行的"量 8.45万"一个写法。 */
 export function fmtVal(v, digits) {
   if (!isNum(v)) return "--";
   const a = Math.abs(v);
   if (digits !== undefined && a < 1e5) return fmtPrice(v, digits);
-  if (a >= 1e5) return fmtBig(v, 2);
+  if (a >= (digits !== undefined ? 1e5 : 1e4)) return fmtBig(v, 2);
   if (a >= 100) return v.toFixed(1);
   if (a >= 1) return v.toFixed(2);
   if (a === 0) return "0";
@@ -415,6 +416,12 @@ export class ChartCell {
     if (this.paLines) { this.paLines.dispose(); this.paLines = null; }
     if (this.zoomHandle) { this.zoomHandle.dispose(); this.zoomHandle = null; this.zoom.bind(null); }
     if (this.chart) {
+      // 先把自绘层从旧图上摘下来：拆图时图表库不通知它们，留着的 requestUpdate 会去更新已经拆掉的图
+      // （换图表类型以后 redraw() 报 "Object is disposed"）
+      for (const layer of [...Object.values(this.layers), this.drawings.layer]) {
+        if (!layer.series) continue;
+        try { layer.series.detachPrimitive(layer); } catch (e) { layer.detached(); }
+      }
       this.chart.remove();
       this.chart = null;
     }
@@ -503,6 +510,10 @@ export class ChartCell {
     const B = this.bars, t = this.t, type = this.data.chart_type;
     const n = B.t.length;
     const out = new Array(n);
+    // 足迹图画出格子时，有格子的那几根让出位置（透明，图层在左边另画细蜡烛）；没录到、录得太少的照常画蜡烛
+    const fp = type === "footprint" && this.fpOn ? this.data.footprint : null;
+    const hide = fp ? new Set(fp.bars.filter((b) => !b.partial).map((b) => b.i)) : null;
+    const clear = "rgba(0,0,0,0)";
     for (let i = 0; i < n; i++) {
       const time = B.t[i], o = B.o[i], hi = B.h[i], lo = B.l[i], c = B.c[i];
       if (!isNum(c)) { out[i] = { time }; continue; }
@@ -512,9 +523,16 @@ export class ChartCell {
       else if (type === "hollow") {
         const color = c >= prev ? t.up : t.down;
         out[i] = { time, open: o, high: hi, low: lo, close: c, color: c > o ? t.surface : color, borderColor: color, wickColor: color };
-      } else out[i] = { time, open: o, high: hi, low: lo, close: c };
+      } else if (hide && hide.has(i)) out[i] = { time, open: o, high: hi, low: lo, close: c, color: clear, borderColor: clear, wickColor: clear };
+      else out[i] = { time, open: o, high: hi, low: lo, close: c };
     }
     return out;
+  }
+
+  /** 主图那条的数据，连同右边留空的未来时间（this.times 里 K 线后面的那些）。 */
+  setMain() {
+    const extra = this.times.slice(this.bars.t.length);
+    this.main.setData([...this.mainData(), ...extra.map((time) => ({ time }))]);
   }
 
   addIndicators(chart, t) {
@@ -561,8 +579,7 @@ export class ChartCell {
     const index = this.data.time_axis === "index";
     const extra = n ? futureTimes(B.t[n - 1], this.future(this.data), this.spec.period, index) : [];
     this.times = [...B.t, ...extra];
-    const main = this.mainData();
-    this.main.setData([...main, ...extra.map((time) => ({ time }))]);
+    this.setMain();
     if (this.data.chart_type === "baseline") {
       const r = this.chart.timeScale().getVisibleLogicalRange();
       const at = r ? Math.max(0, Math.min(n - 1, Math.ceil(r.from))) : Math.max(0, n - OPENING_BARS);
@@ -645,6 +662,9 @@ export class ChartCell {
   placeLegends() {
     if (!this.chart || !this.data) { fill(this.legends); return; }
     const panes = this.chart.panes();
+    // 右边让开价格轴（窄屏上轴的数字比固定的留白宽，图例会压上去）
+    const axis = this.chart.priceScale("right").width();
+    this.legends.style.right = `${Math.max(axis, 40) + 8}px`;
     let top = 0;
     const rows = [];
     const i = this.hoverIndex ?? this.bars.t.length - 1;
@@ -675,7 +695,7 @@ export class ChartCell {
           const idx = i - (o.offset || 0);
           const v = o.values[idx];
           return h("span", { class: "ct-leg-v" }, h("i", { style: { background: colorOf(o.color, this.t) } }),
-            o.label && o.label !== res.short ? `${o.label} ` : "", h("b", {}, fmtVal(v, res.placement === "pane" ? undefined : this.digits)));
+            o.label && o.label !== res.short ? `${o.label} ` : "", h("b", {}, fmtVal(v, res.placement === "price" ? this.digits : undefined)));
         });
     return h("div", { class: `ct-leg${res.error ? " is-error" : ""}` },
       h("button", { class: "ct-leg-name", type: "button", title: "改参数", onClick: () => this.host.editIndicator(this, res.uid) }, name),
@@ -745,10 +765,7 @@ export class ChartCell {
       const on = Boolean(fp && fp.available && fp.bars.length && g.spacing >= FP.minSpacing);
       if (on !== this.fpOn) {
         this.fpOn = on;
-        const clear = "rgba(0,0,0,0)";
-        this.main.applyOptions(on ? { upColor: clear, downColor: clear, borderUpColor: clear, borderDownColor: clear,
-          wickUpColor: clear, wickDownColor: clear } : { upColor: this.t.surface, downColor: this.t.down, borderUpColor: this.t.up,
-          borderDownColor: this.t.down, wickUpColor: this.t.up, wickDownColor: this.t.down });
+        this.setMain();
       }
       clearTimeout(this.fpTimer);
       this.fpTimer = setTimeout(() => this.checkFootprintStep(), 450);

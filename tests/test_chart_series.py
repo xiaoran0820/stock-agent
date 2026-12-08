@@ -148,6 +148,8 @@ def test_replay_cuts_and_reports_next(market):
                         "indicators": [{"uid": "r", "id": "rsi"}]}, now=AFTER)
     assert out["bars"]["d"][-1] == "2024-06-28" and out["replay"]["next"] == "2024-07-01"
     assert out["replay"]["total"] == N
+    full_dates = market.frame("600000")["date"]
+    assert out["replay"]["left"] == int((full_dates > "2024-06-28").sum())
     full = market.frame("600000")
     cut = full[full["date"] <= "2024-06-28"]
     rsi = lib.compute("rsi", None, cut)["outputs"]

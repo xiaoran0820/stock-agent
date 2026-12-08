@@ -103,6 +103,10 @@ def test_until_cuts_and_reports_next(history):
     b = bars.load("sh600000", "day", count=10, until="2024-02-07", now=at(2024, 3, 29, 10, 0))
     assert b.shown["date"].iloc[-1] == pd.Timestamp("2024-02-07") and not b.forming
     assert b.next_date == "2024-02-08" and b.total == len(history["df"])
+    df = history["df"]
+    assert b.left == int((df["date"] > pd.Timestamp("2024-02-07")).sum()) - 1     # 今天（3-29）那根还没定，不算
+    later = bars.load("sh600000", "day", count=10, until="2024-02-08", now=at(2024, 3, 29, 10, 0))
+    assert later.left == b.left - 1                                                # 往后放一根，少一根
     b = bars.load("sh600000", "day", count=10, until="2024-03-29", now=at(2024, 3, 29, 10, 0))
     assert b.shown["date"].iloc[-1] == pd.Timestamp("2024-03-28")        # 今天这根还没定，回放不用
     assert b.next_date is None
@@ -162,7 +166,7 @@ def test_minutes(monkeypatch):
     assert t[-1] - t[-2] == 300 and t[-1] == int(pd.Timestamp("2024-03-29 10:30", tz="UTC").timestamp())
     r = bars.load("sh600000", "5m", count=10, until="2024-03-29 10:00", now=at(2024, 3, 29, 10, 33))
     assert bars.frame_dates(r.shown, "5m")[-1] == "2024-03-29 10:00" and r.next_date == "2024-03-29 10:05"
-    assert not r.forming
+    assert not r.forming and r.left == 5                  # 10:05 ~ 10:25 五根；10:30 那根还没走完，不算
     assert bars.chart_times(b.shown, "day")[-1] == "2024-03-29"
 
 

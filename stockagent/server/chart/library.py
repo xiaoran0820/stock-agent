@@ -1102,7 +1102,8 @@ def compute(ind_id: str, params: dict | None, df: pd.DataFrame, ctx: dict | None
     spec, p = normalize(ind_id, params)
     ctx = dict(ctx or {})
     if spec.needs_volume and ("volume" not in df or df["volume"].isna().all()):
-        raise ChartError(f"{spec.name}要用成交量，这张图没有（砖形图等不按时间的图没有成交量）")
+        # 图例上已经写着指标的名字，这句话里不再重复
+        raise ChartError("砖形图这类不按时间的图没有成交量" + ("" if spec.id == "volume" else "，这个指标算不了"))
     result = spec.fn(df, p, ctx)
     if spec.profile:
         return {"spec": spec, "params": p, "profile": result["profile"]}

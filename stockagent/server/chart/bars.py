@@ -49,8 +49,9 @@ class Bars:
     quality: str = ""
     note: str = ""
     events: list[dict] = field(default_factory=list)      # 显示范围里的除权除息：{date（所在那根的日期）, ex_date, text}
-    total: int = 0                      # 截断以前一共多少根（回放用）
+    total: int = 0                      # 截断以前一共多少根（回放用；取数的起点跟着回放的日期走，别拿它减显示的根数）
     next_date: str | None = None        # 截断以后的下一根（回放用）
+    left: int = 0                       # 截断以后还有几根定下来的（回放条上"往后还有几根"）
 
     @property
     def shown(self) -> pd.DataFrame:
@@ -156,7 +157,7 @@ def load(symbol: str | Symbol, period: str = "day", count: int | None = None, ad
             df = df.iloc[:-1].reset_index(drop=True)
     else:
         forming = period_forming(df["date"].iloc[-1].date(), period, sym.market, local)
-    total, next_date = len(df), None
+    total, next_date, left = len(df), None, 0
     if cut is not None:
         full = resample(pd.DataFrame({"date": raw["date"], "open": raw[cols[0]], "high": raw[cols[1]],
                                       "low": raw[cols[2]], "close": raw[cols[3]], "volume": raw["volume"]}), period)
@@ -165,7 +166,9 @@ def load(symbol: str | Symbol, period: str = "day", count: int | None = None, ad
             later = later.iloc[:-1]
         if len(later):
             next_date = later["date"].iloc[0].strftime("%Y-%m-%d")
-        total = len(full)
+        if period != "day" and len(later) and period_forming(later["date"].iloc[-1].date(), period, sym.market, local):
+            later = later.iloc[:-1]                                     # 还没走完的那一周 / 月不算
+        total, left = len(full), len(later)
     keep = min(len(df), count + warmup)
     df = df.iloc[len(df) - keep:].reset_index(drop=True)
     shown_from = max(0, len(df) - count)
@@ -181,7 +184,7 @@ def load(symbol: str | Symbol, period: str = "day", count: int | None = None, ad
             events.append({"date": df["date"].iloc[pos].strftime("%Y-%m-%d"), "ex_date": e["date"],
                            "text": e.get("text") or "除权除息"})
     return Bars(sym, name_of(sym) if with_name else sym.canonical, period, adjust, df, shown_from, forming,
-                hist.quality, hist.note, events, total, next_date)
+                hist.quality, hist.note, events, total, next_date, left)
 
 
 def _parse_until(until: str) -> datetime:
@@ -210,7 +213,7 @@ def _load_minutes(symbol, period: str, count: int, adjust: str, warmup: int, unt
                        "high": src["high"].astype(float), "low": src["low"].astype(float),
                        "close": src["close"].astype(float), "volume": src["volume"].astype(float)})
     forming = bool(len(df)) and not mb.last_final
-    total, next_date = len(df), None
+    total, next_date, left = len(df), None, 0
     if until:
         cut = _parse_until(until)
         later = df[df["date"] > pd.Timestamp(cut)]
@@ -221,6 +224,7 @@ def _load_minutes(symbol, period: str, count: int, adjust: str, warmup: int, unt
             later = later.iloc[:-1]
         if len(later):
             next_date = later["date"].iloc[0].strftime("%Y-%m-%d %H:%M")
+        left = len(later)
         forming = False
         df = df.reset_index(drop=True)
     if not len(df):
@@ -232,7 +236,7 @@ def _load_minutes(symbol, period: str, count: int, adjust: str, warmup: int, unt
     if mb.approx:
         note += "；开高低是近似的"
     return Bars(sym, name_of(sym) if with_name else sym.canonical, period, "none", df, shown_from, forming,
-                "raw", note, [], total, next_date)
+                "raw", note, [], total, next_date, left)
 
 
 def frame_dates(df: pd.DataFrame, period: str = "day") -> list[str]:

@@ -694,10 +694,10 @@ export default class ChartView {
         h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => this.endReplay() }, "取消"));
       return;
     }
-    const total = cell.data?.replay?.total;
-    const n = cell.bars?.d.length || 0;
+    const left = cell.data?.replay?.left;
     fill(this.replayBar,
-      h("span", { class: "ct-replay-text" }, `回放 · 截至 ${cell.replay.until}`, total ? h("span", { class: "ct-replay-sub" }, `（往后还有 ${Math.max(0, total - n)} 根）`) : null),
+      h("span", { class: "ct-replay-text" }, `回放 · 截至 ${cell.replay.until}`,
+        Number.isFinite(left) ? h("span", { class: "ct-replay-sub" }, `（往后还有 ${left} 根）`) : null),
       h("button", { class: "icon-btn", type: "button", "aria-label": "后退一根", title: "后退一根（←）", onClick: () => this.stepReplay(-1) }, cicon("stepBack")),
       h("button", { class: "icon-btn", type: "button", "aria-label": this.playing ? "暂停" : "播放", title: "播放 / 暂停（空格）",
         onClick: () => (this.playing ? this.pause() : this.play()) }, cicon(this.playing ? "pause" : "play")),
@@ -770,7 +770,8 @@ export default class ChartView {
       if (!fresh.length) return;
       this.unseen += fresh.length;
       const it = fresh[fresh.length - 1];
-      toast(`警报：${it.stock || it.symbol}（${it.symbol}）${it.message}，现价 ${fmtPrice(it.price)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 条` : ""}`);
+      const name = it.alert ? `「${it.alert}」` : "";
+      toast(`警报${name}：${it.stock || it.symbol}（${it.symbol}）${it.message}，现价 ${fmtPrice(it.price)}${fresh.length > 1 ? `，另有 ${fresh.length - 1} 条` : ""}`);
       if (fresh.some((x) => x.sound !== false)) beep();
       this.refreshAlertCount();
     } catch (e) { /* 下一轮再取 */ }
@@ -800,7 +801,7 @@ export default class ChartView {
   async screenshot() {
     const shots = this.cells.map((c) => ({ c, canvas: c.snapshot() })).filter((x) => x.canvas);
     if (!shots.length) { toast("图还没画好"); return; }
-    const narrow = this.app.stageWidth() < 860;
+    const narrow = this.app.stageWidth(this.el) < 860;     // 传自己的根节点：宽屏几个面板并排时量自己那一块
     const [, cols0] = LAYOUTS.find((l) => l[0] === this.layoutN) || LAYOUTS[0];
     const cols = narrow ? 1 : Math.min(cols0, shots.length);
     const rows = Math.ceil(shots.length / cols);
@@ -833,6 +834,8 @@ export default class ChartView {
   // ------------------------------------------------------------ 键盘 ----
   onKey(e) {
     if (!this.visible || !this.el.isConnected || typing(e) || document.querySelector(".overlay")) return;
+    // 宽屏几个面板同时在屏幕上时（外壳有 isFocused 的话），只有得到焦点的那一组接快捷键，免得同时动了旁边的面板
+    if (this.app.isFocused && !this.app.isFocused(this.el)) return;
     const cell = this.active;
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === "Escape") {
