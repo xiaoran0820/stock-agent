@@ -1,0 +1,23 @@
+{
+ "data": {
+  "reportText": "Broadcom Inc. Common Stock is expected* to report earnings on  12/09/2026 after market close.  The report will be for the fiscal Quarter ending Oct 2026.  According to Zacks Investment Research, based on  11 analysts'  forecasts, the consensus EPS forecast for the quarter is $3.45.  The reported EPS for the same quarter last year was $1.61.",
+  "heading": "AVGO Earnings Date",
+  "announcement": "Earnings announcement* for AVGO: Dec 09, 2026",
+  "eQRResposeModel": {
+   "text": [
+    "AVGO has a \"high\" Earnings Quality Ranking (EQR) for the 31st consecutive week. Earnings quality refers to the extent to which current earnings predict future earnings. \"High-quality\" earnings are expected to persist, while \"low-quality\" earnings do not. EQR is a weekly ranking of relative earnings quality for a large universe of publicly traded US equities. Companies are compared to peers in their industry. Find out more about EQR data."
+   ],
+   "boldText": null,
+   "dataLinkUrl": {
+    "label": "Find out more about EQR data",
+    "value": "https://data.nasdaq.com/databases/EQR"
+   }
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

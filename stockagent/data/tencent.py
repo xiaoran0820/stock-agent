@@ -531,3 +531,215 @@ def parse_rank_row(market: str, row: dict) -> dict | None:
     if out.get("volume") == 0:
         out["suspended"] = True                       # 没有成交量：停牌，或者当天一笔都没成交
     return out
+
+
+# ============================================================ 终端版行情模块用到的新接口（2026-12-08）====
+# 下面都是新加的函数，上面的函数一个没改（iPhone 版照着上面的行为写了对照测试）。规矩都是 2026-12-08 实测的：
+# - 排行榜 getBoardRankList / getList 的 direct 可以是 up（从低到高，跌幅榜用）；sort_type 用过的有
+#   priceRatio（涨跌幅）、turnover（成交额）、marketValue、price。
+# - 板块 rank/pt/getRank：board_type = hy（申万一级行业，31 个）/ hy2（申万二级，124 个）/ gn（概念，811 个）/
+#   dy（地域，31 个），一页最多 200 个。字段和个股的排行榜一样（成交额万元、市值亿元），另有 zgb（上涨家数/总家数，
+#   拿国防军工的 137 只成分股逐只数过）和 lzg（领涨股）。板块代码（pt01801740）拿去 getBoardRankList 的
+#   board_code 就是成分股，一页 200 只。
+# - 分钟 K 线 kline/mkline：param = 代码,m5,,根数；m1 / m5 / m15 / m30 / m60，一次最多 320 根（要 2000 也只给 320），
+#   每根 [结束时刻 YYYYMMDDHHMM, 开, 收, 高, 低, 量, {}, 换手率‱]；成交量的单位和日 K 一样（A 股手、科创板股，
+#   拿当天各根加起来和行情里的成交量对过）。只有 A 股（含指数、ETF）：港股、美股回 param error。
+# - 五日分时 day/query：五个交易日每分钟一个点 "HHMM 价格 累计量 累计额"，每天带 prec（昨收）；港股、A 股可以，美股不行。
+
+SECTOR_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank"
+MKLINE_URL = "https://ifzq.gtimg.cn/appstock/app/kline/mkline"
+FIVE_DAY_URL = "https://web.ifzq.gtimg.cn/appstock/app/day/query"
+
+SECTOR_KINDS = {"hy": "申万一级行业", "hy2": "申万二级行业", "gn": "概念板块", "dy": "地域板块"}
+SECTOR_PAGE = 200
+MKLINE_PERIODS = {1: "m1", 5: "m5", 15: "m15", 30: "m30", 60: "m60"}
+MKLINE_MAX = 320
+
+
+def _api_error(source: str, message: str) -> DataError:
+    """接口回了"成功"，内容却不对：记进数据源健康表，再交给调用方报错。"""
+    from . import health
+    health.report(source, ok=False, error=message)
+    return DataError(message)
+
+
+def rank_list(market: str, board: str, sort: str, direct: str, offset: int = 0, count: int = 20) -> tuple[list[dict], int]:
+    """排行榜的一页，可以指定方向（rank_page 固定是从高到低）。返回 (原始行, 接口说的总数)。不自动重试。
+
+    direct：down 从高到低、up 从低到高。A 股 board 用 aStock 或板块代码（pt…），港股用 main。
+    """
+    if direct not in ("down", "up"):
+        raise ValueError("direct 只能是 down 或 up")
+    if market == "CN":
+        params = {"_appver": "11.17.0", "board_code": board}
+    elif market == "HK":
+        params = {"board_type": board}
+    else:
+        raise DataError(f"{market} 没有排行榜接口")
+    params.update({"sort_type": sort, "direct": direct, "offset": offset, "count": count})
+    data = http.get_json(RANK_URL[market], params=params, timeout=8, retries=0)
+    return _rank_payload(data, "tencent_rank", "腾讯排行榜接口")
+
+
+def _rank_payload(data, source: str, what: str) -> tuple[list[dict], int]:
+    if not isinstance(data, dict) or data.get("code") not in (0, "0"):
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise _api_error(source, f"{what}返回错误：{str(msg)[:80] or '格式不对'}")
+    payload = data.get("data")
+    if not isinstance(payload, dict) or not isinstance(payload.get("rank_list"), list):
+        raise _api_error(source, f"{what}返回的格式不对")
+    try:
+        total = int(payload.get("total") or 0)
+    except (TypeError, ValueError):
+        raise _api_error(source, f"{what}返回的总数不对") from None
+    return [r for r in payload["rank_list"] if isinstance(r, dict)], total
+
+
+def sector_page(kind: str, offset: int = 0, count: int = SECTOR_PAGE, sort: str = "priceRatio",
+                direct: str = "down") -> tuple[list[dict], int]:
+    """板块排行的一页（原始行, 总数）。kind 见 SECTOR_KINDS。"""
+    if kind not in SECTOR_KINDS:
+        raise ValueError(f"板块类型只能是 {'、'.join(SECTOR_KINDS)}")
+    data = http.get_json(SECTOR_URL, params={"board_type": kind, "sort_type": sort, "direct": direct,
+                                             "offset": offset, "count": count}, timeout=8, retries=0)
+    return _rank_payload(data, "tencent_rank", "腾讯板块接口")
+
+
+def _wan(row: dict, key: str) -> float | None:
+    v = _rank_num(row, key)
+    return v * 1e4 if v is not None else None
+
+
+def parse_sector_row(kind: str, row: dict) -> dict | None:
+    """板块的一行 -> 统一字段（金额：元，百分比：百分数）。代码不像板块（pt 开头）的返回 None。"""
+    code = str(row.get("code") or "")
+    name = str(row.get("name") or "").strip()
+    if not code.startswith("pt") or not name:
+        return None
+    up = total = None
+    zgb = str(row.get("zgb") or "")
+    if "/" in zgb:
+        a, _, b = zgb.partition("/")
+        try:
+            up, total = int(a), int(b)
+        except ValueError:
+            up = total = None
+    leader = row.get("lzg") if isinstance(row.get("lzg"), dict) else None
+    lead = None
+    if leader:
+        try:
+            lead = {"symbol": from_tencent(str(leader.get("code") or "")).canonical,
+                    "name": str(leader.get("name") or "").strip(),
+                    "change_pct": _rank_num(leader, "zdf"), "price": _rank_num(leader, "zxj")}
+        except SymbolError:
+            lead = None
+    cap = _rank_num(row, "zsz")
+    flt = _rank_num(row, "ltsz")
+    return {
+        "code": code, "name": name, "kind": kind, "kind_name": SECTOR_KINDS.get(kind, kind),
+        "level": _rank_num(row, "zxj"), "change": _rank_num(row, "zd"), "change_pct": _rank_num(row, "zdf"),
+        "amount": _wan(row, "turnover"), "turnover_pct": _rank_num(row, "hsl"), "volume_ratio": _rank_num(row, "lb"),
+        "market_cap": cap * 1e8 if cap is not None else None,
+        "float_market_cap": flt * 1e8 if flt is not None else None,
+        "up_count": up, "member_count": total, "leader": lead,
+        "main_net_inflow": _wan(row, "zljlr"), "main_net_inflow_5d": _wan(row, "zljlr_d5"),
+        "chg_5d_pct": _rank_num(row, "zdf_d5"), "chg_20d_pct": _rank_num(row, "zdf_d20"),
+        "chg_60d_pct": _rank_num(row, "zdf_d60"), "chg_ytd_pct": _rank_num(row, "zdf_y"),
+        "chg_52w_pct": _rank_num(row, "zdf_w52"),
+    }
+
+
+def board_members_page(board_code: str, offset: int = 0, count: int = 200,
+                       sort: str = "priceRatio") -> tuple[list[dict], int]:
+    """一个板块（pt…）的成分股，一页（原始行, 总数）。行和 A 股排行榜一样，用 parse_rank_row("CN", …) 解析。"""
+    if not re.fullmatch(r"pt[0-9A-Za-z]{4,12}", board_code or ""):
+        raise ValueError("板块代码不对")
+    return rank_list("CN", board_code, sort, "down", offset, count)
+
+
+def minute_kline(sym: Symbol, period: int, count: int = MKLINE_MAX) -> dict:
+    """A 股分钟 K 线（不复权），最近 count 根（最多 320）。
+
+    返回 {"rows": [[结束时刻 "YYYYMMDDHHMM", 开, 高, 低, 收, 量(股)]], "prev_close": 最近一天的昨收或 None}。
+    """
+    if sym.market != "CN":
+        raise DataError("腾讯的分钟 K 线只有 A 股（港股、美股回 param error）")
+    if period not in MKLINE_PERIODS:
+        raise ValueError(f"分钟 K 线的周期只能是 {'、'.join(str(p) for p in MKLINE_PERIODS)}")
+    code = sym.tencent
+    key = MKLINE_PERIODS[period]
+    data = http.get_json(MKLINE_URL, params={"param": f"{code},{key},,{max(1, min(int(count), MKLINE_MAX))}"},
+                         timeout=7)
+    if not isinstance(data, dict) or data.get("code") not in (0, "0"):
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise _api_error("tencent_mkline", f"腾讯分钟 K 线接口返回错误：{str(msg)[:80] or '格式不对'}")
+    node = (data.get("data") or {}).get(code) if isinstance(data.get("data"), dict) else None
+    if not isinstance(node, dict) or not isinstance(node.get(key), list):
+        raise _api_error("tencent_mkline", "腾讯分钟 K 线接口返回的格式不对（没有 K 线）")
+    mult = _volume_mult(sym)
+    rows, bad = [], 0
+    for r in node[key]:
+        try:
+            stamp = str(r[0])
+            datetime.strptime(stamp, "%Y%m%d%H%M")
+            o, c, h, l, v = float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])
+        except (TypeError, ValueError, IndexError):
+            bad += 1
+            continue
+        if min(o, c, h, l) <= 0:
+            bad += 1
+            continue
+        rows.append([stamp, o, h, l, c, v * mult])
+    if node[key] and not rows:
+        raise _api_error("tencent_mkline", "腾讯分钟 K 线的字段变了，一根都解析不出来")
+    try:
+        prev = float(node.get("prec")) if node.get("prec") not in (None, "") else None
+    except (TypeError, ValueError):
+        prev = None
+    return {"rows": rows, "prev_close": prev, "skipped": bad}
+
+
+def five_day_minutes(sym: Symbol) -> list[dict]:
+    """五个交易日的分时（每分钟一个点），旧的在前。
+
+    返回 [{"date": "YYYY-MM-DD", "prev_close": 昨收或 None, "points": [("HHMM", 价格, 累计量(股), 累计额)]}]。
+    港股、A 股可以；美股回 param error。
+    """
+    if sym.market == "US":
+        raise DataError("腾讯的五日分时没有美股")
+    code = sym.tencent
+    data = http.get_json(FIVE_DAY_URL, params={"code": code}, timeout=8)
+    if not isinstance(data, dict) or data.get("code") not in (0, "0"):
+        msg = data.get("msg") if isinstance(data, dict) else ""
+        raise _api_error("tencent_kline", f"腾讯五日分时接口返回错误：{str(msg)[:80] or '格式不对'}")
+    node = (data.get("data") or {}).get(code) if isinstance(data.get("data"), dict) else None
+    days = node.get("data") if isinstance(node, dict) else None
+    if not isinstance(days, list):
+        raise _api_error("tencent_kline", "腾讯五日分时接口返回的格式不对")
+    mult = _volume_mult(sym)
+    out = []
+    for day in days:
+        if not isinstance(day, dict):
+            continue
+        try:
+            d = datetime.strptime(str(day.get("date")), "%Y%m%d").date().isoformat()
+        except ValueError:
+            continue
+        points = []
+        for line in day.get("data") or []:
+            seg = str(line).split()
+            if len(seg) < 3 or not re.fullmatch(r"\d{4}", seg[0]):
+                continue
+            try:
+                points.append((seg[0], float(seg[1]), float(seg[2]) * mult, float(seg[3]) if len(seg) > 3 else None))
+            except ValueError:
+                continue
+        try:
+            prev = float(day.get("prec")) if day.get("prec") not in (None, "") else None
+        except (TypeError, ValueError):
+            prev = None
+        out.append({"date": d, "prev_close": prev, "points": points})
+    out.sort(key=lambda x: x["date"])
+    if days and not any(d["points"] for d in out):
+        raise _api_error("tencent_kline", "腾讯五日分时的字段变了，一个点都解析不出来")
+    return out

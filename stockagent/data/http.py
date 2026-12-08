@@ -1,4 +1,7 @@
-"""统一的 HTTP 出口：浏览器 UA、超时、一次重试、按主机限速。"""
+"""统一的 HTTP 出口：浏览器 UA、超时、一次重试、按主机限速。
+
+每次请求的结果（成功、失败、状态码、耗时）记进 `health`，数据源页据此显示各来源最近的情况；只是记账，不改请求本身。
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,8 @@ from urllib.parse import urlsplit
 
 import requests
 from requests.adapters import HTTPAdapter
+
+from . import health
 
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -46,6 +51,7 @@ def get(url: str, params: dict | None = None, headers: dict | None = None,
     last: Exception | None = None
     for attempt in range(retries + 1):
         _throttle(host)
+        started = time.monotonic()
         try:
             resp = _session.get(url, params=params, headers=headers, timeout=timeout,
                                 allow_redirects=allow_redirects)
@@ -54,14 +60,19 @@ def get(url: str, params: dict | None = None, headers: dict | None = None,
             if attempt < retries:
                 time.sleep(0.4 * (attempt + 1))
                 continue
+            health.record(url, ok=False, error=f"无法连接：{type(exc).__name__}")
             raise DataError(f"无法连接数据源 {host}：{type(exc).__name__}") from exc
+        ms = (time.monotonic() - started) * 1000
         if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries:
+            health.record(url, ok=False, status=resp.status_code, ms=ms)     # 重试以前也记一笔：被限流过要看得到
             time.sleep(0.6 * (attempt + 1))
             continue
         if resp.status_code >= 400:
+            health.record(url, ok=False, status=resp.status_code, ms=ms)
             raise DataError(f"数据源 {host} 返回 HTTP {resp.status_code}")
         if encoding:
             resp.encoding = encoding
+        health.record(url, ok=True, status=resp.status_code, ms=ms)
         return resp
     raise DataError(f"无法连接数据源 {host}：{last}")  # pragma: no cover
 
@@ -73,4 +84,5 @@ def get_json(url: str, params: dict | None = None, headers: dict | None = None,
         return resp.json()
     except ValueError as exc:
         host = urlsplit(url).hostname or ""
+        health.record(url, ok=False, status=resp.status_code, error="返回的不是 JSON（接口可能改版了）")
         raise DataError(f"数据源 {host} 返回的不是 JSON") from exc

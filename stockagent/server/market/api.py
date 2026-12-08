@@ -1,0 +1,426 @@
+"""行情模块的路由：/api/market/…（挂法见 server/registry.py 开头的说明）。
+
+市场总览、事件日历、多个自选表、公式选股、分钟 K 线、加密货币、数据源。全部只读行情，没有任何交易能力。
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Optional
+
+from fastapi import HTTPException, Query
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from ...data import crypto as crypto_src
+from ...data import health
+from ...data import service as ds
+from ...data import tencent
+from ...data.http import DataError
+from ...markets import MARKET_TZ, SymbolError
+from ..app import list_field, opt_list_field
+from . import events as events_mod
+from . import formula as formula_mod
+from . import overview as ov
+from . import sources as sources_mod
+from .db import MAX_ITEMS, MarketDB
+from .watchlists import NotFound, WatchlistError, Watchlists
+
+HEALTH_KEY = "health"
+CRYPTO_TTL = 30.0
+
+_BAD_REQUEST = (ov.OverviewError, events_mod.EventsError, WatchlistError, formula_mod.FormulaError,
+                sources_mod.SourceError, ValueError)
+
+
+def guard(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except NotFound as exc:
+        raise HTTPException(404, str(exc)) from None
+    except SymbolError:
+        raise
+    except DataError:
+        raise
+    except _BAD_REQUEST as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+# ------------------------------------------------------------ 请求体 ----
+
+class NameBody(BaseModel):
+    name: str = Field(max_length=60)
+
+
+class ItemsBody(BaseModel):
+    symbols: list[str] = list_field(MAX_ITEMS)
+    group_id: Optional[int] = None
+
+
+class GroupPatch(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=60)
+    collapsed: Optional[bool] = None
+
+
+class LayoutGroup(BaseModel):
+    id: int
+    symbols: list[str] = list_field(MAX_ITEMS)
+
+
+class LayoutBody(BaseModel):
+    groups: list[LayoutGroup] = list_field(60)
+    ungrouped: list[str] = list_field(MAX_ITEMS)
+
+
+class FormulaCheckBody(BaseModel):
+    formula: str = Field(max_length=formula_mod.MAX_LEN + 50)
+    universe: Optional[str] = Field(default=None, max_length=40)
+
+
+class SortBody(BaseModel):
+    field: str = Field(default="market_cap", max_length=40)
+    direction: str = Field(default="desc", max_length=4)
+
+
+class FormulaRunBody(BaseModel):
+    universe: str = Field(max_length=40)
+    formula: str = Field(max_length=formula_mod.MAX_LEN + 50)
+    sort: Optional[SortBody] = None
+    limit: int = formula_mod.DEFAULT_LIMIT
+    exclude: Optional[list[str]] = opt_list_field(10)
+    list_id: Optional[int] = None
+    save: bool = True
+
+
+# ------------------------------------------------------------ 认股票 ----
+
+def lookup(texts: list[str]) -> list[dict]:
+    """代码或名称 -> 股票（名称要搜索，要联网）。名字取行情里的。"""
+    out = []
+    for t in texts:
+        try:
+            sym = ds.resolve(t[:40])
+            out.append({"input": t, "symbol": sym.canonical, "market": sym.market, "kind": sym.kind})
+        except (SymbolError, DataError) as exc:
+            out.append({"input": t, "error": str(exc)})
+    found = [o for o in out if o.get("symbol")]
+    if found:
+        quotes = {q["symbol"]: q for q in ds.get_quotes([o["symbol"] for o in found])}
+        for o in found:
+            q = quotes.get(o["symbol"]) or {}
+            if q.get("error") or not q.get("name"):
+                o["error"] = "没有查到这只股票的行情，代码可能不对"
+            else:
+                o["name"] = q["name"]
+    return out
+
+
+# ------------------------------------------------------------ 加密货币 ----
+
+_crypto_cache: dict = {}
+
+
+def crypto_overview(limit: int = 50) -> dict:
+    hit = _crypto_cache.get("tickers")
+    if not hit or hit[0] < time.time():
+        hit = (time.time() + CRYPTO_TTL, crypto_src.tickers(), time.time())
+        _crypto_cache["tickers"] = hit
+    rows = hit[1]
+    majors = [r for base in crypto_src.MAJORS for r in rows if r["base"] == base]
+    return {"items": rows[:limit], "majors": majors, "total": len(rows),
+            "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(hit[2])),
+            "source": "币安（data-api.binance.vision，公开行情，不要密钥）",
+            "notes": ["只列对 USDT 的交易对，按最近 24 小时成交额从大到小；稳定币之间的交易对和杠杆代币不算。",
+                      "价格是 USDT，不是美元；涨跌是最近 24 小时的（加密货币不休市，没有「昨收」）。",
+                      "这个软件只看行情，不连交易所账户，也没有任何下单功能。"]}
+
+
+def crypto_klines(symbol: str, interval: str, limit: int) -> dict:
+    rows = crypto_src.klines(symbol, interval, limit)
+    return {"symbol": crypto_src.check_symbol(symbol), "interval": interval,
+            "columns": ["open_time", "open", "high", "low", "close", "volume", "close_time", "quote_volume"],
+            "bars": rows, "last_closed": bool(rows) and rows[-1][6] < time.time() * 1000,
+            "notes": ["时刻是 UTC 的毫秒数；最后一根还没走完时 last_closed 为 false。"]}
+
+
+# ------------------------------------------------------------ 分钟 K 线 ----
+
+def minute_bars_json(symbol: str, period: int, count: int | None, final_only: bool) -> dict:
+    mb = ds.get_minute_bars(symbol, period, count, final_only)
+    df = mb.df
+    bars = [[s.strftime("%Y-%m-%d %H:%M"), e.strftime("%Y-%m-%d %H:%M"), int(ts), round(o, 4), round(h, 4),
+             round(l, 4), round(c, 4), int(v)]
+            for s, e, ts, o, h, l, c, v in zip(df["start"], df["end"], df["ts"], df["open"], df["high"], df["low"],
+                                              df["close"], df["volume"])]
+    return {"symbol": mb.symbol.canonical, "market": mb.symbol.market, "period": mb.period, "source": mb.source,
+            "approx": mb.approx, "last_final": mb.last_final, "dropped": mb.dropped, "note": mb.note,
+            "timezone": str(MARKET_TZ[mb.symbol.market]),
+            "columns": ["start", "end", "ts", "open", "high", "low", "close", "volume"], "bars": bars}
+
+
+# ------------------------------------------------------------ 工具（给助手） ----
+
+def _tools(wl: Watchlists) -> list[dict]:
+    def t_overview(args: dict):
+        board = str(args.get("board") or "cn")
+        out = ov.board(board)
+        if board in ("cn", "us"):
+            try:
+                b = ov.breadth(board.upper())
+                out["breadth"] = {k: b[k] for k in ("universe", "up", "down", "flat", "suspended", "limit_up",
+                                                    "limit_down", "median_change_pct", "buckets", "notes")}
+            except DataError as exc:
+                out["breadth_error"] = str(exc)
+        return out
+
+    def t_movers(args: dict):
+        return ov.movers(str(args.get("market") or "CN"), str(args.get("kind") or "gainers"),
+                         int(args.get("limit") or 10))
+
+    def t_sectors(args: dict):
+        hm = ov.heatmap("CN", str(args.get("kind") or "hy"), "market_cap")
+        items = sorted(hm["items"], key=lambda i: -(i.get("change_pct") or 0))
+        n = max(1, min(int(args.get("limit") or 5), 20))
+        keep = ("name", "change_pct", "up_count", "member_count", "amount", "main_net_inflow")
+        return {"title": hm["title"], "count": len(items), "top": [{k: i.get(k) for k in keep} for i in items[:n]],
+                "bottom": [{k: i.get(k) for k in keep} for i in items[-n:]], "fetched_at": hm["fetched_at"],
+                "notes": hm["notes"]}
+
+    def t_events(args: dict):
+        types = args.get("types") or None
+        markets = args.get("markets") or None
+        return events_mod.by_date(args.get("start"), int(args.get("days") or 7), types, markets,
+                                  int(args.get("min_importance") or 2))
+
+    def t_watch_events(args: dict):
+        list_id = int(args.get("list_id") or 0)
+        return events_mod.by_symbols(wl.symbols(list_id), int(args.get("back_days") or 7),
+                                     int(args.get("ahead_days") or 60))
+
+    return [
+        {"name": "market_overview", "title": "看市场总览",
+         "description": "某个市场此刻的主要指数，A 股和美股另带涨跌家数、涨跌幅分布（美股按标普500 成分股统计）。"
+                        "board：cn（A 股）、hk（港股）、us（美股）、global（全球指数、汇率、商品、加密货币）。只读行情。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {"board": {"type": "string", "enum": ["cn", "hk", "us", "global"]}},
+                          "required": ["board"]},
+         "handler": t_overview},
+        {"name": "market_movers", "title": "看涨跌榜",
+         "description": "某个市场今天的涨幅榜、跌幅榜或成交额榜（A 股、港股用腾讯排行榜；美股在标普500 成分股里排）。"
+                        "这是行情排序，不是推荐，也不预测之后的涨跌。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "market": {"type": "string", "enum": ["CN", "HK", "US"]},
+             "kind": {"type": "string", "enum": ["gainers", "losers", "active"]},
+             "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "required": ["market", "kind"]},
+         "handler": t_movers},
+        {"name": "market_sectors", "title": "看板块涨跌",
+         "description": "A 股各板块今天的涨跌（申万一级行业 hy、二级行业 hy2、概念 gn、地域 dy），给出涨得最多和跌得最多的几个。只读行情。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "kind": {"type": "string", "enum": ["hy", "hy2", "gn", "dy"]},
+             "limit": {"type": "integer", "minimum": 1, "maximum": 20}}},
+         "handler": t_sectors},
+        {"name": "market_events", "title": "查事件日历",
+         "description": "一段日期里的事件：A 股财报预约披露、分红送转、限售解禁（东方财富），美股财报（纳斯达克，预计日期），"
+                        "宏观数据公布（华尔街见闻，importance 1~3）。start 写 YYYY-MM-DD，days 最多 31。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "start": {"type": "string"}, "days": {"type": "integer", "minimum": 1, "maximum": 31},
+             "types": {"type": "array", "items": {"type": "string", "enum": ["earnings", "dividend", "lockup", "macro"]}},
+             "markets": {"type": "array", "items": {"type": "string", "enum": ["CN", "US", "MACRO"]}},
+             "min_importance": {"type": "integer", "minimum": 1, "maximum": 3}}},
+         "handler": t_events},
+        {"name": "market_watchlist_events", "title": "查自选表的事件",
+         "description": "某个自选表（list_id，0 是默认自选）里每只股票最近和接下来的事件：财报、分红送转、限售解禁、已发生的除权除息。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "list_id": {"type": "integer", "minimum": 0}, "back_days": {"type": "integer", "minimum": 0, "maximum": 365},
+             "ahead_days": {"type": "integer", "minimum": 0, "maximum": 365}}},
+         "handler": t_watch_events},
+    ]
+
+
+# ------------------------------------------------------------ 挂路由 ----
+
+def register(deps):
+    db = MarketDB(deps.settings.data_dir / "market.db")
+    wl = Watchlists(db, deps.store, lookup)
+    app = deps.app
+    app.state.market = {"db": db, "watchlists": wl}      # 测试里拿得到；别的模块不要直接用（走 deps.events）
+    health.load(db.get_kv(HEALTH_KEY) or {})
+
+    def save_health(force: bool = False) -> None:
+        if health.take_dirty() or force:
+            db.set_kv(HEALTH_KEY, health.dump())
+
+    deps.scheduler.every(60, save_health, "market.save_source_health")
+
+    # ---------------------------------------------------------- 总览 ----
+    @app.get("/api/market/meta")
+    def meta():
+        return {"boards": [{"id": k, "name": v["name"], "market": v["market"]} for k, v in ov.BOARDS.items()]
+                + [{"id": "global", "name": "全球", "market": None}],
+                "movers": {k: v[2] for k, v in ov.KINDS.items()}, "sector_kinds": tencent.SECTOR_KINDS,
+                "event_types": events_mod.TYPES, "minute_periods": list(ds.MINUTE_PERIODS),
+                "crypto_intervals": list(crypto_src.INTERVALS), "watchlist_max": MAX_ITEMS}
+
+    @app.get("/api/market/board/{board_id}")
+    def board(board_id: str):
+        return guard(ov.board, board_id[:10])
+
+    @app.get("/api/market/breadth")
+    def breadth(market: str = Query("CN", max_length=4)):
+        return guard(ov.breadth, market)
+
+    @app.get("/api/market/movers")
+    def movers(market: str = Query("CN", max_length=4), kind: str = Query("gainers", max_length=10),
+               limit: int = Query(20, ge=1, le=ov.MOVERS_MAX)):
+        return guard(ov.movers, market, kind, limit)
+
+    @app.get("/api/market/heatmap")
+    def heatmap(market: str = Query("CN", max_length=4), kind: str = Query("hy", max_length=6),
+                size: str = Query("market_cap", max_length=12)):
+        return guard(ov.heatmap, market, kind, size)
+
+    @app.get("/api/market/heatmap/members")
+    def heatmap_members(code: str = Query(..., max_length=16)):
+        return guard(ov.sector_members, code)
+
+    # ---------------------------------------------------------- 分钟 K 线 ----
+    @app.get("/api/market/minute-bars")
+    def minute_bars(symbol: str = Query(..., max_length=40), period: int = Query(5),
+                    count: Optional[int] = Query(None, ge=1, le=2000), final_only: bool = False):
+        return guard(minute_bars_json, symbol, period, count, final_only)
+
+    # ---------------------------------------------------------- 事件 ----
+    @app.get("/api/market/events")
+    def events(start: Optional[str] = Query(None, max_length=10), days: int = Query(7, ge=1, le=events_mod.MAX_DAYS),
+               types: Optional[str] = Query(None, max_length=60), markets: Optional[str] = Query(None, max_length=20),
+               importance: int = Query(1, ge=1, le=3)):
+        t = [x for x in (types or "").split(",") if x] or None
+        m = [x for x in (markets or "").split(",") if x] or None
+        return guard(events_mod.by_date, start, days, t, m, importance)
+
+    @app.get("/api/market/events/watchlist")
+    def events_watchlist(list_id: int = Query(0, ge=0), back: int = Query(30, ge=0, le=365),
+                         ahead: int = Query(90, ge=0, le=365)):
+        items = guard(wl.symbols, list_id)
+        out = guard(events_mod.by_symbols, items, back, ahead)
+        out["list"] = next((x for x in wl.lists() if x["id"] == list_id), None)
+        return out
+
+    # ---------------------------------------------------------- 自选表 ----
+    @app.get("/api/market/watchlists")
+    def lists():
+        return {"lists": wl.lists(), "max_items": MAX_ITEMS}
+
+    @app.post("/api/market/watchlists")
+    def lists_create(body: NameBody):
+        return guard(wl.create, body.name)
+
+    @app.patch("/api/market/watchlists/{list_id}")
+    def lists_rename(list_id: int, body: NameBody):
+        return guard(wl.rename, list_id, body.name)
+
+    @app.delete("/api/market/watchlists/{list_id}")
+    def lists_delete(list_id: int):
+        guard(wl.delete, list_id)
+        return {"lists": wl.lists()}
+
+    @app.get("/api/market/watchlists/{list_id}")
+    def list_view(list_id: int, quotes: bool = False):
+        view = guard(wl.view, list_id)
+        if quotes:
+            syms = [i["symbol"] for g in view["groups"] for i in g["items"]] + [i["symbol"] for i in view["ungrouped"]]
+            view["quotes"] = {q["symbol"]: q for q in ds.get_quotes(syms)} if syms else {}
+        return view
+
+    @app.post("/api/market/watchlists/{list_id}/items")
+    def list_add(list_id: int, body: ItemsBody):
+        return guard(wl.add, list_id, body.symbols, body.group_id)
+
+    @app.delete("/api/market/watchlists/{list_id}/items/{symbol}")
+    def list_remove(list_id: int, symbol: str):
+        return guard(wl.remove, list_id, symbol[:40])
+
+    @app.post("/api/market/watchlists/{list_id}/groups")
+    def group_add(list_id: int, body: NameBody):
+        return guard(wl.add_group, list_id, body.name)
+
+    @app.patch("/api/market/watchlists/{list_id}/groups/{group_id}")
+    def group_update(list_id: int, group_id: int, body: GroupPatch):
+        return guard(wl.update_group, list_id, group_id, body.name, body.collapsed)
+
+    @app.delete("/api/market/watchlists/{list_id}/groups/{group_id}")
+    def group_delete(list_id: int, group_id: int):
+        return guard(wl.delete_group, list_id, group_id)
+
+    @app.put("/api/market/watchlists/{list_id}/layout")
+    def list_layout(list_id: int, body: LayoutBody):
+        return guard(wl.set_layout, list_id, [{"id": g.id, "symbols": g.symbols} for g in body.groups], body.ungrouped)
+
+    # ---------------------------------------------------------- 公式选股 ----
+    @app.get("/api/market/formula/meta")
+    def formula_meta():
+        return formula_mod.meta()
+
+    @app.post("/api/market/formula/check")
+    def formula_check(body: FormulaCheckBody):
+        return formula_mod.check(body.formula, body.universe)
+
+    @app.post("/api/market/formula/run")
+    def formula_run(body: FormulaRunBody):
+        watch, info = None, None
+        if body.universe == "watchlist":
+            list_id = body.list_id or 0
+            watch = guard(wl.symbols, list_id)
+            info = next((x for x in wl.lists() if x["id"] == list_id), None)
+        sort = {"field": body.sort.field, "direction": body.sort.direction} if body.sort else None
+        try:
+            result = formula_mod.run(body.universe, body.formula, sort, body.limit, body.exclude, watch, info)
+        except formula_mod.FormulaError as exc:        # 带上出错的位置，页面据此标出来（应用的错误格式是 {"error": …}）
+            return JSONResponse({"error": str(exc), "pos": exc.pos}, status_code=400)
+        if body.save:
+            key = formula_mod.run_key(result)
+            db.save_run(key, result["title"], result)
+            result["record_key"] = key
+        return result
+
+    @app.get("/api/market/formula/runs")
+    def formula_runs(limit: int = Query(50, ge=1, le=200)):
+        return {"runs": db.list_runs(limit)}
+
+    @app.get("/api/market/formula/runs/{key}")
+    def formula_run_view(key: str):
+        res = db.get_run(key[:60])
+        if res is None:
+            raise HTTPException(404, "没有这条记录")
+        return res
+
+    # ---------------------------------------------------------- 加密货币 ----
+    @app.get("/api/market/crypto")
+    def crypto(limit: int = Query(50, ge=1, le=300)):
+        return guard(crypto_overview, limit)
+
+    @app.get("/api/market/crypto/klines")
+    def crypto_k(symbol: str = Query("BTCUSDT", max_length=20), interval: str = Query("1d", max_length=4),
+                 limit: int = Query(300, ge=1, le=1000)):
+        return guard(crypto_klines, symbol, interval, limit)
+
+    # ---------------------------------------------------------- 数据源 ----
+    @app.get("/api/market/sources")
+    def sources():
+        return sources_mod.overview()
+
+    @app.post("/api/market/sources/{source_id}/test")
+    def sources_test(source_id: str):
+        return guard(sources_mod.test, source_id[:40])
+
+    def close() -> None:
+        try:
+            save_health(force=True)
+        finally:
+            db.close()
+
+    return {"features": ["market"], "tools": _tools(wl), "close": close}

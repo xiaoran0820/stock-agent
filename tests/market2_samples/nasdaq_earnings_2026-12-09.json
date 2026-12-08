@@ -1,0 +1,113 @@
+{
+ "data": {
+  "asOf": "Wed, Dec 9, 2026",
+  "headers": {
+   "time": "Time",
+   "symbol": "Symbol",
+   "name": "Company Name",
+   "marketCap": "Market Cap",
+   "fiscalQuarterEnding": "Fiscal Quarter Ending",
+   "epsForecast": "Consensus EPS* Forecast",
+   "noOfEsts": "# of Ests",
+   "lastYearRptDt": "Last Year's Report Date",
+   "lastYearEPS": "Last year's EPS*"
+  },
+  "rows": [
+   {
+    "lastYearRptDt": "12/11/2025",
+    "lastYearEPS": "$1.61",
+    "time": "time-after-hours",
+    "symbol": "AVGO",
+    "name": "Broadcom Inc.",
+    "marketCap": "$1,514,099,970,000",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$3.45",
+    "noOfEsts": "11"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "$4.55",
+    "time": "time-after-hours",
+    "symbol": "ADBE",
+    "name": "Adobe Inc.",
+    "marketCap": "$85,079,122,000",
+    "fiscalQuarterEnding": "Nov/2026",
+    "epsForecast": "$5.11",
+    "noOfEsts": "12"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "$0.14",
+    "time": "time-pre-market",
+    "symbol": "CHWY",
+    "name": "Chewy, Inc.",
+    "marketCap": "$8,122,949,600",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$0.19",
+    "noOfEsts": "9"
+   },
+   {
+    "lastYearRptDt": "12/09/2025",
+    "lastYearEPS": "$0.77",
+    "time": "time-pre-market",
+    "symbol": "CPB",
+    "name": "The Campbell's Company",
+    "marketCap": "$6,975,709,700",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$0.44",
+    "noOfEsts": "8"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "($5.20)",
+    "time": "time-after-hours",
+    "symbol": "MTN",
+    "name": "Vail Resorts, Inc.",
+    "marketCap": "$4,795,081,200",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "($5.42)",
+    "noOfEsts": "5"
+   },
+   {
+    "lastYearRptDt": "N/A",
+    "lastYearEPS": "$0.45",
+    "time": "time-not-supplied",
+    "symbol": "KEN",
+    "name": "Kenon Holdings Ltd.",
+    "marketCap": "$3,369,328,900",
+    "fiscalQuarterEnding": "Sep/2026",
+    "epsForecast": "",
+    "noOfEsts": "5"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "$0.60",
+    "time": "time-pre-market",
+    "symbol": "PLAB",
+    "name": "Photronics, Inc.",
+    "marketCap": "$1,553,395,460",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$0.47",
+    "noOfEsts": "1"
+   },
+   {
+    "lastYearRptDt": "12/10/2025",
+    "lastYearEPS": "$0.24",
+    "time": "time-not-supplied",
+    "symbol": "VRSA",
+    "name": "Versa Bancorp",
+    "marketCap": "$1,311,035,780",
+    "fiscalQuarterEnding": "Oct/2026",
+    "epsForecast": "$0.35",
+    "noOfEsts": "2"
+   }
+  ]
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ },
+ "_comment": "rows 裁成 8 行"
+}

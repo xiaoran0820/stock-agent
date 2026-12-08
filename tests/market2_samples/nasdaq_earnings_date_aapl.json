@@ -1,0 +1,18 @@
+{
+ "data": {
+  "reportText": "Our vendor, Zacks Investment Research, hasn't provided us with the upcoming earnings report date.",
+  "heading": "AAPL Earnings Date",
+  "announcement": "Earnings announcement* for AAPL: ",
+  "eQRResposeModel": {
+   "text": null,
+   "boldText": null,
+   "dataLinkUrl": null
+  }
+ },
+ "message": null,
+ "status": {
+  "rCode": 200,
+  "bCodeMessage": null,
+  "developerMessage": null
+ }
+}

@@ -270,6 +270,11 @@ _SESSIONS = {
 }
 
 
+def trading_sessions(market: str) -> list[tuple[dtime, dtime]]:
+    """当地时间的连续交易时段（不含集合竞价、盘后交易）。2026-12-08 起分钟 K 线用。"""
+    return list(_SESSIONS[market])
+
+
 def market_status(market: str, now: datetime | None = None) -> dict:
     """按当地时间粗略判断交易状态（不识别节假日，以行情时间戳为准）。"""
     tz = MARKET_TZ[market]

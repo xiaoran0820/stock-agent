@@ -545,3 +545,153 @@ def get_index_members(board: str, min_total: int = 1) -> Members:
         members = Members(symbols, missing)
         _cache.set(key, members, MEMBERS_TTL if not missing else 600)
         return members
+
+
+# ------------------------------------------------------------ 分钟 K 线 ----
+# 2026-12-08 起（终端版：图表、价格行为要用）。三个市场的来源不一样（2026-12-08 实测，细节在 docs/tx-market-notes.md）：
+# - A 股（含指数、ETF）：腾讯 kline/mkline，真实的分钟 K 线，一次最多 320 根；
+# - 港股：腾讯的分钟 K 线接口不给港股，用五日分时（每分钟一个点：价格、累计量）按时段合成，开高低是由每分钟的价算的，
+#   比真实的分钟 K 线窄一点（approx=True），只有最近 5 个交易日；
+# - 美股：新浪 US_MinKService，真实的分钟 K 线，最近约 1000 根；不含指数。
+# 时刻一律是这根 K 线的结束时刻、当地时间（A 股、港股北京时间，美股纽约时间），和三家来源的写法一样。
+
+MINUTE_PERIODS = (1, 5, 15, 30, 60)
+MINUTE_GRACE = 120               # 一根分钟 K 线结束后再等多久算定下来（秒）；当天最后一根等到 DAY_BAR_FINAL
+
+
+@dataclass
+class MinuteBars:
+    """分钟 K 线。df 的列：start、end（这根 K 线的起止时刻，当地时间，不带时区）、ts（end 的 unix 秒）、
+    open、high、low、close、volume（股）。旧的在前。不复权。"""
+    symbol: Symbol
+    period: int                  # 分钟
+    df: pd.DataFrame
+    source: str                  # tencent_mkline / tencent_5day / sina_us_mink
+    approx: bool                 # 港股由分时合成：开高低是近似的
+    last_final: bool             # 最后一根是不是已经走完、定下来了
+    dropped: int                 # final_only=True 时去掉的还没定下来的根数
+    note: str
+    fetched_at: float = 0.0
+
+
+def _session_of(market: str, t) -> tuple | None:
+    """当地时刻 t（time）落在哪个连续交易时段 (开始, 结束]；开盘那一刻算进第一段。"""
+    from ..markets import trading_sessions
+    for a, b in trading_sessions(market):
+        if a <= t <= b:
+            return a, b
+    return None
+
+
+def _bucket(market: str, end: datetime, period: int) -> tuple[datetime, datetime] | None:
+    """按时段网格算一根 K 线的 (开始, 结束)：从时段开始每 period 分钟一格，最后一格截到时段结束。"""
+    sess = _session_of(market, end.time())
+    if sess is None:
+        return None
+    a, b = sess
+    start_dt = end.replace(hour=a.hour, minute=a.minute, second=0, microsecond=0)
+    close_dt = end.replace(hour=b.hour, minute=b.minute, second=0, microsecond=0)
+    minutes = max(1, int((end - start_dt).total_seconds() // 60))
+    k = -(-minutes // period)
+    bucket_end = min(start_dt + timedelta(minutes=k * period), close_dt)
+    bucket_start = start_dt + timedelta(minutes=(k - 1) * period)
+    return bucket_start, bucket_end
+
+
+def _hk_bars_from_points(days: list[dict], period: int) -> list[list]:
+    """港股五日分时 -> 分钟 K 线 [[结束时刻, 开, 高, 低, 收, 量]]。量由累计量相减得到。"""
+    out: dict[datetime, list] = {}
+    for day in days:
+        base = datetime.strptime(day["date"], "%Y-%m-%d")
+        prev_cum = 0.0
+        for hhmm, price, cum_vol, _ in day["points"]:
+            if not price or price <= 0:
+                continue
+            t = base.replace(hour=int(hhmm[:2]), minute=int(hhmm[2:]))
+            vol = max(0.0, (cum_vol or 0.0) - prev_cum)
+            prev_cum = max(prev_cum, cum_vol or 0.0)
+            b = _bucket("HK", t, period)
+            if b is None:
+                continue
+            bar = out.get(b[1])
+            if bar is None:
+                out[b[1]] = [b[1], price, price, price, price, vol]
+            else:
+                bar[2], bar[3], bar[4] = max(bar[2], price), min(bar[3], price), price
+                bar[5] += vol
+    return [out[k] for k in sorted(out)]
+
+
+def _minute_ttl(market: str) -> float:
+    if prices_moving(market):
+        return 20.0
+    wait = seconds_to_next_session(market)
+    return 1800.0 if wait is None else max(20.0, min(1800.0, wait))
+
+
+def _bar_final(market: str, end: datetime, now_local: datetime) -> bool:
+    """这根 K 线定下来了没有：结束后再过 MINUTE_GRACE；当天最后一段的收盘那根要等到 DAY_BAR_FINAL。"""
+    from ..markets import DAY_BAR_FINAL, trading_sessions
+    if end.date() < now_local.date():
+        return True
+    if end.date() > now_local.date():
+        return False
+    last_close = trading_sessions(market)[-1][1]
+    if end.time() >= last_close:
+        return now_local.time() >= DAY_BAR_FINAL[market]
+    return (now_local - end).total_seconds() >= MINUTE_GRACE
+
+
+def _load_minute(sym: Symbol, period: int) -> tuple[list[list], str, bool, str]:
+    """取一份分钟 K 线：([[结束时刻(datetime, 当地), 开, 高, 低, 收, 量]], 来源, 是否近似, 说明)。"""
+    if sym.market == "CN":
+        got = tencent.minute_kline(sym, period)
+        rows = [[datetime.strptime(r[0], "%Y%m%d%H%M"), *r[1:]] for r in got["rows"]]
+        return rows, "tencent_mkline", False, "腾讯的分钟 K 线（不复权），最近 320 根以内"
+    if sym.market == "HK":
+        if period == 1:
+            raise DataError("港股没有 1 分钟 K 线（由分时合成，最小 5 分钟）")
+        rows = _hk_bars_from_points(tencent.five_day_minutes(sym), period)
+        return rows, "tencent_5day", True, "港股由最近 5 个交易日的分时合成：开高低按每分钟的价算，比真实的分钟 K 线窄一点"
+    from . import sina
+    if period == 1:
+        raise DataError("美股没有 1 分钟 K 线（新浪只给 5、15、30、60 分钟）")
+    got = sina.us_minute_kline(sym, period)
+    rows = [[datetime.strptime(r[0], "%Y-%m-%d %H:%M:%S"), *r[1:]] for r in got]
+    return rows, "sina_us_mink", False, "新浪的美股分钟 K 线（不复权），纽约时间"
+
+
+def get_minute_bars(symbol: str | Symbol, period: int, count: int | None = None,
+                    final_only: bool = False, now: datetime | None = None) -> MinuteBars:
+    """分钟 K 线：period 取 1（只有 A 股）、5、15、30、60。count 只要最近几根；final_only=True 去掉还没走完的。"""
+    sym = resolve(symbol)
+    if period not in MINUTE_PERIODS:
+        raise ValueError(f"分钟 K 线的周期只能是 {'、'.join(map(str, MINUTE_PERIODS))}")
+    key = ("mbars", sym.canonical, period)
+    with _cache.lock(key):
+        hit = _cache.get(key)
+        if hit is None:
+            hit = (*_load_minute(sym, period), time.time())
+            _cache.set(key, hit, _minute_ttl(sym.market))
+    rows, source, approx, note, fetched_at = hit
+    tz = MARKET_TZ[sym.market]
+    now_local = (now or datetime.now(tz)).astimezone(tz).replace(tzinfo=None)
+    table = []
+    for end, o, h, l, c, v in rows:
+        b = _bucket(sym.market, end, period)
+        start = b[0] if b else end - timedelta(minutes=period)
+        table.append((start, end, int(end.replace(tzinfo=tz).timestamp()), o, h, l, c, v))
+    df = pd.DataFrame(table, columns=["start", "end", "ts", "open", "high", "low", "close", "volume"])
+    last_final = bool(len(df)) and _bar_final(sym.market, df["end"].iloc[-1].to_pydatetime(), now_local)
+    dropped = 0
+    if final_only:
+        while len(df) and not _bar_final(sym.market, df["end"].iloc[-1].to_pydatetime(), now_local):
+            df = df.iloc[:-1]
+            dropped += 1
+        last_final = True
+    if count is not None and count > 0:
+        df = df.iloc[-int(count):]
+    return MinuteBars(sym, period, df.reset_index(drop=True), source, approx, last_final, dropped, note, fetched_at)
+
+
+__all__ += ["MinuteBars", "get_minute_bars", "MINUTE_PERIODS"]
