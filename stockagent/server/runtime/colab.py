@@ -656,7 +656,7 @@ class Colab:
 
     def on_import(self, kind: str, handler) -> None:
         """登记导回时的处理函数：handler(Imported) -> dict（给页面看的一两句，如 {"run_id": …, "text": …}）。
-        抛 RuntimeProblem 表示不收（文件会删掉，页面显示原因）。Imported.files 里的路径只在调用期间有效（之后挪到
+        抛 RuntimeProblem 表示不收（文件会删掉，页面显示原因）。没有登记的种类（笔记本除外）导回时拒收。Imported.files 里的路径只在调用期间有效（之后挪到
         <任务目录>/result/ 下），要留的在处理函数里读完或者复制走。"""
         self._handlers[kind] = handler
 
@@ -731,6 +731,10 @@ class Colab:
             result_sha = helper.sha256(raw)
             if again and again.get("result_sha") == result_sha:
                 return dict(self._import_view(record, again), again=True)
+            if record["kind"] != "notebook" and record["kind"] not in self._handlers:
+                # 不"先存着"：存下的结果交不到模块手里，同一个压缩包再导又只回 again（tx-quant 2026-12-09 指出）
+                raise RuntimeProblem(f"导出这个任务的模块现在没有起来（「{record['kind']}」这类任务没有登记接收的一方），"
+                                     "先不收。压缩包留着，那个模块好了以后再导回。")
 
             folder = self.root / job_id
             tmp = folder / f".result-{secrets.token_hex(4)}"
@@ -777,9 +781,7 @@ class Colab:
             return {"folder": where,
                     "text": (f"导回了 {len(imported.files)} 个文件，在笔记本的工作目录里的 {where}/ 下面"
                              if imported.files else "导回了，没有新文件")}
-        handler = self._handlers.get(record["kind"])
-        if handler is None:
-            return {"text": f"导回了 {len(imported.files)} 个文件（还没有模块认领「{record['kind']}」这类任务，先存着）"}
+        handler = self._handlers[record["kind"]]      # import_result 已经查过有人认领
         try:
             out = handler(imported)
         except RuntimeProblem:

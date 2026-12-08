@@ -284,6 +284,9 @@ def register(deps):
         kernels.close()
         service.close()
 
+    # 先注册的模块（研究模块）拿不到 app.state.runtime，靠这个事件登记导回的处理函数（Colab.on_import）。
+    # 只在这里发一次：订阅的一方要在自己的 register 里先订阅（docs/tx-runtime-notes.md 9.1）。
+    deps.events.publish("runtime.colab", {"colab": colab})
     return {"features": ["runtime"], "tools": _tools(service, notebooks, kernels), "close": close}
 
 

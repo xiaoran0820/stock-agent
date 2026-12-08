@@ -160,6 +160,7 @@ def test_a_rerun_after_a_break_picks_up_the_saved_progress(tmp_path):
     assert "数据都在，核对过了" in second["stdout"]
     record = json.loads(zipfile.ZipFile(second["downloads"][0]).read("kanpan_result.json"))
     assert record["progress"] == {"computed": 2, "reused": 2, "drive": False}
+    col.on_import("toy", lambda imp: {"text": "收到"})
     assert col.import_result(Path(second["downloads"][0]).read_bytes())["again"] is False
 
 
@@ -206,6 +207,7 @@ def _genuine(tmp_path) -> tuple[Colab, str, bytes]:
     nb_path, data_zip = exported(col, job_id)
     out = run_harness(tmp_path, nb_path, uploads=[data_zip])
     assert out["ok"], out["stderr"]
+    col.on_import("toy", lambda imp: {"text": "收到"})
     return col, job_id, Path(out["downloads"][0]).read_bytes()
 
 
@@ -253,6 +255,19 @@ def test_import_refuses_anything_that_does_not_check_out(tmp_path):
     assert not list((col.root / job_id).glob(".result-*"))
     assert not (tmp_path / "data" / "runtime" / "evil.txt").exists()
     assert col.import_result(good)["again"] is False              # 真的那份照样收
+
+
+def test_a_kind_nobody_claims_is_refused_and_can_come_back_later(tmp_path):
+    col, job_id, good = _genuine(tmp_path)
+    col._handlers.clear()                                       # 像研究模块没起来
+    with pytest.raises(RuntimeProblem, match="导出这个任务的模块现在没有起来.*「toy」.*压缩包留着"):
+        col.import_result(good)
+    assert not (col.root / job_id / "result").exists() and col.get(job_id)["imported"] is None
+    got = []
+    col.on_import("toy", lambda imp: got.append(imp.job_id) or {"text": "记成了一次运行"})
+    first = col.import_result(good)                             # 模块好了以后同一个压缩包照样交得到
+    assert first["again"] is False and first["text"] == "记成了一次运行" and got == [job_id]
+    assert col.import_result(good)["again"] is True and got == [job_id]
 
 
 def test_a_handler_can_refuse_and_nothing_is_kept(tmp_path):
@@ -489,3 +504,25 @@ def test_the_page_routes_export_download_and_import(client, tmp_path):
     assert client.get(f"/api/runtime/colab/{job_id}/files/..%2Fexport.json").status_code == 404
     assert client.delete(f"/api/runtime/colab/{job_id}").json() == {"ok": True}
     assert client.get("/api/runtime/colab").json()["exports"] == []
+
+
+def test_runtime_publishes_its_colab_for_modules_registered_earlier(tmp_path, monkeypatch):
+    # 研究模块比运行环境先注册，拿不到 app.state.runtime；它先订阅 runtime.colab，运行环境建好以后发一次
+    from stockagent.server import registry
+
+    seen = []
+    original = registry.EventBus.publish
+
+    def spy(self, topic, payload=None):
+        seen.append((topic, payload))
+        return original(self, topic, payload)
+
+    monkeypatch.setattr(registry.EventBus, "publish", spy)
+    monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path / "no-anthropic-profile"))
+    settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+                        environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=True)
+    app = create_app(settings)
+    got = [p for t, p in seen if t == "runtime.colab"]
+    assert len(got) == 1 and got[0]["colab"] is app.state.runtime.colab
+    app.state.runtime.kernels.close()
+    app.state.runtime.close()

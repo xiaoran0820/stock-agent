@@ -319,6 +319,11 @@ exp = rt.colab.export_job(Job(
 rt.colab.on_import("rl_tune", handler)    # handler(Imported) -> {"text": "记成了一次运行", ...}；抛 RuntimeProblem 就是不收
 ```
 
+- 比运行环境先注册的模块（研究模块）在 register 里拿不到 `app.state.runtime`：先 `deps.events.subscribe("runtime.colab", fn)`，
+  运行环境在自己的 register 末尾发一次 `runtime.colab`（payload `{"colab": Colab}`），在 `fn` 里调 `on_import`。
+  没有登记处理函数的种类（笔记本除外）**导回时拒收**，什么也不留，说"导出这个任务的模块现在没有起来……压缩包留着"：
+  以前是"先存着"，但存下的交不到模块手里，同一个压缩包再导又只回 `again`（tx-quant 12-09 指出）。
+
 - 入口函数：`entry(params, data_dir: Path, out_dir: Path, progress) -> 能存成 JSON 的结果`。大的数组写成文件放进
   `out_dir`（导回时原样带回）。**长任务分段**：`progress.step(键, 函数, 参数…)` 第一次算完存下来，重跑时直接读
   （键是能存成 JSON 的东西，如 `["fold", 3]`）；也有 `progress.put / get / has`。进度默认在 `/content` 下（同一个运行时里
