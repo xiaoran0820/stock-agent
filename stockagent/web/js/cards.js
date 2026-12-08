@@ -106,7 +106,7 @@ export function klinePanel(symbol, { compact = false, period = "day" } = {}) {
       info.changePct === null ? null : h("span", {}, "涨跌", h("b", { class: dir }, fmtPct(info.changePct))),
       h("span", {}, "量", h("b", {}, fmtBig(info.volume))));
     fill(legend, ...MA_SPEC.map((m) => h("span", {},
-      h("i", { class: m.dash ? "dash" : "", style: { borderTopColor: m.dash ? "var(--n2)" : (m.n === 5 ? "var(--s1)" : "var(--n1)") } }),
+      h("i", { class: m.dash ? "dash" : "", style: { borderTopColor: m.dash ? "var(--text-3)" : (m.n === 5 ? "var(--series-1)" : "var(--text-2)") } }),
       m.label, h("b", {}, isNum(info.ma[m.key]) ? p(info.ma[m.key]) : "--"))));
   }
 
@@ -234,9 +234,9 @@ export function backtestView(r, { embedded = false } = {}) {
       metric(term("期末资产"), fmtBig(m.final_equity), "", cur)),
     h("div", { class: "panel chart-panel" },
       h("div", { class: "chart-top" }, h("div", { class: "legend" },
-        h("span", {}, h("i", { style: { borderTopColor: "var(--s1)" } }), "策略"),
-        h("span", {}, h("i", { style: { borderTopColor: "var(--n2)" } }), "买入持有（不计费用）"),
-        h("span", {}, h("i", { style: { borderTopColor: "var(--n1)" } }), "下方：策略回撤"))),
+        h("span", {}, h("i", { style: { borderTopColor: "var(--series-1)" } }), "策略"),
+        h("span", {}, h("i", { style: { borderTopColor: "var(--text-3)" } }), "买入持有（不计费用）"),
+        h("span", {}, h("i", { style: { borderTopColor: "var(--text-2)" } }), "下方：策略回撤"))),
       readout, chartEl),
     embedded ? h("p", { class: "settings-line" }, settingsText) : null,
     embedded && eventsText ? h("p", { class: "settings-line" }, eventsText) : null,
@@ -365,9 +365,9 @@ export function rlView(r) {
   whenVisible(lchart, () => track(lchart, learningChart(lchart, {
     episodes: r.curve.episodes, train: r.curve.train_return_pct, test: r.curve.test_return_pct,
     onReadout: (i) => fill(lreadout, h("span", {}, `第 ${i.episode} 轮`),
-      h("span", { class: "legend" }, h("span", {}, legendKey({ color: "var(--s1)" }), "测试期",
+      h("span", { class: "legend" }, h("span", {}, legendKey({ color: "var(--series-1)" }), "测试期",
         h("b", { class: dirClass(i.test) }, fmtPct(i.test)))),
-      h("span", { class: "legend" }, h("span", {}, legendKey({ color: "var(--n2)", dash: true }), "训练期",
+      h("span", { class: "legend" }, h("span", {}, legendKey({ color: "var(--text-3)", dash: true }), "训练期",
         h("b", { class: dirClass(i.train) }, fmtPct(i.train))))),
   })));
 

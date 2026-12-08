@@ -1,34 +1,40 @@
-// 入口：登录检查、整体布局、页面切换。
-// 手机：底部标签栏，一屏一个页面，设置在各页吸顶条的右端；宽屏：左侧带编号的导航 + 内容区 + 右侧常驻的助手对话。
+// 入口：登录检查、外壳、页面切换、命令面板。
+// 外壳照 TalyxTerminal 的工作台（Apache-2.0；取了哪些值见 app.css 开头和 docs/terminal-ui-notes.md）：
+//   顶栏 48：标志、模块导航（玻璃胶囊）、搜索 / 命令入口（Ctrl/⌘+K）、助手开关、设置
+//   下面：左边是内容区，右边是助手面板。助手怎么放，看窗口宽度（shell 的 data-assist-mode）：
+//     ≥ 1100     dock    右侧常驻、和内容并排；宽度可拖（320~720，内容区至少留 600），开关和宽度记在本机
+//     900~1099   drawer  从右边盖在内容上的抽屉，点外面或按 Esc 收起；每次打开页面时是收着的
+//     < 900      page    手机和窄窗口：顶栏只留标志、搜索、设置，底部是标签栏，助手是单独一页（#/chat）
+// 页面从 registry.js 的模块登记表来；设置、新功能、窄屏的助手页是外壳自己的。
 
 import { api } from "./api.js";
 import { sweepCharts } from "./cards.js";
 import { Guide } from "./guide.js";
-import { brandMark, enter, fill, h, icon, readPref, reducedMotion, writePref } from "./ui.js";
+import { Palette } from "./palette.js";
+import { createView, loadBackends, MODULES, moduleState } from "./registry.js";
+import { brandMark, enter, errorBox, fill, h, icon, loading, openMenu, readPref, reducedMotion, slideMark, writePref } from "./ui.js";
 import { EDITION } from "./whatsnew.js";
-import { BacktestView } from "./views/backtest.js";
 import { ChatView } from "./views/chat.js";
-import { MarketView } from "./views/market.js";
-import { NewsView } from "./views/news.js";
-import { ScreenView } from "./views/screen.js";
 import { SettingsView } from "./views/settings.js";
 import { WhatsNewView } from "./views/whatsnew.js";
 
 const root = document.getElementById("app");
-// 导航：[页面, 名称, 图标, 需要后端有的功能]。顺序就是编号（01 行情、02 选股……），没有的功能不显示，后面的往前补。
-// 窄屏的底部导航最多 5 项（指南「Tab bars」），设置挪到各页吸顶条的右端；宽屏时助手常驻右侧，不在导航里
-const TABS = [["market", "行情", "market"], ["screen", "选股", "screen", "screen"], ["backtest", "回测", "backtest"],
-              ["news", "快讯", "news"], ["chat", "助手", "chat"]];
-const wide = window.matchMedia("(min-width: 1360px)");     // 与样式表里常驻对话的断点一致
-const SEEN_KEY = "sa-whatsnew";                            // 看过的那一期新功能
+const SEEN_KEY = "sa-whatsnew";            // 看过的那一期新功能
+const ASSIST_KEY = "sa-assist";            // 宽屏时助手面板开着还是收着："open" / "closed"
+const ASSIST_W_KEY = "sa-assist-w";        // 助手面板的宽度
+const ASSIST_W = { def: 392, min: 320, max: 720, keep: 600, step: 16 };   // 默认 392 = Talyx 的 --tx-sheet-w；内容区至少留 600
+const dockQuery = window.matchMedia("(min-width: 1100px)");
+const pageQuery = window.matchMedia("(max-width: 899px)");
+const SYSTEM_PAGES = new Set(["settings", "whatsnew", "chat"]);
 
 const app = {
   status: null,
-  features: new Set(),        // /api/status 的 features：后端已经有的功能（选股 screen、策略信号 signals），没有就当空
+  features: new Set(),        // /api/status 的 features：后端已经有的功能，没有就当空
+  backends: null,             // /api/modules：后端各模块起没起来（iPhone 版、旧版没有这个接口时是 null）
   guide: null,
   go(hash) { location.hash = hash; },
   has(feature) { return app.features.has(feature); },
-  /** 新功能页看过了：导航上的小点消失。存不了（隐私模式）时这次打开期间也不再显示。 */
+  /** 新功能页看过了：齿轮上的小点消失。存不了（隐私模式）时这次打开期间也不再显示。 */
   seeWhatsNew() {
     seenNow = true;
     writePref(SEEN_KEY, EDITION.id);
@@ -45,15 +51,39 @@ const app = {
     const cs = getComputedStyle(stage);
     return stage.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   },
-  /** AI 接口在设置页里接上或断开了：更新状态，并让助手页跟着变（不用刷新页面）。 */
+  /** AI 接口在设置页里接上或断开了：更新状态，并让助手跟着变（不用刷新页面）。 */
   setAgent(agent) {
     app.status.agent = agent;
     if (views) views.chat.onAgentChange();
   },
+  /** 带一句话去问助手：放进输入框，由用户确认发送。宽屏打开右侧面板，窄屏去助手页。
+   *  这时内容区里的页面的 context() 会作为上下文带上（输入框上方看得到，可以去掉）。 */
   ask(text) {
+    views.chat.setContext(app.pageContext());
     views.chat.ask(text);
-    if (!wide.matches) location.hash = "#/chat";
+    if (mode === "page") location.hash = "#/chat";
+    else app.openAssist({ focus: true });
   },
+  // ---- 助手面板 ----
+  assistOpen() { return mode === "page" ? currentName === "chat" : assistOpen; },
+  openAssist({ focus = false } = {}) {
+    if (mode === "page") { location.hash = "#/chat"; return; }
+    setAssist(true, focus);
+  },
+  closeAssist() {
+    if (mode === "page") { if (currentName === "chat") location.hash = `#/${lastContent}`; return; }
+    setAssist(false, false);
+  },
+  toggleAssist() { if (app.assistOpen()) app.closeAssist(); else app.openAssist({ focus: true }); },
+  /** 内容区里那一页的上下文（registry.js 里说的 context()）；窄屏在助手页时，取进助手页之前的那一页。 */
+  pageContext() {
+    const v = contentView();
+    try { return v && v.context ? v.context() : null; } catch (e) { return null; }
+  },
+  /** 页面的上下文变了（换了股票、分析完了）：助手输入框上方跟着换。 */
+  contextChanged() { if (views) views.chat.setContext(app.pageContext()); },
+  openPalette(text = "") { if (palette) palette.open(text); },
+  // ---- 各页之间互相带过去 ----
   backtestSymbol(symbol, name, strategy) {
     views.backtest.prefill(symbol, `${name} ${symbol}`, strategy);
     location.hash = "#/backtest";
@@ -85,18 +115,30 @@ const app = {
     const first = views.market.watch.find((w) => w.kind !== "index");
     location.hash = `#/market/${encodeURIComponent(first ? first.symbol : fallback)}/signals`;
   },
+  /** 已经造出来的页面对象（按需加载的模块，没打开过就是 undefined）。 */
+  view(id) { return views ? views[id] : undefined; },
 };
-let views = null;
+
+let views = null;               // id -> 页面对象（内置页一开始就造好；按需加载的模块第一次打开时才有）
+let modules = [];               // 这次显示的模块：[{ ...登记的那一行, state }]
 let shell = null;
 let stage = null;
-let dock = null;
+let assist = null;
+let modnav = null;
+let placeLens = () => {};
+let tabbar = null;
+let palette = null;
 let current = null;
-let currentName = "";
-let numbers = new Map();      // 页面 -> 导航里的编号 "01"
+let currentName = "";            // 导航上标着的那一页（按需加载的模块还在载入时也算它）
+let shownName = "";              // 内容区里真正显示着的那一页（决定换页的过渡、行情页的 fresh）
+let lastContent = "market";     // 最近一次在内容区的页（窄屏进了助手页时，上下文从它取）
+let routeSeq = 0;
 let seenNow = false;
+let mode = "dock";
+let assistOpen = false;
 let updateScrollState = () => {};
 
-/** 根元素上标出新功能看过没有，样式表据此在设置入口上显示小点。 */
+/** 根元素上标出新功能看过没有，样式表据此在齿轮上显示小点。 */
 function markWhatsNew() {
   const seen = seenNow || readPref(SEEN_KEY) === EDITION.id;
   document.documentElement.dataset.whatsnew = seen ? "seen" : "unseen";
@@ -138,41 +180,209 @@ function renderLogin() {
   input.focus();
 }
 
+// ---------------------------------------------------------------- 外壳 ----
 function renderShell() {
   app.features = new Set((app.status && app.status.features) || []);
-  const tabs = TABS.filter(([, , , need]) => !need || app.has(need));
-  numbers = new Map(tabs.map(([name], i) => [name, String(i + 1).padStart(2, "0")]));
   app.guide = new Guide(app);
-  views = { chat: new ChatView(app), market: new MarketView(app), backtest: new BacktestView(app),
-            news: new NewsView(app), settings: new SettingsView(app), whatsnew: new WhatsNewView(app) };
-  if (app.has("screen")) views.screen = new ScreenView(app);
+  views = { chat: new ChatView(app), settings: new SettingsView(app), whatsnew: new WhatsNewView(app) };
+  modules = MODULES.map((m) => ({ ...m, state: moduleState(m, app.features, null) }));
+  for (const m of modules) if (m.view && m.state === "on") views[m.id] = new m.view(app);
   markWhatsNew();
+
   stage = h("main", { class: "stage", id: "stage" });
-  dock = h("aside", { class: "dock", "aria-label": "助手" });
-  // 窄屏：图标 + 名称，图标包在 .nav-ic 里，当前页的图标后面垫着圆角底；宽屏：等宽编号 + 名称（样式见 app.css）
-  const navItem = (name, label, ic, plain) => h("a", { class: `nav-item${plain ? " nav-plain" : ""}`, href: `#/${name}`, dataset: { tab: name } },
-    h("span", { class: "nav-ic" }, icon(ic)),
-    plain ? null : h("span", { class: "nav-num", "aria-hidden": "true" }, numbers.get(name)),
-    h("span", {}, label),
-    plain ? h("i", { class: "dot", "aria-hidden": "true" }) : null);
-  const nav = h("nav", { class: "nav", "aria-label": "主导航" },
-    h("a", { class: "nav-brand", href: "#/market", "aria-label": "看盘助手" }, brandMark("")),
-    ...tabs.map(([name, label, ic]) => navItem(name, label, ic)),
-    h("span", { class: "nav-spacer" }),
-    navItem("settings", "设置", "settings", true));
-  shell = h("div", { class: "shell" }, nav, stage, dock);
+  assist = h("aside", { class: "assist", id: "assist", "aria-label": "助手" });
+  const resizer = h("div", { class: "assist-resizer", role: "separator", tabindex: "0", "aria-orientation": "vertical",
+    "aria-controls": "assist", "aria-label": "助手面板的宽度：左右方向键调整，双击恢复默认" });
+  const scrim = h("div", { class: "assist-scrim", "aria-hidden": "true", onClick: () => app.closeAssist() });
+  modnav = h("nav", { class: "modnav", "aria-label": "模块" });
+  tabbar = h("nav", { class: "tabbar", "aria-label": "主导航" });
+  const assistBtn = h("button", { class: "btn btn-quiet assist-toggle", type: "button", "aria-controls": "assist",
+    "aria-pressed": "false", title: "助手", onClick: () => app.toggleAssist() }, icon("chat"), h("span", {}, "助手"));
+  const cmd = h("button", { class: "cmd-trigger", type: "button", "aria-label": "搜索股票、功能和操作（Ctrl+K）",
+    onClick: () => app.openPalette() },
+    icon("search"), h("span", { class: "cmd-label" }, "搜索股票、功能"),
+    h("kbd", { "aria-hidden": "true" }, /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"));
+  const topbar = h("header", { class: "topbar" },
+    h("a", { class: "brand", href: "#/market", "aria-label": "看盘助手：回到行情" }, brandMark("brand-mark"),
+      h("span", { class: "wordmark", "aria-hidden": "true" }, "看盘助手")),
+    modnav,
+    h("span", { class: "topbar-gap" }),
+    cmd, assistBtn,
+    h("a", { class: "icon-btn gear", href: "#/settings", "aria-label": "设置" }, icon("settings"), h("i", { class: "dot", "aria-hidden": "true" })));
+  shell = h("div", { class: "shell" }, topbar, stage, resizer, assist, scrim, tabbar);
   fill(root, shell);
+  buildNav();
+
+  palette = new Palette({ commands, openStock: (r) => { location.hash = `#/market/${encodeURIComponent(r.symbol)}`; } });
+  watchAssistWidth(resizer);
+  applyMode();
   window.addEventListener("hashchange", route);
-  wide.addEventListener("change", route);
+  dockQuery.addEventListener("change", () => { applyMode(); route(); });
+  pageQuery.addEventListener("change", () => { applyMode(); route(); });
   window.addEventListener("themechange", retheme);
   watchStageWidth();
   watchStageScroll();
   route();
+  refreshBackends();
   if ("serviceWorker" in navigator && (location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname))) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   }
 }
 
+/** 后端各模块起没起来：有起不来的，入口照样显示、标出来（registry.js 的 moduleState）。只在有模块登记了 backend 时去问。 */
+async function refreshBackends() {
+  if (!MODULES.some((m) => m.backend)) return;
+  app.backends = await loadBackends(() => fetch("/api/modules", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status))))));
+  if (!app.backends) return;
+  const before = modules.map((m) => m.state).join();
+  modules = modules.map((m) => ({ ...m, state: moduleState(m, app.features, app.backends) }));
+  if (modules.map((m) => m.state).join() !== before) { buildNav(); markNav(); }
+}
+
+/** 顶栏的模块导航、窄屏的标签栏。不显示（state 为 off）的模块不进来。 */
+function buildNav() {
+  const shown = modules.filter((m) => m.state !== "off");
+  const warn = (m) => (m.state === "broken" ? h("i", { class: "mod-warn", title: "这个模块的后端没起来" }) : null);
+  const inNav = shown.filter((m) => m.nav !== false);
+  const more = h("button", { class: "mod-more", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", hidden: true,
+    onClick: () => openMenu(more, inNav.filter((m) => modnav.querySelector(`a[data-id="${m.id}"]`).hidden).map((m) => ({
+      label: m.label, icon: m.icon, current: m.id === currentName, onClick: () => { location.hash = `#/${m.id}`; } })), "更多模块") },
+    "更多", icon("chevron", { width: "2" }));
+  fill(modnav, ...inNav.map((m) =>
+    h("a", { href: `#/${m.id}`, dataset: { id: m.id } }, m.label, warn(m))), more);
+  placeLens = slideMark(modnav, (el) => el.getAttribute("aria-current") === "page" && !el.hidden);
+  const tabs = shown.filter((m) => m.tab).slice(0, 5);
+  fill(tabbar, ...tabs.map((m) => h("a", { class: "tab-item", href: `#/${m.id}`, dataset: { id: m.id } }, icon(m.icon), h("span", {}, m.label), warn(m))),
+    h("a", { class: "tab-item", href: "#/chat", dataset: { id: "chat" } }, icon("chat"), h("span", {}, "助手")));
+  fitNav();
+}
+
+/** 模块导航放不下时，从后面往前收进「更多」（当前页也可能被收进去，那时「更多」顶着镜片）。
+ *  "放不下"指搜索框被挤得窄于 180（它的字「搜索股票、功能」加图标和快捷键约 160）：顶栏里只有搜索框会缩。 */
+const CMD_MIN = 180;
+function fitNav() {
+  if (!modnav || mode === "page") return;
+  const cmd = shell.querySelector(".cmd-trigger");
+  const links = [...modnav.querySelectorAll("a[data-id]")];
+  const more = modnav.querySelector(".mod-more");
+  links.forEach((a) => { a.hidden = false; });
+  more.hidden = true;
+  const tight = () => cmd.getBoundingClientRect().width < CMD_MIN;
+  if (tight()) {
+    more.hidden = false;
+    for (let i = links.length - 1; i >= 0 && tight(); i -= 1) links[i].hidden = true;
+  }
+  markNav();
+}
+
+function markNav() {
+  if (!modnav) return;
+  let inMore = false;
+  for (const a of modnav.querySelectorAll("a[data-id]")) {
+    const on = a.dataset.id === currentName;
+    if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    if (on && a.hidden) inMore = true;
+  }
+  const more = modnav.querySelector(".mod-more");
+  if (more) { if (inMore) more.setAttribute("aria-current", "page"); else more.removeAttribute("aria-current"); }
+  placeLens();
+  for (const a of tabbar.querySelectorAll(".tab-item")) {
+    if (a.dataset.id === currentName) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  }
+  const btn = shell.querySelector(".assist-toggle");
+  btn.setAttribute("aria-pressed", String(mode !== "page" && assistOpen));
+}
+
+// ------------------------------------------------------------ 助手面板 ----
+/** 按窗口宽度定助手怎么放；从宽变窄、从窄变宽时，助手的节点搬到该去的地方。 */
+function applyMode() {
+  const next = pageQuery.matches ? "page" : dockQuery.matches ? "dock" : "drawer";
+  const prev = mode;
+  mode = next;
+  shell.dataset.assistMode = next;
+  if (next === "dock") assistOpen = readPref(ASSIST_KEY, "open") !== "closed";
+  else if (next === "drawer" && prev !== "drawer") assistOpen = false;       // 抽屉每次都从收着开始
+  syncAssist();
+  requestAnimationFrame(fitNav);
+}
+
+function syncAssist() {
+  const open = mode !== "page" && assistOpen;
+  shell.dataset.assist = open ? "open" : "closed";
+  if (open) {
+    if (views.chat.el.parentNode !== assist) fill(assist, views.chat.el);
+    views.chat.ensureLoaded();
+    views.chat.setContext(app.pageContext());
+  }
+  if (modnav) markNav();
+}
+
+function setAssist(open, focus) {
+  if (mode === "page") return;
+  if (open === assistOpen) { if (open && focus) views.chat.focus(); return; }
+  if (!open && mode === "drawer" && !reducedMotion()) {
+    // 抽屉：先放收起的动画（app.css 的 assist-closing），放完再藏
+    shell.classList.add("assist-closing");
+    setTimeout(() => shell.classList.remove("assist-closing"), 120);
+  }
+  assistOpen = open;
+  if (mode === "dock") writePref(ASSIST_KEY, open ? "open" : "closed");
+  syncAssist();
+  if (open && focus) views.chat.focus();
+  if (!open) {
+    const btn = shell.querySelector(".assist-toggle");
+    if (assist.contains(document.activeElement)) btn.focus({ preventScroll: true });
+  }
+  if (mode === "dock") { sweepCharts(); requestAnimationFrame(fitNav); }
+}
+
+/** 拖宽助手面板：拖分隔线（指针捕获，拖到外面也跟着）、方向键 16 一步、双击恢复 392。只在宽屏（dock）时出现。 */
+function watchAssistWidth(resizer) {
+  const clamp = (w) => Math.round(Math.max(ASSIST_W.min, Math.min(w, ASSIST_W.max, window.innerWidth - ASSIST_W.keep)));
+  const set = (w, save) => {
+    const v = clamp(w);
+    shell.style.setProperty("--assist-w", `${v}px`);
+    resizer.setAttribute("aria-valuenow", String(v));
+    resizer.setAttribute("aria-valuemin", String(ASSIST_W.min));
+    resizer.setAttribute("aria-valuemax", String(clamp(ASSIST_W.max)));
+    if (save) writePref(ASSIST_W_KEY, String(v));
+  };
+  set(Number(readPref(ASSIST_W_KEY)) || ASSIST_W.def, false);
+  let dragging = false;
+  resizer.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    dragging = true;
+    resizer.setPointerCapture(e.pointerId);
+    shell.classList.add("resizing");
+  });
+  resizer.addEventListener("pointermove", (e) => {
+    if (dragging) set(shell.getBoundingClientRect().right - e.clientX, false);
+  });
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    shell.classList.remove("resizing");
+    set(assist.getBoundingClientRect().width, true);
+    sweepCharts();
+    fitNav();
+  };
+  resizer.addEventListener("pointerup", end);
+  resizer.addEventListener("pointercancel", end);
+  resizer.addEventListener("dblclick", () => { set(ASSIST_W.def, true); fitNav(); });
+  resizer.addEventListener("keydown", (e) => {
+    const now = assist.getBoundingClientRect().width;
+    if (e.key === "ArrowLeft") { e.preventDefault(); set(now + ASSIST_W.step, true); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); set(now - ASSIST_W.step, true); }
+    else if (e.key === "Home") { e.preventDefault(); set(ASSIST_W.def, true); }
+    else return;
+    fitNav();
+  });
+  window.addEventListener("resize", () => { set(Number(readPref(ASSIST_W_KEY)) || ASSIST_W.def, false); fitNav(); });
+}
+
+// ---------------------------------------------------------------- 路由 ----
 function parseHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   let arg = null;
@@ -180,47 +390,160 @@ function parseHash() {
   return { name: parts[0], arg };
 }
 
-function route() {
-  if (!shell) return;
-  let { name, arg } = parseHash();
-  const docked = wide.matches;
-  shell.classList.toggle("docked", docked);
-  if (!views[name]) { name = docked ? "market" : (app.status.agent && app.status.agent.ready ? "chat" : "market"); arg = null; }
-  if (name === "chat" && docked) { name = "market"; arg = null; }
+const moduleOf = (name) => modules.find((m) => m.id === name && m.state !== "off");
 
-  // 助手对话：宽屏时常驻右侧，窄屏时作为一个独立页面
-  if (docked) {
-    if (views.chat.el.parentNode !== dock) fill(dock, views.chat.el);
-    views.chat.ensureLoaded();
+/** 内容区现在（窄屏在助手页时：进助手页之前）的那一页。 */
+function contentView() {
+  return views ? views[currentName !== "chat" ? currentName : lastContent] : null;
+}
+
+async function route() {
+  if (!shell) return;
+  const seq = (routeSeq += 1);
+  const prevName = shownName;
+  let { name, arg } = parseHash();
+  if (name === "chat" && mode !== "page") {
+    // 宽屏没有助手页：打开右侧面板，内容区留在原来的页
+    setAssist(true, true);
+    history.replaceState(null, "", `#/${currentName && currentName !== "chat" ? currentName : "market"}`);
+    if (currentName && currentName !== "chat") return;
+    name = "market";
+    arg = null;
   }
-  const view = views[name];
+  const m = moduleOf(name);
+  if (!SYSTEM_PAGES.has(name) && !m) { name = "market"; arg = null; }
+
+  let view = views[name];
+  if (!view && m && m.state === "broken") view = brokenView(m);
+  if (!view && m) {
+    // 按需加载的模块：先在内容区放一个占位，脚本和样式到了再换上（这期间又切走了，就不换）
+    showPending(name, loadingView(m.label));
+    try {
+      view = views[name] || (views[name] = await createView(m, app));
+    } catch (e) {
+      if (seq !== routeSeq) return;
+      showPending(name, failedView(m, e));
+      return;
+    }
+    if (seq !== routeSeq) return;
+  }
+
+  const fresh = prevName !== name;
   if (current && current !== view && current.hide) current.hide();
   stage.dataset.view = name;
   if (name === "chat") {
     if (views.chat.el.parentNode !== stage) fill(stage, views.chat.el);
     views.chat.ensureLoaded();
+    views.chat.setContext(app.pageContext());
     views.chat.toBottom();
   } else {
     if (stage.firstChild !== view.el) fill(stage, view.el);
-    const num = view.el.querySelector(".page-num");
-    if (num) num.textContent = numbers.get(name) || "";
-    view.show(arg, currentName !== name);      // 第二个参数：是不是刚从别的页面切过来（行情页据此决定要不要放列表⇄详情的过渡）
+    view.show(arg, fresh);      // 第二个参数：是不是刚从别的页面切过来（行情页据此决定要不要放列表⇄详情的过渡）
+    lastContent = name;
   }
-  if (currentName !== name) {
+  if (fresh) {
     stage.scrollTop = 0;
     enter(name === "chat" ? views.chat.el : view.el);      // 换页面：新页面淡入、略微上浮
   }
   current = view;
   currentName = name;
+  shownName = name;
   updateScrollState();
-  for (const a of shell.querySelectorAll(".nav-item")) {
-    if (a.dataset.tab === name) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  }
+  markNav();
+  if (name !== "chat") app.contextChanged();
   sweepCharts();
 }
 
-/** 内容区宽度跨过行情页双栏的断点（转动平板、拖动窗口）时，重新安排行情页：变宽了在右侧补上详情。
+function showPending(name, el) {
+  if (current && current.hide) current.hide();
+  current = null;
+  stage.dataset.view = name;
+  fill(stage, el);
+  currentName = name;
+  shownName = "";
+  markNav();
+}
+
+function loadingView(label) {
+  return h("section", { class: "view view-pending" }, h("header", { class: "view-head" },
+    h("div", { class: "head-text" }, h("h1", { class: "page-title" }, label))), loading("正在打开"));
+}
+
+function failedView(m, e) {
+  return h("section", { class: "view view-pending" }, h("header", { class: "view-head" },
+    h("div", { class: "head-text" }, h("h1", { class: "page-title" }, m.label))),
+    errorBox(`这个模块的页面没能载入：${e && e.message ? e.message : e}`, () => { delete views[m.id]; route(); }));
+}
+
+/** 后端那个模块没起来：页面换成一段说明，原因取 /api/modules。 */
+function brokenView(m) {
+  const b = app.backends && app.backends.get(m.backend);
+  const el = h("section", { class: "view view-pending" }, h("header", { class: "view-head" },
+    h("div", { class: "head-text" }, h("h1", { class: "page-title" }, m.label), h("p", { class: "page-status" }, "没能启动"))),
+    h("div", { class: "notice-box" }, `「${m.label}」的后端模块这次没能启动，别的功能不受影响。`,
+      b && b.error ? h("p", { class: "hint", style: { marginTop: "6px" } }, `原因：${b.error}`) : null,
+      h("p", { class: "hint", style: { marginTop: "6px" } }, "重启一次服务试试；还是这样的话，把上面的原因告诉开发者。")));
+  return { el, show() {} };
+}
+
+// ------------------------------------------------------------ 命令面板 ----
+const THEMES = [["dark", "深色"], ["light", "浅色"], ["auto", "跟随系统"]];
+
+function commands() {
+  const out = [];
+  const go = (label, hash, ic, keywords = "", hint = "") => out.push({ group: "去哪儿", label, icon: ic, keywords, hint,
+    run: () => { location.hash = hash; } });
+  for (const m of modules) if (m.state !== "off") go(m.label, `#/${m.id}`, m.icon, m.keywords || "", m.id === currentName ? "当前" : "");
+  go("设置", "#/settings", "settings", "sz settings 外观 主题");
+  go("接入 AI 接口", "#/settings/ai", "plug", "ai api 模型 key 密钥 接入 设置");
+  go("新功能", "#/whatsnew", "spark", "xgn whatsnew 更新");
+  out.push({ group: "去哪儿", label: "从这里开始（上手引导）", icon: "flag", keywords: "guide 引导 上手",
+    run: () => { app.guide.reset(); location.hash = "#/market"; } });
+
+  const act = (label, run, ic, keywords = "", hint = "") => out.push({ group: "操作", label, run, icon: ic, keywords, hint });
+  const open = app.assistOpen();
+  act(open ? "收起助手" : "打开助手", () => app.toggleAssist(), mode === "page" ? "chat" : "panel", "zs assistant chat 对话 ai");
+  act("新对话", () => { views.chat.newConversation(); app.openAssist({ focus: true }); }, "plus", "new chat 对话");
+  act("历史对话", () => { app.openAssist(); views.chat.openList(); }, "history", "history 对话");
+  const themeNow = readPref("sa-theme", "dark");
+  for (const [v, label] of THEMES) {
+    if (v !== themeNow) act(`外观换成${label}`, () => setTheme(v), "theme", "theme 主题 外观 深色 浅色 dark light");
+  }
+  const upNow = readPref("sa-updown", "red-up");
+  act(upNow === "green-up" ? "涨跌颜色换成红涨绿跌" : "涨跌颜色换成绿涨红跌",
+    () => setUpColor(upNow === "green-up" ? "red-up" : "green-up"), "updown", "color 红涨绿跌 绿涨红跌 涨跌颜色");
+  for (const m of modules) {
+    if (m.state !== "on" || !m.actions) continue;
+    try { for (const a of m.actions(app) || []) out.push({ group: "操作", ...a }); } catch (e) { /* 一个模块的操作出错不影响别的 */ }
+  }
+  return out;
+}
+
+/** 换主题、换涨跌颜色：和设置页里的开关是同一件事（整页交叉淡化过去，浏览器支持 View Transitions 才有）。 */
+function applyLook() {
+  const swap = () => { window.__applyTheme(); window.dispatchEvent(new Event("themechange")); };
+  if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
+  else swap();
+}
+function setTheme(v) { writePref("sa-theme", v); applyLook(); }
+function setUpColor(v) { writePref("sa-updown", v); applyLook(); }
+app.setTheme = setTheme;
+app.setUpColor = setUpColor;
+
+// Ctrl / ⌘ + K：在哪儿都能叫出命令面板（输入框里也行），再按一次收起
+window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K")) {
+    if (!palette) return;
+    e.preventDefault();
+    palette.toggle();
+  } else if (e.key === "Escape" && mode === "drawer" && assistOpen && !palette?.isOpen && !document.querySelector(".overlay, .menu, .term-pop")) {
+    e.preventDefault();
+    app.closeAssist();
+  }
+});
+
+// ---------------------------------------------------------------- 宽度 ----
+/** 内容区宽度跨过行情页双栏的断点（转动平板、拖动窗口、拖宽助手面板）时，重新安排行情页：变宽了在右侧补上详情。
  *  只管行情页：别的页面的 show() 会重画整页（比如设置页），转一下屏就丢掉正在填的内容。 */
 function watchStageWidth() {
   if (!("ResizeObserver" in window)) return;
@@ -232,25 +555,14 @@ function watchStageWidth() {
   }).observe(stage);
 }
 
-/** 内容区滚动时：滚离顶端就加 is-scrolled（窄屏个股详情的吸顶头部据此出现细线）；页面的大标题整个滚到吸顶条下面后
- *  加 is-titled，吸顶条里淡入小标题、底边出现细线（样式见 app.css「标题区」）。只读位置、只在变了时改类名。 */
+/** 内容区滚离顶端就加 is-scrolled（窄屏个股详情的吸顶头部据此出现细线）。只在变了时改类名。 */
 function watchStageScroll() {
   let scrolled = false;
-  let titled = false;
   updateScrollState = () => {
     const now = stage.scrollTop > 2;
     if (now !== scrolled) {
       scrolled = now;
       stage.classList.toggle("is-scrolled", now);
-    }
-    const el = current && current.el;
-    const title = el && el.querySelector(".page-title");
-    const bar = el && el.querySelector(".view-head");
-    const under = Boolean(now && title && bar && title.offsetParent && bar.offsetParent
-      && title.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom);
-    if (under !== titled) {
-      titled = under;
-      stage.classList.toggle("is-titled", under);
     }
   };
   stage.addEventListener("scroll", () => updateScrollState(), { passive: true });
@@ -269,7 +581,7 @@ function detectClassicScrollbars() {
 const NON_TEXT_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "range", "color", "file", "image"]);
 
 /** 安卓上弹出软键盘时，整个页面会跟着变矮（index.html 里的 interactive-widget=resizes-content）：这时给外壳加上
- *  kb-open，样式表据此收起底部导航。iPhone 版 App 的外壳在键盘弹出时把网页视图缩到键盘上沿，效果一样；
+ *  kb-open，样式表据此收起底部标签栏。iPhone 版 App 的外壳在键盘弹出时把网页视图缩到键盘上沿，效果一样；
  *  iOS 的 Safari 不认这个设置，键盘盖在页面上面、页面高度不变，不会触发。 */
 function watchKeyboard() {
   if (!window.matchMedia("(pointer: coarse)").matches) return;
@@ -292,11 +604,14 @@ function watchKeyboard() {
 function retheme() {
   if (!views) return;
   const m = views.market;
-  if (m.symbol && m.el.isConnected) { const s = m.symbol; m.symbol = null; m.openDetail(s); }
+  if (m && m.symbol && m.el.isConnected) { const s = m.symbol; m.symbol = null; m.openDetail(s); }
   const b = views.backtest;
-  if (b.shownId && b.el.isConnected) b.openArtifact(b.shownId);
+  if (b && b.shownId && b.el.isConnected) b.openArtifact(b.shownId);
   const c = views.chat;
   if (c.convId && !c.running && c.el.isConnected) c.open(c.convId);
+  for (const [id, v] of Object.entries(views)) {
+    if (!["market", "backtest", "chat"].includes(id) && v && v.retheme && v.el && v.el.isConnected) v.retheme();
+  }
 }
 
 /** iPhone 版：点状态栏回到顶部。网页里滚动的是内容区而不是整页，系统的这个手势由 App 外壳接住，再发 kanpan:scrolltop

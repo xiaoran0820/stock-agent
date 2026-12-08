@@ -1,10 +1,26 @@
 // 助手对话。一轮对话在服务器后台运行：这里先读已保存的消息，再订阅实时事件；
 // 断线或换设备打开时，按序号续上即可。
+// 宽屏时它在右侧的助手面板里（main.js），窄屏时是单独一页。
+//
+// 当前页面的上下文（registry.js 里说的 context()）：输入框上方一个小签显示它（可以点 × 去掉），
+// 发消息时作为最后一行带上：「（当前页面：<text>）」。后端的消息接口只有一段文字，放在末尾是因为
+// 对话的标题取第一条消息的前 24 个字。显示历史消息时把这一行拆出来，变回气泡上方的小签。
 
 import { api, subscribe } from "../api.js";
 import { renderCard } from "../cards.js";
 import { renderMarkdown } from "../md.js";
 import { brandMark, fmtAgo, fill, h, icon, loading, openSheet, toast } from "../ui.js";
+
+const CTX_MARK = "（当前页面：";
+const CTX_RE = /\n\n（当前页面：([^\n]{1,600})）$/;
+
+/** 把发出去的一段话拆成问题和上下文。 */
+export function splitContext(text) {
+  const m = CTX_RE.exec(text || "");
+  return m ? { question: text.slice(0, m.index), context: m[1] } : { question: text || "", context: null };
+}
+/** 上下文的小签只显示第一段（「；」之前），完整的一段在鼠标提示里。 */
+const ctxLabel = (text) => text.split("；")[0];
 
 const SUGGESTIONS = [
   "回测一下贵州茅台近三年的 5/20 日双均线策略",
@@ -34,6 +50,8 @@ export class ChatView {
     this.seq = 0;
     this.pinned = true;
     this.loaded = false;
+    this.ctx = null;                 // 当前页面的上下文 { label, text }
+    this.ctxDropped = null;          // 点了 × 去掉的那一段：页面的上下文换了才再出现
 
     this.title = h("h1", {}, "助手");
     this.inner = h("div", { class: "chat-inner" });
@@ -56,15 +74,49 @@ export class ChatView {
       } });
     this.sendBtn = h("button", { class: "send", type: "button", "aria-label": "发送", dataset: { mode: "send" },
       onClick: () => this.submit() }, icon("send", { width: "2" }));
+    this.ctxText = h("span", {});
+    this.ctxChip = h("div", { class: "ctx-chip", hidden: true },
+      icon("link"), this.ctxText,
+      h("button", { type: "button", "aria-label": "这条消息不带上当前页面", title: "不带上当前页面",
+        onClick: () => { this.ctxDropped = this.ctx && this.ctx.text; this.syncContext(); this.input.focus(); } }, icon("close", { width: "2" })));
     this.el = h("section", { class: "chat" },
       h("header", { class: "chat-head" },
-        h("button", { class: "icon-btn", type: "button", "aria-label": "历史对话", onClick: () => this.openList() }, icon("list")),
+        h("button", { class: "icon-btn", type: "button", "aria-label": "历史对话", title: "历史对话", onClick: () => this.openList() }, icon("list")),
         this.title,
-        h("button", { class: "icon-btn", type: "button", "aria-label": "新对话", onClick: () => this.newConversation() }, icon("plus"))),
+        h("button", { class: "icon-btn", type: "button", "aria-label": "新对话", title: "新对话", onClick: () => this.newConversation() }, icon("plus")),
+        h("button", { class: "icon-btn chat-close", type: "button", "aria-label": "收起助手", title: "收起助手",
+          onClick: () => this.app.closeAssist() }, icon("close"))),
       this.scroll,
       h("footer", { class: "composer" },
-        h("div", { class: "composer-box" }, this.input, this.sendBtn),
+        h("div", { class: "composer-box" }, this.ctxChip, this.input, this.sendBtn),
         h("p", { class: "composer-hint" }, "内容仅供研究参考，不构成投资建议")));
+  }
+
+  // -------------------------------------------------------------- 上下文 ----
+  /** 当前页面的上下文变了（main.js 在换页、页面内容变了时调）。 */
+  setContext(ctx) {
+    const next = ctx && ctx.text ? { label: ctx.label || ctxLabel(ctx.text), text: String(ctx.text).replace(/\s*\n\s*/g, " ").slice(0, 600) } : null;
+    if (next && this.ctxDropped && next.text !== this.ctxDropped) this.ctxDropped = null;
+    this.ctx = next;
+    this.syncContext();
+  }
+
+  /** 这次发消息会带上的上下文（被 × 去掉的不算）。 */
+  activeContext() {
+    return this.ctx && this.ctx.text !== this.ctxDropped ? this.ctx : null;
+  }
+
+  syncContext() {
+    const ctx = this.activeContext();
+    this.ctxChip.hidden = !ctx;
+    if (ctx) {
+      this.ctxText.textContent = ctx.label;
+      this.ctxChip.title = `发消息时带上：${ctx.text}`;
+    }
+  }
+
+  focus() {
+    this.input.focus({ preventScroll: true });
   }
 
   // ---------------------------------------------------------------- 加载 ----
@@ -177,7 +229,10 @@ export class ChatView {
     const c = msg.content || {};
     if (msg.role === "user") {
       this.lastAsk = c.text;
-      return h("article", { class: "msg msg-user" }, h("div", { class: "bubble" }, c.text));
+      const { question, context } = splitContext(c.text);
+      return h("article", { class: "msg msg-user" },
+        context ? h("div", { class: "msg-ctx", title: `带上的页面：${context}` }, icon("link"), h("span", {}, ctxLabel(context))) : null,
+        h("div", { class: "bubble" }, question));
     }
     if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
     if (msg.kind === "tool") {
@@ -303,6 +358,9 @@ export class ChatView {
     if (!text || this.running) return;
     const agent = this.app.status.agent;
     if (!agent || !agent.ready) { toast("还没有接入 AI 模型，请先到设置里填写你的 API"); return; }
+    // 带上当前页面（「再问一次」原样重发的那句已经带着，不再加）
+    const ctx = splitContext(text).context ? null : this.activeContext();
+    const body = ctx ? `${text}\n\n${CTX_MARK}${ctx.text}）` : text;
     try {
       if (!this.convId) {
         const conv = await api.createConversation();
@@ -311,11 +369,11 @@ export class ChatView {
         fill(this.inner, );
       }
       this.setRunning(true);
-      const res = await api.sendMessage(this.convId, text);
+      const res = await api.sendMessage(this.convId, body);
       if (!preset || this.input.value.trim() === text) { this.input.value = ""; this.fitInput(); }
       this.pinned = true;
       this.upsert(res.message, true);
-      if (this.title.textContent === "助手" || this.title.textContent === "新对话") this.title.textContent = text.slice(0, 24);
+      if (this.title.textContent === "助手" || this.title.textContent === "新对话") this.title.textContent = splitContext(text).question.slice(0, 24);
       this.attach(res.seq);
     } catch (e) {
       this.setRunning(false);
@@ -327,7 +385,7 @@ export class ChatView {
   ask(text) {
     this.input.value = text;
     this.fitInput();
-    this.input.focus();
+    this.input.focus({ preventScroll: true });
   }
 
   async newConversation() {

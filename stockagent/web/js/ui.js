@@ -1,4 +1,4 @@
-// 界面小工具：创建节点、格式化数字、图标、提示条、浮层，以及各页共用的标题区、脚注、名词解释、空状态、目录。
+// 界面小工具：创建节点、格式化数字、图标、提示条、浮层、菜单，以及各页共用的面板头、脚注、名词解释、空状态、目录。
 // 所有来自接口的文字都用 textContent 写入（h() 的字符串子节点就是文本节点），不拼 HTML。
 
 import { TERMS } from "./glossary.js";
@@ -69,6 +69,19 @@ const ICONS = {
   external: "M10 5H5v14h14v-5M13 5h6v6M19 5l-8 8",
   screen: "M4 5h16l-6 7.5V18l-4 2v-7.5z",          // 选股：漏斗
   forward: "M9.5 5.5L16 12l-6.5 6.5",
+  // 2026-12-08 终端版加的，同一个 24 网格、1.7 线宽、圆头圆角
+  pa: "M8 3.5v3M8 15.5v5M6 6.5h4v9H6zM16 6v4M16 16v3M14 10h4v6h-4zM2.5 12.5h3.5M10 12.5h4M18 12.5h3.5",   // 价格行为：两根 K 线和一条关键位
+  chevron: "M7 10l5 5 5-5",
+  copy: "M9 9h10v10H9zM5 15V5h10",
+  history: "M12 7.5V12l3 2M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3h3",
+  theme: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM12 4v16M12 8h3.5M12 12h4.5M12 16h3.5",
+  updown: "M8 18V6M5 9l3-3 3 3M16 6v12M13 15l3 3 3-3",
+  link: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
+  spark: "M12 3.5v4M12 16.5v4M3.5 12h4M16.5 12h4M6 6l2.6 2.6M15.4 15.4L18 18M18 6l-2.6 2.6M8.6 15.4L6 18",
+  flag: "M6 20.5V4M6 4.5h11.5l-2.5 4 2.5 4H6",
+  panel: "M4 5h16v14H4zM14.5 5v14",
+  plug: "M9 3.5v4M15 3.5v4M7 7.5h10v3.5a5 5 0 0 1-10 0zM12 16v4.5",
+  more: "M6 12h.01M12 12h.01M18 12h.01",
 };
 
 export function icon(name, extra = {}) {
@@ -187,7 +200,7 @@ export function debounce(fn, ms) {
 const reduceMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 export const reducedMotion = () => reduceMotionQuery.matches;
 
-const EASE_OUT = "cubic-bezier(.2, .8, .2, 1)";       // 同 app.css 的 --ease-out
+const EASE_OUT = "cubic-bezier(.22, 1, .36, 1)";      // 同 app.css 的 --ease（Talyx 的 --tx-ease）
 const ENTRANCES = {
   view: [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],     // 换到另一个页面
   push: [{ opacity: 0, transform: "translateX(24px)" }, { opacity: 1, transform: "none" }],    // 窄屏：从列表进到详情
@@ -195,7 +208,7 @@ const ENTRANCES = {
 };
 
 /** 元素进场：淡入并略微移动到位。不改变布局，放完就恢复原样。 */
-export function enter(el, kind = "view", duration = 240) {
+export function enter(el, kind = "view", duration = 280) {      // 280 = app.css 的 --slow
   if (!el || !el.animate || reducedMotion()) return;
   el.animate(ENTRANCES[kind], { duration, easing: EASE_OUT });
 }
@@ -375,30 +388,93 @@ export function writePref(key, value) {
   }
 }
 
-// ---------------------------------------------------------------- 标题区 ----
-/** 页面的标题区（样式见 app.css「标题区」）：上面是吸顶条，下面是编号 + 大标题 + 一句话的状态 + 主操作。
- *  tools：放进吸顶条、一直要用的控件（搜索框、模式切换）；actions：大标题右侧的主操作；
- *  gear：窄屏上在吸顶条右端放设置入口（宽屏的设置在左侧导航里，样式表会藏起来）。
- *  编号由 main.js 按导航里的顺序填进 .page-num。返回 { bar, intro, setStatus(...) }。 */
-export function pageHead({ title, tools = [], status = null, actions = [], gear = true }) {
+// ---------------------------------------------------------------- 面板头 ----
+/** 每页顶上的面板头（样式见 app.css「视图」）：标题 + 一句话的状态，右边是这一页一直要用的工具和主操作。
+ *  照 Talyx 的面板头（标题 15~19px、紧凑），不吸顶：顶栏是全局的，面板头和内容一起滚。
+ *  tools：一直要用的控件（搜索框、模式切换）；actions：主操作。intro 是面板头下面的一段（开场白），空着不占地方。
+ *  返回 { bar, intro, setStatus(...) }。gear 参数是旧版留下的，已经不用（设置在顶栏的齿轮里）。 */
+export function pageHead({ title, tools = [], status = null, actions = [] }) {
   const statusEl = h("p", { class: "page-status" });
-  const bar = h("header", { class: `view-head${tools.length ? " has-tools" : ""}` },
-    h("span", { class: "bar-title", "aria-hidden": "true" }, title),
-    h("span", { class: "grow" }),
-    ...tools,
-    gear ? h("a", { class: "icon-btn bar-gear", href: "#/settings", "aria-label": "设置" },
-      icon("settings"), h("i", { class: "dot", "aria-hidden": "true" })) : null);
-  const intro = h("div", { class: "page-intro" },
-    h("p", { class: "page-num", "aria-hidden": "true" }),
-    h("h1", { class: "page-title" }, title),
-    statusEl,
+  const bar = h("header", { class: "view-head" },
+    h("div", { class: "head-text" }, h("h1", { class: "page-title" }, title), statusEl),
+    tools.length ? h("div", { class: "head-tools" }, ...tools) : null,
     actions.length ? h("div", { class: "page-actions" }, ...actions) : null);
+  const intro = h("div", { class: "page-intro" });
   const setStatus = (...parts) => {
     fill(statusEl, ...parts);
     statusEl.hidden = !statusEl.textContent.trim();
   };
   setStatus(status);
   return { bar, intro, setStatus };
+}
+
+// ------------------------------------------------------------------ 菜单 ----
+let menuOpen = null;            // { el, anchor, close }
+
+/** 下拉菜单（样式见 app.css「下拉菜单」）：开在 anchor 下面（放不下就放上面），左右不出屏幕。
+ *  items：[{ label, icon, current, onClick }]。点一项、点外面、按 Esc、滚动都会收起；焦点进第一项，收起时还给 anchor。 */
+export function openMenu(anchor, items, label = "菜单") {
+  if (menuOpen && menuOpen.anchor === anchor) { menuOpen.close(); return null; }
+  if (menuOpen) menuOpen.close();
+  const el = h("div", { class: "menu", role: "menu", "aria-label": label },
+    ...items.map((it) => h("button", { class: "menu-item", type: "button", role: "menuitem",
+      "aria-current": it.current ? "page" : null,
+      onClick: () => { close(false); it.onClick(); } }, it.icon ? icon(it.icon) : null, h("span", {}, it.label))));
+  const close = (focusBack = true) => {
+    if (!menuOpen || menuOpen.el !== el) return;
+    menuOpen = null;
+    anchor.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("resize", onResize);
+    leave(el, "leaving", 120);
+    if (focusBack && anchor.isConnected) anchor.focus({ preventScroll: true });
+  };
+  const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(false); };
+  const onResize = () => close(false);
+  const onKey = (e) => {
+    const list = [...el.querySelectorAll(".menu-item")];
+    const i = list.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    else if (e.key === "Tab") close(false);
+  };
+  document.body.append(el);
+  const r = anchor.getBoundingClientRect();
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  el.style.left = `${Math.max(8, Math.min(r.left, vw - el.offsetWidth - 8))}px`;
+  const below = r.bottom + 4 + el.offsetHeight <= vh - 8;
+  el.style.top = `${below ? r.bottom + 4 : Math.max(8, r.top - 4 - el.offsetHeight)}px`;
+  anchor.setAttribute("aria-expanded", "true");
+  menuOpen = { el, anchor, close };
+  document.addEventListener("pointerdown", outside, true);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("resize", onResize);
+  el.querySelector(".menu-item")?.focus({ preventScroll: true });
+  return close;
+}
+
+// ------------------------------------------------------------------ 复制 ----
+/** 复制一段文字到剪贴板，成功或失败都出一句提示。不在安全环境（用局域网地址打开的 http 页面）时剪贴板接口不可用，
+ *  退回到选中一个临时文本框再 execCommand("copy")；还不行就提示手动复制。 */
+export async function copyText(text, done = "已复制") {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      toast(done);
+      return true;
+    }
+  } catch (e) { /* 退回到下面的办法 */ }
+  const area = h("textarea", { readonly: true, style: { position: "fixed", top: "-200px", opacity: "0" } }, text);
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  area.remove();
+  toast(ok ? done : "复制没成功：请手动选中这段文字复制");
+  return ok;
 }
 
 // ------------------------------------------------------------------ 脚注 ----
@@ -531,7 +607,7 @@ window.addEventListener("resize", () => closeTerm());
 export function emptyState({ title, text, action, primary = true }) {
   let button = null;
   if (action) {
-    const cls = `btn btn-small ${primary ? "btn-primary" : "btn-line"}`;
+    const cls = `btn btn-small${primary ? " btn-primary" : ""}`;
     button = action.href ? h("a", { class: cls, href: action.href }, action.label)
       : h("button", { class: cls, type: "button", onClick: action.onClick }, action.label);
   }
@@ -539,11 +615,11 @@ export function emptyState({ title, text, action, primary = true }) {
 }
 
 // ------------------------------------------------------------------ 目录 ----
-/** 把一节滚到吸顶条下面（内容区 .stage 是滚动的那个元素），焦点交给这一节，读屏和键盘从这里接着走。 */
+/** 把一节滚到顶栏下面（内容区 .stage 是滚动的那个元素，从顶栏底下开始滚），焦点交给这一节，读屏和键盘从这里接着走。 */
 export function scrollToSection(el) {
   const stage = el.closest(".stage");
   if (!stage) return;
-  const bar = stage.querySelector(".view-head");
+  const bar = document.querySelector(".topbar");
   const top = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
     - (bar && bar.offsetParent ? bar.offsetHeight : 0) - 12;
   stage.scrollTo({ top: Math.max(0, top), behavior: reducedMotion() ? "auto" : "smooth" });
@@ -552,7 +628,7 @@ export function scrollToSection(el) {
 }
 
 /** 目录（样式见 app.css「目录」）：sections 是 [[这一节的元素, 名称]]。点一项平滑滚过去；
- *  滚动时，刚滚到吸顶条下面的那一节高亮。 */
+ *  滚动时，刚滚到顶栏下面的那一节高亮。 */
 export function toc(sections, label = "本页目录") {
   const buttons = sections.map(([el, text]) => h("button", { type: "button", onClick: () => scrollToSection(el) }, text));
   const nav = h("nav", { class: "toc", "aria-label": label }, ...buttons);
@@ -563,7 +639,7 @@ export function toc(sections, label = "本页目录") {
       const k = sections.findIndex(([el]) => seen.get(el));
       if (k < 0) return;
       buttons.forEach((b, i) => { if (i === k) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); });
-    }, { rootMargin: "-72px 0px -55% 0px" });       // 吸顶条下面、屏幕上半截这一段里的节算"正在看"
+    }, { rootMargin: "-72px 0px -55% 0px" });       // 顶栏（48 + 状态栏）下面、屏幕上半截这一段里的节算"正在看"
     for (const [el] of sections) io.observe(el);
   }
   return nav;

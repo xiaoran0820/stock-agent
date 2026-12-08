@@ -1,24 +1,39 @@
-// 图表（基于 TradingView Lightweight Charts）。颜色全部取自 CSS 变量，深浅主题各自一套。
+// 图表（基于 TradingView Lightweight Charts）。颜色全部取自 app.css 的令牌（Talyx 的图表色：灰度的网格和十字线、
+// 数据色 series-1~5），深浅主题各自一套；涨跌色跟着设置里的「红涨绿跌 / 绿涨红跌」走。
 //
 // 编码约定：
 // · K 线：阳线空心、阴线实心（颜色之外的第二重区分）；成交量在下方独立窗格，不与价格共用纵轴
-// · 均线：MA5 用蓝色，MA20 / MA60 用中性灰（实线 / 虚线）——红绿留给涨跌，线条不与之抢颜色
-// · 净值图：策略是蓝色实线，买入持有是灰线；回撤在独立窗格，用中性色（红色在这里表示"涨"，不能拿来表示亏损）
+// · 均线：MA5 用数据色 1（蓝），MA20 / MA60 用中性灰（实线 / 虚线）——红绿留给涨跌，线条不与之抢颜色
+// · 净值图：策略是数据色 1 的实线，买入持有是灰线；回撤在独立窗格，用中性色（红色在这里表示"涨"，不能拿来表示亏损）
 // · 多策略对比：按固定顺序取色，最多 8 种，超出的用灰色并靠图例和表格区分
+// · 坐标轴的字用第二级文字色（第三级在面板上只有 3.75:1，轴上的价格是要读的）；数字用等宽字体
 
 import { fmtBig, reducedMotion } from "./ui.js";
 
 const L = () => window.LightweightCharts;
 
-export function tokens() {
+/** 图表要用的颜色。container 给了的话，底色取它所在的那块面板的底色（行情详情是面板、对话里的卡片是卡片色），
+ *  空心阳线的"空心"就是这个底色，要和外面一样才看得出是空的。 */
+export function tokens(container) {
   const cs = getComputedStyle(document.documentElement);
   const g = (name) => cs.getPropertyValue(name).trim();
   return {
-    surface: g("--surface"), ink: g("--ink"), ink2: g("--ink-2"), ink3: g("--ink-3"),
-    line: g("--line"), grid: g("--grid"), up: g("--up"), down: g("--down"),
-    n1: g("--n1"), n2: g("--n2"), fontUi: g("--font-ui"),
-    series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => g(`--s${i}`)),
+    surface: surfaceOf(container) || g("--panel"), ink: g("--text"), ink2: g("--text-2"), ink3: g("--text-3"),
+    line: g("--line-2"), grid: g("--chart-grid"), up: g("--up"), down: g("--down"),
+    crosshair: g("--chart-crosshair"), reference: g("--chart-reference"),
+    n1: g("--text-2"), n2: g("--text-3"), fontUi: g("--font-mono"),
+    series: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => g(`--series-${i}`)),
+    order: [1, 2, 3, 4].map((i) => g(`--chart-order-${i}`)),
   };
+}
+
+/** 往上找第一个不透明的底色（rgb(...)，或者不透明度不为 0 的 rgba(...)）。还没放进页面时找不到，返回 null。 */
+function surfaceOf(el) {
+  for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+    const bg = getComputedStyle(n).backgroundColor;
+    if (bg && bg !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(bg)) return bg;
+  }
+  return null;
 }
 
 export function alpha(hex, a) {
@@ -36,7 +51,7 @@ function baseOptions(t, extra = {}) {
       background: { type: lc.ColorType.Solid, color: t.surface },
       // 不在图上放 TradingView 的 logo：它压在左下角的 K 线和成交量上，挡视线。图表库的 README 要求在用户看得到的页面上
       // 放 NOTICE 里的署名和 tradingview.com 的链接，logo 只是满足要求的一种办法；这里改放在「设置 → 关于」（settings.js）
-      textColor: t.ink3, fontSize: 11, fontFamily: t.fontUi, attributionLogo: false,
+      textColor: t.ink2, fontSize: 11, fontFamily: t.fontUi, attributionLogo: false,
       panes: { separatorColor: t.line, separatorHoverColor: t.line, enableResize: false },
     },
     grid: { vertLines: { visible: false }, horzLines: { color: t.grid, style: lc.LineStyle.Solid } },
@@ -44,10 +59,11 @@ function baseOptions(t, extra = {}) {
     // 左右两头都锁住：拖到第一根 / 最后一根 K 线就停，缩小也最多缩到正好放下全部 K 线。
     // 不锁右边的话，图表库允许一直拖到只剩两根 K 线，右边全是空白（fixRightEdge 时右侧留白固定为 0）
     timeScale: { borderColor: t.line, minBarSpacing: 1.2, fixLeftEdge: true, fixRightEdge: true },
+    // 十字线：Talyx 的 chart-crosshair（第三级文字色）；轴上的标签垫同一个颜色，字由图表库按底色挑黑或白
     crosshair: {
       mode: lc.CrosshairMode.Normal,
-      vertLine: { color: t.ink3, width: 1, style: lc.LineStyle.Solid, labelBackgroundColor: t.ink2 },
-      horzLine: { color: t.ink3, width: 1, style: lc.LineStyle.Solid, labelBackgroundColor: t.ink2 },
+      vertLine: { color: t.crosshair, width: 1, style: lc.LineStyle.Solid, labelBackgroundColor: t.crosshair },
+      horzLine: { color: t.crosshair, width: 1, style: lc.LineStyle.Solid, labelBackgroundColor: t.crosshair },
     },
     localization: { locale: "zh-CN", dateFormat: "yyyy-MM-dd" },
     // 滚轮和上下滑动留给页面滚动；图表用左右拖动平移、双指或拖动时间轴缩放
@@ -78,7 +94,7 @@ export const MA_SPEC = [
 /** K 线图。bars: [[date, open, high, low, close, volume], ...]；onReadout(info) 在十字线移动时回调。 */
 export function klineChart(container, { bars, visible = 100, onReadout, volume = true }) {
   const lc = L();
-  const t = tokens();
+  const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t));
   const closes = bars.map((b) => b[4]);
   const digits = closes.length && closes[closes.length - 1] < 20 ? 3 : 2;   // 低价股、ETF 需要 3 位小数
@@ -151,7 +167,7 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
 // 步长：按钮一下 1.5 倍，从最小到最大四到六下（看图有多宽）；滚轮一格 10%，和图表库自带的滚轮缩放一样；
 // 双指捏合跟着手指走（见下面的 PINCH）。
 export const ZOOM = { minSpacing: 4, minBars: 20, step: 1.5 };
-const SPRING = 25;      // 按钮缩放的弹簧（临界阻尼，ω = 25/s）：约 190 ms 走完 95%，和 app.css 的 --t-2（200ms）同一档
+const SPRING = 25;      // 按钮缩放的弹簧（临界阻尼，ω = 25/s）：约 190 ms 走完 95%，在 app.css 的 --thumb（180ms）这一档
 
 // Chromium、Firefox 把触控板双指捏合报成"按着 Ctrl 的滚轮"，可手并没有按 Ctrl。记下 Ctrl 是不是真按着，好分开：
 // 真按着 Ctrl / ⌘ 滚滚轮，每 100 像素 10%；捏合时 Chromium 报的增量是 −100 × ln(缩放比)，照它换算就跟着手指走。
@@ -304,7 +320,7 @@ const pctFormat = { type: "custom", minMove: 0.01, formatter: (v) => `${v.toFixe
 /** 回测净值图：策略 vs 买入持有 + 买卖点；下方窗格是回撤。 */
 export function equityChart(container, { series, fills = [], onReadout, drawdown = true, initial }) {
   const lc = L();
-  const t = tokens();
+  const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t, { timeScale: { borderColor: t.line, rightOffset: 1, minBarSpacing: 0.05, fixLeftEdge: true, fixRightEdge: true } }));
   const { dates, equity, benchmark, drawdown_pct: dd } = series;
 
@@ -359,14 +375,14 @@ export function equityChart(container, { series, fills = [], onReadout, drawdown
  *  共用横轴和十字线：上面训练期（灰色虚线），下面测试期（主色实线），各自从 0% 画一条细点线作参照。 */
 export function learningChart(container, { episodes, train, test, onReadout }) {
   const lc = L();
-  const t = tokens();
+  const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t, {
     timeScale: { borderColor: t.line, rightOffset: 1, minBarSpacing: 0.5, fixLeftEdge: true, fixRightEdge: true,
                  tickMarkFormatter: (time) => String(time) },
     localization: { locale: "zh-CN", timeFormatter: (time) => `第 ${time} 轮` },
   }));
   const marker = { crosshairMarkerRadius: 4, crosshairMarkerBorderColor: t.surface, crosshairMarkerBorderWidth: 2 };
-  const zero = { price: 0, color: t.ink3, lineWidth: 1, lineStyle: lc.LineStyle.Dotted, axisLabelVisible: false };
+  const zero = { price: 0, color: t.reference, lineWidth: 1, lineStyle: lc.LineStyle.Dotted, axisLabelVisible: false };
   const trainLine = chart.addSeries(lc.LineSeries, {
     color: t.n2, lineWidth: 2, lineStyle: lc.LineStyle.Dashed, priceLineVisible: false, title: "训练期",
     priceFormat: pctFormat, ...marker,
@@ -409,7 +425,7 @@ export function curveStyles(curves) {
 /** 多策略对比：纵轴是累计收益率（%），所有曲线同一条轴。 */
 export function compareChart(container, { dates, curves, onReadout }) {
   const lc = L();
-  const t = tokens();
+  const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t, { timeScale: { borderColor: t.line, rightOffset: 1, minBarSpacing: 0.05, fixLeftEdge: true, fixRightEdge: true } }));
   const styles = curveStyles(curves);
   const pct = curves.map((c) => c.values.map((v) => (v - 1) * 100));

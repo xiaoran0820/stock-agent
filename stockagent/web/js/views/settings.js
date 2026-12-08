@@ -48,12 +48,12 @@ export class SettingsView {
       if (document.startViewTransition && !reducedMotion()) document.startViewTransition(swap);
       else swap();
     };
-    const theme = segmented([["auto", "跟随系统"], ["light", "浅色"], ["dark", "深色"]], read("sa-theme", "auto"),
+    const theme = segmented([["dark", "深色"], ["light", "浅色"], ["auto", "跟随系统"]], read("sa-theme", "dark"),
       (v) => { store("sa-theme", v); retheme(); }, "外观");
     const updown = segmented([["red-up", "红涨绿跌"], ["green-up", "绿涨红跌"]], read("sa-updown", "red-up"),
       (v) => { store("sa-updown", v); retheme(); }, "涨跌颜色");
 
-    const head = pageHead({ title: "设置", gear: false });
+    const head = pageHead({ title: "设置" });
     this.aiGroup = h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox);
     fill(this.el,
       head.bar, head.intro,

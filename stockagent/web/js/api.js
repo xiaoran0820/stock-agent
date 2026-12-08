@@ -7,7 +7,9 @@ export class ApiError extends Error {
   }
 }
 
-async function request(method, path, body) {
+/** 发一个接口请求：写操作自动带防跨站的请求头，失败抛 ApiError（message 是给人看的中文，status 是 HTTP 状态码）。
+ *  各模块的页面也用它（docs/terminal-ui-notes.md 第 1 节）。 */
+export async function request(method, path, body) {
   const init = { method, headers: {}, credentials: "same-origin" };
   if (method !== "GET") init.headers["X-Requested-With"] = "stockagent";
   if (body !== undefined) {
