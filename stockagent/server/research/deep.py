@@ -9,8 +9,10 @@
   按 float64 算。所以把数据截短重训时，截断点以前的打分一模一样——导回以后查偷看未来靠这个。
 
 两种实现（engine）
-- torch（默认）：PyTorch（Colab 上自带），有 GPU 就用 GPU。为了能复现：打开 torch.use_deterministic_algorithms
-  （warn_only），按 PyTorch 说明复现性的那页设 CUBLAS_WORKSPACE_CONFIG。**这台电脑上没有装 PyTorch，这一段没有跑过。**
+- torch（默认）：PyTorch（Colab 上自带），有 GPU 就用 GPU。为了每次训练出一样的网络：torch.manual_seed（CPU 和 CUDA
+  一起设）、torch.use_deterministic_algorithms(True, warn_only=True)（没有确定性实现的运算只警告；PyTorch 2.15 的文档）；
+  CUBLAS_WORKSPACE_CONFIG=:4096:8（NVIDIA cuBLAS 文档的 Results Reproducibility 一节：同一版本、同一种卡本来每次一样，
+  有多个 stream 时要靠它；多占约 24 MB 显存）。依据是 2026-12-09 读的文档。**这台电脑上没有装 PyTorch，这一段没有跑过。**
 - numpy：同样的网络、同样的训练办法（AdamW、均方误差、小批量），反向传播用 numpy 手写。慢，给没有 PyTorch 的地方核对
   整个流程用（测试用它）。两种实现的初始化和随机数不一样，训练出的数不会相同。
 
@@ -145,7 +147,7 @@ def fit_numpy(xs: np.ndarray, ys: np.ndarray, net: dict, seed: int) -> tuple[lis
 
 def fit_torch(xs: np.ndarray, ys: np.ndarray, net: dict, seed: int) -> tuple[list, float]:
     """和 fit_numpy 同样的网络和训练办法，用 PyTorch 算（有 GPU 就用 GPU）。返回的权重换成 numpy 的 float64。"""
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")     # 要在第一次用 cuBLAS 以前设（PyTorch 说明复现性的那页）
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")     # cuBLAS 文档 Results Reproducibility：多个 stream 时也一样
     try:
         import torch
     except ImportError:
@@ -164,7 +166,8 @@ def fit_torch(xs: np.ndarray, ys: np.ndarray, net: dict, seed: int) -> tuple[lis
     opt = torch.optim.AdamW(model.parameters(), lr=net["lr"], weight_decay=net["weight_decay"])
     x = torch.as_tensor(xs, dtype=torch.float32, device=device)
     y = torch.as_tensor(ys, dtype=torch.float32, device=device)
-    gen = torch.Generator().manual_seed(seed)
+    gen = torch.Generator()
+    gen.manual_seed(seed)
     n = len(xs)
     for _ in range(net["epochs"]):
         order = torch.randperm(n, generator=gen).to(device)
