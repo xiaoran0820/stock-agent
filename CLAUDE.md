@@ -48,3 +48,18 @@ A 股 / 港股 / 美股研究工具：FastAPI 后端 + 原生 JS 前端（无构
 - **复权因子的坏点处理**（`data/adjust.py`）：腾讯前复权价偶尔有几天的个别价位算错（2009 年 5~6 月、2011 年 12 月中旬很多，差 0.01~0.2 元），以前会被推成单日 0.1%~2% 的假除权。现在切分仍要求每个点都在直线上（切出来的段不会跨过真除权），合并相邻段时只要求每天开高低收里至少 `MIN_GOOD`=2 个在线上、直线只用对得上的点拟合，反复合并到不变；整天都错的，前后两段同一条线就跳过（最多 `GLITCH_DAYS`=20 天）。依据：坏点日实测至少 2 个价位是对的，真除权后的日子 4 个价位都不在原来的线上。拿新浪的除权日对照 20 只 A 股，假除权从 486 次降到 0（剩下 8 次是停牌期间两家日期记法不同）；美股港股 9 只结果不变，每只多花约 10 毫秒。测试是 `tests/test_markets_and_adjust.py` 里的坏点用例；改切分或合并时别把它们改坏，也别拿新浪的因子替换（网页只用腾讯一个来源）。
 - **随机猴子**（`rl._random_targets`、`rl_tune._random_positions`）开局按同样的持仓比例决定在不在场内，持仓比例上限 99.5%：以前都从空仓开始、上限 95%，几乎一直拿着的猴子在涨势里会显得「跑赢大多数随机猴子」。
 - 回测的价格口径（由前复权价反推乘法复权因子）和撮合规则见 README「回测是怎么算的」，改引擎前先读 `tests/test_engine.py` 里手工核对的样例。
+
+## 终端版（2026-12-08 起的这一轮，还在做）
+
+用户要的是：界面像 TalyxTerminal，Talyx 和 PA Agent 的功能都要有（开发工具、实盘下单除外）。方案、分工、各项决定在 `docs/terminal-plan.md`（第 8 节是 12-08 追加的全部范围），各会话做了什么、没做什么在 `docs/tx-*-notes.md`、`docs/terminal-*-notes.md`，读了两个项目的什么、用了什么在 `docs/REUSE_LOG.md`。下面只记不看代码不容易知道的。
+
+- **PA Agent 是 AGPL-3.0**：只取功能和思路，不抄代码、提示词、决策树的文字；写代码的会话不打开它的仓库。Talyx 是 Apache-2.0，数值和做法可以取，整段搬的要注明出处。说这两个项目"有什么功能"之前先去核对（12-08 说错过 Talyx 有实盘下单，它没有）。
+- **功能模块走注册表**（`stockagent/server/registry.py` 的 `MODULES`：pa、agent_api、market、chart、research、agent、workspace、runtime）：每个模块是 `stockagent/server/<包>/`，入口是包里 `api.py` 的 `register(deps)`，返回它的功能名、给助手的工具、关闭时的收尾。模块之间不互相 import，要打招呼只有三样：`deps.registry.read(工具名, 参数)`（只调得了对方登记的只读工具，调不了抛 `ToolUnavailable`）、`deps.events`、`deps.scheduler`。一个模块起不来不拖累别的，原因在 `GET /api/modules`。关闭时的收尾包在应用的 lifespan 上（`_on_shutdown`）。
+- **注册表把"包里没有 api.py"当成"还没做"，不报错**。这一条差点让安装包出事：12-09 打出来的 Mac 包里 158 个 `stockagent` 模块只进去 53 个，注册表按名字加载的那些一个都没有，页面只是少了几个入口，自检照样通过。原因是 `collect_submodules("stockagent")` 数出来是空的、也不报错。现在 `kanpan.spec` 照文件数模块（`own_modules`），Analysis 之后核对，少一个就不让打；`desktop.self_check` 多查一项"登记的模块都装上了"。加了新的按名字加载的东西，打完包照这两处核对。
+- **安装包里带一份 `stockagent` 的 .py 源码**（`module_collection_mode` 的 `pyz+py`）：导出到 Colab 要把辅助代码和任务用到的模块源码放进笔记本。安装包里没有单独的 Python，运行环境的工作进程是"再启动一次自己"：`packaging/desktop/launch.py` 在开窗口之前认 `--kanpan-runtime-worker`，这个参数的名字和 `server/runtime/process.py` 的 `WORKER_FLAG` 要一致。12-09 用包里的程序当工作进程跑过一段 Python、读到过源码；没开窗口看过，Windows 的包没打过。
+- **助手的工具谁来把关**（方案 8.10）：副作用的说法只有一套，`agent_api/catalog.py` 的 `EFFECTS`（read / write / delete / code / external / funds）。不问用户的那条路（原来的 `tools.py`、Managed Agents、导出的定义）只给只读的模块工具；会跑代码的工具（`code`）在只读档、自动档每次都先问，「完全」档才直接跑，计划模式不跑，别的设备发起的对话不跑（除非在运行环境的设置里开了「允许别的设备使用」）；`funds` 一律拒绝。自动档也先问这一条和 Talyx 不一样，是 12-09 凌晨用户睡觉时 leader 定的，用户可以改（`server/agent/policy.py`）。
+- **运行环境默认关着，没有沙箱**（和 Talyx 一样）：打开以后代码以用户的身份跑。默认只许本机、要 Origin 对得上再加一次性的口令，工作进程的环境里去掉像凭据的变量。测试里起的工作进程一律断网。
+- **训练放到 Colab**：导出、导回的底座在 `server/runtime/colab.py`，哪些任务能导在 `server/research/`。导出的笔记本里不带任何密钥，导回时核对代码和数据的指纹。12-09 在页面上导出过一个笔记本（标准 .ipynb、没有密钥）；没有在真的 Colab 上跑过，页面上也是这么写的。
+- **前端的模块页**在 `stockagent/web/js/registry.js` 的 `MODULES` 里登记一行（写法在文件开头和 `docs/terminal-ui-notes.md`「加一个模块页」）：`need` 写后端的功能名，后端没有这个功能时入口不显示。iPhone 版的后端没有这一轮的模块，也没有 `/api/modules`：12-09 用一个不装任何模块的实例试过，新外壳照常，行情、选股、回测、快讯、设置都能用，去新模块的地址会回到行情页。
+- **页面不可见的时候 WebKit 不走动画**：屏幕锁着、窗口被挡住、离屏的 WKWebView、隐藏着的浏览器面板都算（`document.visibilityState` 是 hidden，`document.timeline.currentTime` 不动）。这时每一页停在进场动画的第一帧（透明度 0），看上去像"面板全是空白"，其实不是页面的问题——12-09 界面会话和 leader 各被它骗过一次。判断或截图之前先 `document.getAnimations().forEach((a) => a.finish())`；动画顺不顺只能等屏幕亮着的时候在真窗口里看。
+- **几个会话同时干活时**：都在同一个工作目录、同一个分支，各管各的文件（方案 8.5 的表），提交用 `git commit -- <自己的路径>`。命令里不写带变量的删除或还原，也**不要在 `cd …` 后面接 `rm`**（删临时目录里的东西也算）：桌面应用会弹只有用户能点的确认框，用户不在时那个会话就一直卡着，别的会话停不了它也替不了。12-09 夜里界面会话、行情会话各这样卡了几个小时。要干净的目录用 `mktemp -d` 新建。各会话起服务验证用各自的端口和临时数据目录（方案 8.5），8000 和 37415 是用户的。
