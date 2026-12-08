@@ -10,6 +10,7 @@ from . import allocation as allocation_mod
 from . import factor as factor_mod
 from . import formula as formula_mod
 from . import model as model_mod
+from . import robust as robust_mod
 from . import specs
 from . import strategy as strategy_mod
 from . import sweep as sweep_mod
@@ -162,7 +163,7 @@ class Research:
         out = strategy_mod.run(panel, score, first, spec, fit, job)
         out["notes"] = notes + out["notes"]
         skey = specs.strategy_key(spec)
-        self.tries.record(skey, specs.spec_key(spec), out["summary"]["strategy"]["sharpe"])
+        self.tries.record(skey, specs.try_key(spec), out["summary"]["strategy"]["sharpe"])
         out["tries"] = self.tries.count(skey)
         out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
         out["spec"] = spec
@@ -179,7 +180,7 @@ class Research:
 
     # ---- 参数扫描、滚动验证 ----
     def _record_try(self, spec: dict, sharpe: float | None) -> None:
-        self.tries.record(specs.strategy_key(spec), specs.spec_key(spec), sharpe)
+        self.tries.record(specs.strategy_key(spec), specs.try_key(spec), sharpe)
 
     def run_sweep(self, job: Job | None, spec: dict) -> dict:
         base = specs.backtest_spec(spec["base"])
@@ -207,6 +208,40 @@ class Research:
                                params={"pool": base["pool"], "cells": len(spec["combos"])})
         return {"job": job.public()}
 
+    # ---- 稳健性检查 ----
+    def last_look(self, spec: dict) -> dict | None:
+        """这组参数最近一次在现在这个留出期上验证的摘要（加上什么时候、是这个池第几次看）；没有就是 None。"""
+        start = self.holdouts.start(spec["pool"])
+        if start is None:
+            return None
+        every = self.holdouts.looks(spec["pool"])
+        for look in self.holdouts.looks(spec["pool"], specs.spec_key(spec)):
+            if look["start"] == start.isoformat() and look["kind"] == "backtest":
+                number = sum(1 for x in every if x["id"] <= look["id"])
+                return dict(look["summary"], at=look["at"], number=number)
+        return None
+
+    def run_robust(self, job: Job | None, rs: dict) -> dict:
+        spec = rs["spec"]
+        panel, notes = self.sample(spec["pool"], spec["end"])
+        skey = specs.strategy_key(spec)
+        out = robust_mod.run(panel, rs, lambda signal: self.signal_scores(signal, panel),
+                             tries_of=lambda: (self.tries.count(skey), self.tries.sharpes(skey)),
+                             record=self._record_try, heldout=self.last_look(spec), job=job)
+        out["notes"] = notes + out["notes"] + list(panel.notes) + [DISCLAIMER, CONCLUSION]
+        out["tries"] = self.tries.count(skey)
+        out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
+        out["spec"] = spec
+        return out
+
+    def start_robust(self, body: dict) -> dict:
+        rs = robust_mod.robust_spec(body or {})
+        self.warehouse.panel(rs["spec"]["pool"])
+        cells = len(rs["sweep"]["combos"])
+        job = self.jobs.submit("robust", f"稳健性检查：持有 {rs['spec']['hold']} 只，扫描 {cells} 组",
+                               lambda job: self.run_robust(job, rs), params={"pool": rs["spec"]["pool"], "cells": cells})
+        return {"job": job.public()}
+
     def export_job(self, job_id: str, part: str) -> tuple[str, str]:
         """把一个做完的任务结果里的一部分导出成 CSV：(文本, 文件名)。"""
         job = self.jobs.get(job_id)
@@ -228,6 +263,8 @@ class Research:
             "benchmarks": strategy_mod.BENCH_NAMES,
             "sweep_axes": sweep_mod.AXES,
             "sweep_metrics": sweep_mod.METRICS,
+            "robust_checks": robust_mod.CHECKS,
+            "robust_shuffles": {"shuffles": robust_mod.SHUFFLES, "seed": robust_mod.SHUFFLE_SEED, "min_trades": robust_mod.MIN_TRADES},
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }

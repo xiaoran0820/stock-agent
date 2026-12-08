@@ -209,6 +209,11 @@ def strategy_key(spec: dict) -> str:
     return digest(core)
 
 
+def try_key(spec: dict) -> str:
+    """"试过几组"里的一组：整份规格，含区间（照 Talyx：换一段区间看也是多试了一次）。"""
+    return digest(spec)
+
+
 def spec_key(spec: dict) -> str:
     """整份规格的摘要（区间不算在内：同一个规格换个区间看，仍然是同一个东西）。"""
     return digest({k: v for k, v in spec.items() if k not in ("start", "end")})

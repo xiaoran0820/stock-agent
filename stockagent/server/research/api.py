@@ -110,6 +110,10 @@ def register(deps):
     def walk_run(body: SpecBody):
         return _guard(research.start_sweep, body.spec, True)
 
+    @app.post("/api/research/robust/run")
+    def robust_run(body: SpecBody):
+        return _guard(research.start_robust, body.spec)
+
     @app.post("/api/research/snapshot")
     def signal_snapshot(body: SpecBody):
         return _guard(research.snapshot, body.spec, body.date)
