@@ -115,7 +115,8 @@ class CellView {
     if (code) {
       cell.outputs = Array.isArray(cell.outputs) ? cell.outputs : [];
       for (const out of cell.outputs) this.outNodes.push(this.outsEl.appendChild(renderOutput(out)));
-      if (cell.outputs.some((o) => o.output_type === "error")) this.status = "error";
+      const err = cell.outputs.find((o) => o.output_type === "error");      // 存下来的：被中断的和当场看到的一样，不算出错
+      if (err) this.status = err.ename === "KeyboardInterrupt" ? "interrupted" : "error";
       this.paintCount();
     }
     if (this.md) this.showMarkdown();
@@ -557,19 +558,21 @@ export class NotebookEditor {
 
   // 跑 ------------------------------------------------------------------------
   async runCell(cv, { advance = false, insert = false } = {}) {
-    if (cv.kind === "code" && cv.source.trim()) {
-      cv.setQueued();
-      try {
-        const r = await rt.execute(this.id, cv.id, cv.source);
-        if (cv.state === "queued") cv.run = Math.max(cv.run, r.run);
-      } catch (e) {
-        cv.state = "idle";
-        cv.paintCount();
-        if (!this.handleBlocked(e)) cv.showNote(`没跑起来：${e.message}`);
-      }
-      if (this.dirty) this.save();
-    }
+    const go = cv.kind === "code" && cv.source.trim() !== "";
+    const source = cv.source;
+    if (go) cv.setQueued();
+    // 先挪到下一格再发请求：第一次跑要先起内核，请求可能要一两秒，这期间接着打的字要落在下一格，不能落回刚跑的这一格
     if (advance || insert) this.advance(cv, insert);
+    if (!go) return;
+    try {
+      const r = await rt.execute(this.id, cv.id, source);
+      if (cv.state === "queued") cv.run = Math.max(cv.run, r.run);
+    } catch (e) {
+      cv.state = "idle";
+      cv.paintCount();
+      if (!this.handleBlocked(e)) cv.showNote(`没跑起来：${e.message}`);
+    }
+    if (this.dirty) this.save();
   }
 
   /** 跑完到下一格；最后一格（或者 insert）就在下面加一格代码。 */

@@ -121,9 +121,18 @@ export class ModulesPanel {
     this.render();
   }
 
-  render() {
+  /** 重画整块。按钮全换成新的，键盘焦点要放回原处，不然落到页面最上面：给了 focusId（刚对哪一个模块做了事）就放到
+   *  那一行的「操作」按钮，那一行没了（卸载了）就放到「选文件夹…」；没给就看焦点原来在不在这一块里。 */
+  render(focusId = null) {
     const list = this.data.modules || [];
+    const was = document.activeElement;
+    const inside = Boolean(was && was !== document.body && this.el.contains(was));
+    const rowId = focusId || (inside ? was.closest(".rt-mod-row")?.dataset.id : null);
     fill(this.el, list.length ? this.listBox(list) : null, this.installBox(list.length === 0), this.folderInput, this.zipInput);
+    if (!focusId && !inside) return;
+    if (!focusId && was.isConnected) { was.focus({ preventScroll: true }); return; }     // 「正在装」那一格是原样搬回来的
+    const row = rowId ? this.el.querySelector(`.rt-mod-row[data-id="${CSS.escape(rowId)}"]`) : null;
+    (row ? row.querySelector(".rt-mod-acts .icon-btn") : this.el.querySelector(".rt-mod-pick button"))?.focus({ preventScroll: true });
   }
 
   listBox(list) {
@@ -211,7 +220,7 @@ export class ModulesPanel {
     fill(this.slot);
     this.view.host.drop(r.module.id);
     this.data = r;
-    this.render();
+    this.render(r.module.id);
     const m = r.module;
     if (m.up) toast(`装好了「${m.name}」${m.version}`);
     else toast(`「${m.name}」装上了，但没起来：原因写在它那一行上`);
@@ -246,7 +255,7 @@ export class ModulesPanel {
       const r = await rt.modAction(m.id, action);
       this.view.host.drop(m.id);
       this.data = r;
-      this.render();
+      this.render(m.id);
       const now = r.module;
       const done = { enable: "启用了", disable: "停用了", reload: "重新加载了" }[action];
       toast(now.error && action !== "disable" ? `「${now.name}」${done}，但没起来：原因写在它那一行上` : `「${now.name}」${done}`);
@@ -275,7 +284,7 @@ export class ModulesPanel {
         close();
         this.view.host.drop(m.id);
         this.data = r;
-        this.render();
+        this.render(m.id);
         toast(`卸载了「${m.name}」`);
       } catch (e) {
         go.disabled = false;

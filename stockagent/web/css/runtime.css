@@ -220,6 +220,9 @@ button.rt-var-name { padding: 0; border: 0; background: none; text-align: left; 
 .rt-set-head h2 { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; }
 .rt-set .notice-box { color: var(--text); }
 .rt-set-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
+/* 「现在开着的」那张表放在面板里：面板已经留了内边距，首尾两列不再多缩进，名字和标题对齐在同一条左边线上 */
+.rt-set table.data td:first-child, .rt-set table.data td:first-child .text-btn { padding-left: 0; }
+.rt-set table.data td:last-child { padding-right: 0; }
 
 /* ---------------------------------------------------------------- 触屏 ---- */
 @media (pointer: coarse) {
