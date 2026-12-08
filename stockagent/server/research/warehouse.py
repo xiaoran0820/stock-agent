@@ -304,11 +304,11 @@ class Panel:
 
     def index_of(self, day) -> int:
         """不晚于 day 的最后一个交易日的位置（没有就是 -1）。"""
-        return int(np.searchsorted(self.dates, np.datetime64(day_str(day)), side="right")) - 1
+        return int(np.searchsorted(self.dates, np.datetime64(day_str(day), "D"), side="right")) - 1
 
     def first_on_or_after(self, day) -> int:
         """不早于 day 的第一个交易日的位置（都早于它就是 len）。"""
-        return int(np.searchsorted(self.dates, np.datetime64(day_str(day)), side="left"))
+        return int(np.searchsorted(self.dates, np.datetime64(day_str(day), "D"), side="left"))
 
     def slice(self, i0: int, i1: int) -> "Panel":
         """第 i0 到 i1 行（含两头）。"""
@@ -321,7 +321,7 @@ class Panel:
         return self.slice(0, self.index_of(day))
 
     def between(self, start=None, end=None) -> "Panel":
-        i0 = 0 if start is None else int(np.searchsorted(self.dates, np.datetime64(day_str(start)), side="left"))
+        i0 = 0 if start is None else int(np.searchsorted(self.dates, np.datetime64(day_str(start), "D"), side="left"))
         i1 = len(self.dates) - 1 if end is None else self.index_of(end)
         return self.slice(i0, i1)
 
