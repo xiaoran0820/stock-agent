@@ -168,7 +168,7 @@ def test_not_logged_in_devices_never_reach_the_gate(make):
 def test_the_assistant_tool_reports_the_switch(make):
     client = make()
     tool = next(t for t in client.app.state.modules.tools() if t["name"] == "runtime_run_python")
-    assert set(tool["effects"]) == {"write", "delete", "external"}
+    assert set(tool["effects"]) == {"code", "write", "delete", "external"}
     assert "没有打开" in tool["handler"]({"code": "result = 1"})["error"]
     switch_on(client)
     out = tool["handler"]({"code": "print('x' * 9000)\nresult = 2"})

@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+import tempfile
 from urllib.parse import quote
 
 from fastapi import Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from ..app import opt_list_field
+from . import colab as colab_mod
 from .gate import REMOTE_SETTING, TOKEN_HEADER, Denied
 from .kernels import AI_WAIT, KernelManager
 from .notebooks import Conflict, Notebooks, NotFound, dumps, new_cell
@@ -59,6 +62,15 @@ class InputBody(BaseModel):
     value: str = Field(default="", max_length=100_000)
 
 
+class ColabExportBody(BaseModel):
+    files: list[str] | None = opt_list_field(colab_mod.LIST_FILES_MAX)
+
+
+def _attachment(name: str) -> dict:
+    return {"Content-Disposition": f"attachment; filename=\"download\"; filename*=UTF-8''{quote(name)}",
+            "Cache-Control": "no-store"}
+
+
 async def _denied(request: Request, exc: Denied):
     return JSONResponse({"error": str(exc.detail), "code": exc.code}, status_code=403)
 
@@ -79,7 +91,8 @@ def register(deps):
     service = RuntimeService(deps.settings.data_dir, spare=bool(deps.live))
     notebooks = Notebooks(service.root)
     kernels = KernelManager(service, notebooks)
-    service.notebooks, service.kernels = notebooks, kernels
+    colab = colab_mod.Colab(service.root / "colab", files_dir=service.files_dir, settings_dir=service.data_dir)
+    service.notebooks, service.kernels, service.colab = notebooks, kernels, colab
     app = deps.app
     app.state.runtime = service
     app.add_exception_handler(Denied, _denied)
@@ -215,6 +228,58 @@ def register(deps):
             raise RuntimeProblem("变量名不对")
         return {"name": name, "table": kernels.get(nb_id).table(name)}
 
+    # ------------------------------------------------------------- Colab ----
+    # 导出、导回不在本机跑代码，所以不要求运行环境开着（研究页的训练任务也走这里导回）；门槛的其余几条照样要过。
+    @app.get("/api/runtime/notebooks/{nb_id}/colab")
+    def colab_plan(request: Request, nb_id: str):
+        service.check(request)
+        nb, _ = notebooks.read(nb_id)
+        return colab.plan_notebook(nb)
+
+    @app.post("/api/runtime/notebooks/{nb_id}/colab")
+    def colab_export_notebook(request: Request, nb_id: str, body: ColabExportBody):
+        service.check(request)
+        nb, _ = notebooks.read(nb_id)
+        return colab.export_notebook(nb_id, nb, nb["metadata"]["kanpan"]["name"], body.files or [])
+
+    @app.get("/api/runtime/colab")
+    def colab_list(request: Request):
+        service.check(request, need_enabled=False)
+        return {"exports": colab.list(), "not_on_real_colab": colab_mod.NOT_ON_REAL_COLAB}
+
+    @app.get("/api/runtime/colab/{job_id}")
+    def colab_get(request: Request, job_id: str):
+        service.check(request, need_enabled=False)
+        return colab.get(job_id)
+
+    @app.get("/api/runtime/colab/{job_id}/files/{name}")
+    def colab_file(request: Request, job_id: str, name: str):
+        service.check(request, need_enabled=False)
+        path = colab.file(job_id, name)
+        media = "application/x-ipynb+json" if name.endswith(".ipynb") else "application/zip"
+        return FileResponse(path, media_type=media, headers=_attachment(name))
+
+    @app.delete("/api/runtime/colab/{job_id}")
+    def colab_delete(request: Request, job_id: str):
+        service.check(request, need_enabled=False)
+        colab.delete(job_id)
+        return {"ok": True}
+
+    @app.post("/api/runtime/colab/import")
+    async def colab_import(request: Request):
+        """导回结果：请求体就是压缩包（边收边存到临时文件，超过上限就停）。"""
+        service.check(request, need_enabled=False)
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as fh:
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > colab_mod.RESULT_ZIP_MAX:
+                    raise RuntimeProblem(f"压缩包太大（超过 {colab_mod.helper.fmt_size(colab_mod.RESULT_ZIP_MAX)}）")
+                fh.write(chunk)
+            if not size:
+                raise RuntimeProblem("没有收到压缩包")
+            return await run_in_threadpool(colab.import_result, fh)
+
     def close() -> None:
         kernels.close()
         service.close()
@@ -345,7 +410,7 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
                 "报错的行号和调用栈。进程跑完就扔掉，变量不留。最长等 120 秒。"
                 "代码以用户的身份和权限运行，没有沙箱：能读写用户的文件、能联网，所以先说清要跑什么。"
                 "用户没有在「运行环境 → 设置」里打开时返回「运行环境没有打开」，这时不要替用户打开。"),
-            "effects": ["write", "delete", "external"],
+            "effects": ["code", "write", "delete", "external"],
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -397,7 +462,7 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
             "description": (
                 "在这个笔记本的内核里跑一格（用保存下来的源代码；变量和页面上跑的共用），最多等 120 秒，返回输出的文字。"
                 "代码以用户的身份和权限运行，没有沙箱。"),
-            "effects": ["write", "delete", "external"],
+            "effects": ["code", "write", "delete", "external"],
             "input_schema": {"type": "object", "properties": {
                 **nb_prop, "cell": {"type": "string", "description": "要跑的那一格的 id"}},
                 "required": ["notebook", "cell"]},

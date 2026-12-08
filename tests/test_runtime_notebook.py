@@ -373,7 +373,7 @@ def test_assistant_tools_for_notebooks(client):
     assert set(tools) == {"runtime_run_python", "runtime_notebooks", "runtime_notebook_read",
                           "runtime_notebook_edit", "runtime_notebook_run"}
     assert tools["runtime_notebooks"]["effects"] == ["read"]
-    assert set(tools["runtime_notebook_run"]["effects"]) == {"write", "delete", "external"}
+    assert set(tools["runtime_notebook_run"]["effects"]) == {"code", "write", "delete", "external"}
     nb_id = make_notebook(client, "助手用的")
     assert tools["runtime_notebooks"]["handler"]({})["notebooks"][0]["name"] == "助手用的"
     first = tools["runtime_notebook_read"]["handler"]({"notebook": nb_id})["cells"][0]["id"]

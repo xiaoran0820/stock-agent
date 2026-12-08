@@ -288,19 +288,65 @@ q_problem, python, running, queued, outputs: {格子: {run, outputs, count, stat
 （接口实现后补全示例和注意事项，见第 2 节；做完会给三个会话各发一句。）
 
 运行环境自己也往工具目录（`register` 返回的 `tools`）里放几样，给助手和外部 AI 用：`runtime_run_python`（一次性跑一段代码，
-`effects` 是 `write`、`delete`、`external`——跑代码什么都可能做）、笔记本的列出 / 读 / 改一格 / 跑一格。开关关着时都返回"运行环境没有打开"。
+`effects` 是 `code`、`write`、`delete`、`external`——跑代码什么都可能做；`code` 是方案 8.10 的标签，助手据此每次先问）、笔记本的列出 / 读 / 改一格 / 跑一格。开关关着时都返回"运行环境没有打开"。
 要不要先问用户由助手的权限档决定（tx-agent）。
 
-### 9.1 导出到 Colab、导回（方案 8.9，`stockagent/server/runtime/colab.py`）
+### 9.1 导出到 Colab、导回（方案 8.9，`stockagent/server/runtime/colab.py`、`colab_helper.py`）
 
-底座在这里，哪些任务能导、导什么归 tx-quant。打算的接口（做的时候先查 Colab 的官方说明再定细节）：
+底座在这里，哪些任务能导、导什么归 tx-quant。Colab 那边用到的接口按官方的 FAQ 和 colabtools 的源码
+（`google/colab/files.py`、`drive.py`，2026-12-09 读）定的，依据写在 `colab_helper.py` 开头。**没有在真的 Colab 上跑过。**
 
-- `rt.colab.export(job_id, code_files: {路径: 源码}, params: dict, data: {名字: 值或文件}, entry: str) -> {ipynb: bytes, data_files: […], fingerprint}`：
-  生成一个自带一切的 `.ipynb`——源码打进笔记本、参数、小数据直接打进去（大的另给文件，笔记本里有一格让用户上传）、
-  最后一格把结果打成压缩包并下载；**不带任何密钥**（有测试：把应用里存的各种密钥都设上，导出的文件里一个都找不到）。
-- `rt.colab.import_result(zip_bytes) -> {job_id, fingerprint, files}`：核对任务号、代码和数据的指纹，对不上就拒收并说明。
-- 验证：本机另起一个干净的工作进程，把导出的笔记本一格一格跑（`google.colab` 用替身），导回后和本机直接跑的数字对上。
-  **没有在真的 Colab 上跑过**，页面和这里如实写。
+**怎么用**（`rt = getattr(deps.app.state, "runtime", None)`，`rt.colab` 不要求运行环境开着——导出、导回都不在本机跑代码）：
+
+```python
+from stockagent.server.runtime.colab import Job, collect_sources   # 只 import 这两个名字；别的走 rt.colab
+
+code, third_party = collect_sources(["stockagent.backtest.rl_tune"])  # 顺着 import 收齐 stockagent 里的源码（含 __init__.py）
+exp = rt.colab.export_job(Job(
+    kind="rl_tune",                       # 自己起的种类名（小写），导回时按它找处理函数；不能叫 notebook
+    title="强化学习调参：淡定猴，沪深300 抽 60 只",
+    code=code,                            # {相对路径: 源码}；代码要读的 .json 这类数据文件自己加进来
+    entry="stockagent.backtest.rl_tune:colab_main",
+    params={...},                         # JSON
+    data={"prices.npz": blob, ...},       # {文件名（可带子目录）: bytes}；≤2 MB 的打进笔记本（合计 ≤8 MB），其余另给一个压缩包
+    describe=["沪深300 抽样 60 只的日线，2005-01 ~ 2026-11", ...],   # 给人看的"带上去的东西"，导出的第一格和页面都显示
+    meta={...},                           # 你自己的记录，导回时原样还给你
+    import_hint="在研究页……导回",          # 结果去哪里导回（默认是运行环境页）
+))
+# exp = {job_id, kind, title, created, files: [{name, size, what}], describe, warnings, fingerprints, imported, ...}
+# 文件：rt.colab.file(job_id, name) -> Path；网页下载走 GET /api/runtime/colab/{job_id}/files/{name}
+
+rt.colab.on_import("rl_tune", handler)    # handler(Imported) -> {"text": "记成了一次运行", ...}；抛 RuntimeProblem 就是不收
+```
+
+- 入口函数：`entry(params, data_dir: Path, out_dir: Path, progress) -> 能存成 JSON 的结果`。大的数组写成文件放进
+  `out_dir`（导回时原样带回）。**长任务分段**：`progress.step(键, 函数, 参数…)` 第一次算完存下来，重跑时直接读
+  （键是能存成 JSON 的东西，如 `["fold", 3]`）；也有 `progress.put / get / has`。进度默认在 `/content` 下（同一个运行时里
+  重跑能接上），笔记本里有一格可选的"存到云端硬盘"（运行时被回收以后也能接上）。进度文件用 pickle，只在 Colab 上用、不导回。
+- 只能用标准库和 Colab 上有的包：Colab 预装了哪些包，FAQ 里没列。`collect_sources` 返回的第三方包名单（numpy、pandas……）
+  拿去自己判断；要另装的话目前没做（需要时说一声，我加一格 `pip install`）。导出的笔记本在测试里是用 `python -I -S`
+  （连 site-packages 都没有）跑的，证明它不靠仓库、不靠本机装的东西。
+- 导回：页面（或你的页面）把压缩包 POST 到 `/api/runtime/colab/import`（请求体就是压缩包，过运行环境的门槛：
+  Origin、`X-Requested-With`、口令，见第 1 节；不要求开关打开），或者服务里直接 `rt.colab.import_result(bytes 或文件对象)`。
+  核对：任务号是这台电脑导出过的；代码、参数、数据的指纹是 Colab 上跑的时候现算的，和导出时一样；Colab 上改过源码或参数
+  （或者在笔记本任务里多跑了别的格子）的，那边打包时就标上，这边拒收并说明；每个结果文件的 SHA-256 和大小对得上；
+  没有清单以外的文件、链接文件、跳出目录的路径；比清单写的大就停（防压缩炸弹）。同一份结果再导一次返回 `again: True`，不再调处理函数。
+- `Imported`：`job_id, kind, title, meta, result（入口函数的返回值）, files（{相对路径: Path}，只在调用期间有效）, info
+  （在哪儿跑的 colab、python 版本、用时、分段进度的新算 / 接着用段数）`。**结果文件当不可信的数据读**：JSON / CSV /
+  `np.load(..., allow_pickle=False)`，不要 `pickle.load`。"偷看未来"的检查照样做（方案 8.9）。
+- **不带密钥**：只放你给的源码、参数、数据和 `colab_helper.py`，不读环境变量、不读设置；另外导出前查一遍看盘助手自己存的
+  密钥（数据目录里 JSON 设置文件中名字像 key / token / secret / password / webhook 的值），出现在源码、参数、数据里就拒绝导出；
+  像密钥的写法（`sk-…`、`api_key = "…"`）出现就在 `warnings` 里提醒。存在数据库里的口令（外部 AI 的接入口令）不在查的范围。
+- 安装包版（PyInstaller）里没有 `.py` 源码：`colab_helper.py` 和 `collect_sources` 都读不到，导出会说"安装包里没带……"。
+  要在安装包里也能导出，`packaging/desktop/kanpan.spec` 的 `datas` 里要加上 `colab_helper.py`（训练任务还要加它要带的源码）——归 leader。
+
+运行环境页自己的用法：笔记本的「…」菜单里「导出到 Colab…」（kind 是 `notebook`：格子原样带过去，前面加辅助代码和选的数据文件，
+最后一格把格子在工作目录里新写、改过的文件打包；导回的文件放到工作目录的 `colab/<任务号>/` 下）。笔记本任务靠 IPython 的
+`post_run_cell` 事件记下跑过哪些格子（`result.info.raw_cell`、`result.success`），没在真的 IPython 里试过，测试里用的是替身。
+
+HTTP（都在 `/api/runtime/` 下，过门槛）：`GET notebooks/{id}/colab`（导出前看：几格、用没用 q、像密钥的提醒、可选的数据文件）、
+`POST notebooks/{id}/colab {files: [...]}`（这两个要运行环境开着）、`GET colab`（全部导出的任务）、`GET colab/{job_id}`、
+`GET colab/{job_id}/files/{name}`、`DELETE colab/{job_id}`、`POST colab/import`。
 
 ## 10. 参考了 Talyx 的什么
 
@@ -337,7 +383,7 @@ q_problem, python, running, queued, outputs: {格子: {run, outputs, count, stat
 - 值过进程边界：普通值、numpy 各种 dtype（含大端、不连续、0 维）、pandas 各种列和索引（带时区、MultiIndex、重复列名）原样回来；
   解码遇到不认识的标签、object 数组的原始字节、字节数对不上、引用不存在的字节段都报错；200 万个数的数组来回不变成列表。
 - 一次性运行：输入输出、取不到的变量记在 `missing`、每次都是新进程、报错的行号和只留用户代码那几层、语法错误的行号、
-  `sys.exit` 算出错不算崩溃、超时中断（`time.sleep`）、不理中断的代码 2 秒后被杀、`os._exit` 和真的段错误不连累服务、
+  `sys.exit` 算出错不算崩溃、超时中断（`time.sleep`）、不理中断的代码 2 秒后被杀、`os._exit` 和被 SIGKILL 杀掉不连累服务（测试里不用真的段错误：这台 Mac 上会弹"Python 意外退出"）、
   输出超过 1 MB 截断并说明、`input()` 不能用、中文和 emoji 来回、并行跑、开关关掉时正在跑的被停下并说明原因。
 - 环境：假的 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`…_TOKEN`、`AWS_SECRET_…`、`…PASSWORD`、`…CREDENTIAL…`、`…AUTH`
   都没传过去（只比较变量名，不打印值），普通变量照传；项目的 `.env` 不会被用户代码间接读进来；测试里的工作进程连不了外网。
