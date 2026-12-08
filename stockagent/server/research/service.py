@@ -12,6 +12,7 @@ from . import formula as formula_mod
 from . import model as model_mod
 from . import specs
 from . import strategy as strategy_mod
+from . import sweep as sweep_mod
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
 from .holdout import Holdouts, cut_before
@@ -176,6 +177,36 @@ class Research:
                                lambda job: self.run_backtest(job, spec), params={"pool": spec["pool"]})
         return {"job": job.public()}
 
+    # ---- 参数扫描、滚动验证 ----
+    def _record_try(self, spec: dict, sharpe: float | None) -> None:
+        self.tries.record(specs.strategy_key(spec), specs.spec_key(spec), sharpe)
+
+    def run_sweep(self, job: Job | None, spec: dict) -> dict:
+        base = specs.backtest_spec(spec["base"])
+        panel, notes = self.sample(base["pool"], base["end"])
+        compute = lambda signal: self.signal_scores(signal, panel)          # noqa: E731
+        if spec["kind"] == "sweep":
+            out = sweep_mod.run_sweep(panel, spec, compute, job, self._record_try)
+        else:
+            out = sweep_mod.run_walk(panel, spec, compute, job)
+            for c in spec["combos"]:                                         # 滚动验证试过的组合也算尝试（没有整段的夏普）
+                self._record_try(c["spec"], None)
+        out["notes"] = notes + out["notes"] + list(panel.notes) + [DISCLAIMER, CONCLUSION]
+        out["tries"] = self.tries.count(specs.strategy_key(base))
+        out["holdout"] = self.holdouts.counts(base["pool"], specs.spec_key(base))
+        out["spec"] = {k: v for k, v in spec.items() if k != "combos"}
+        return out
+
+    def start_sweep(self, body: dict, walk: bool = False) -> dict:
+        spec = sweep_mod.sweep_spec(body or {}, walk)
+        base = spec["combos"][0]["spec"]
+        self.warehouse.panel(base["pool"])
+        title = ("滚动验证" if walk else "参数扫描") + f"：{len(spec['combos'])} 组" + (
+            "（" + " × ".join(a["label"] for a in spec["axes"]) + "）" if spec["axes"] else "")
+        job = self.jobs.submit("walk" if walk else "sweep", title, lambda job: self.run_sweep(job, spec),
+                               params={"pool": base["pool"], "cells": len(spec["combos"])})
+        return {"job": job.public()}
+
     def export_job(self, job_id: str, part: str) -> tuple[str, str]:
         """把一个做完的任务结果里的一部分导出成 CSV：(文本, 文件名)。"""
         job = self.jobs.get(job_id)
@@ -195,6 +226,8 @@ class Research:
             "models": model_mod.KIND_NAMES,
             "allocation_methods": allocation_mod.METHODS,
             "benchmarks": strategy_mod.BENCH_NAMES,
+            "sweep_axes": sweep_mod.AXES,
+            "sweep_metrics": sweep_mod.METRICS,
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }

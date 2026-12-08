@@ -102,6 +102,14 @@ def register(deps):
     def backtest_run(body: SpecBody):
         return _guard(research.start_backtest, body.spec)
 
+    @app.post("/api/research/sweep/run")
+    def sweep_run(body: SpecBody):
+        return _guard(research.start_sweep, body.spec, False)
+
+    @app.post("/api/research/walk/run")
+    def walk_run(body: SpecBody):
+        return _guard(research.start_sweep, body.spec, True)
+
     @app.post("/api/research/snapshot")
     def signal_snapshot(body: SpecBody):
         return _guard(research.snapshot, body.spec, body.date)

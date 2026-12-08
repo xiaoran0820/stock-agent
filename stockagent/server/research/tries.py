@@ -15,9 +15,10 @@ class Tries:
         self.db = db
 
     def record(self, strategy_key: str, combo_key: str, sharpe: float | None) -> None:
+        """同一组参数跑几次都只算一组；没有夏普的（滚动验证里的组合）不覆盖已经记下的夏普。"""
         self.db.execute("INSERT INTO tries (strategy_key, combo_key, sharpe, at) VALUES (?,?,?,?) "
-                        "ON CONFLICT(strategy_key, combo_key) DO UPDATE SET sharpe=excluded.sharpe, at=excluded.at",
-                        (strategy_key, combo_key, sharpe, now_iso()))
+                        "ON CONFLICT(strategy_key, combo_key) DO UPDATE SET sharpe=COALESCE(excluded.sharpe, tries.sharpe), "
+                        "at=excluded.at", (strategy_key, combo_key, sharpe, now_iso()))
 
     def sharpes(self, strategy_key: str) -> list[float]:
         rows = self.db.rows("SELECT sharpe FROM tries WHERE strategy_key=? AND sharpe IS NOT NULL", (strategy_key,))

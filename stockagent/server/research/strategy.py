@@ -26,7 +26,7 @@ def config(spec: dict, cost_multiple: float | None = None) -> portfolio.Config:
 
 
 def plan(panel, score: np.ndarray, first: int, spec: dict, i_from: int | None = None, i_to: int | None = None,
-         job=None) -> tuple[list[int], dict, list[str]]:
+         job=None, returns: np.ndarray | None = None) -> tuple[list[int], dict, list[str]]:
     """调仓日和每个调仓日的目标权重。i_from / i_to 限定决定日的范围（滚动验证分段用）。"""
     t_len = len(panel.dates)
     start = panel.first_on_or_after(spec["start"]) if spec["start"] else 0
@@ -37,15 +37,16 @@ def plan(panel, score: np.ndarray, first: int, spec: dict, i_from: int | None = 
     days = portfolio.schedule(score, lo, hi, spec["rebalance"], MIN_NAMES)
     if len(days) < 2:
         raise ResearchError("能调仓的日子不到 2 次：区间太短，或者打分要的数据太长")
-    decisions, notes = portfolio.decide(panel, score, spec, days, job=job)
+    decisions, notes = portfolio.decide(panel, score, spec, days, returns=returns, job=job)
     return days, decisions, notes
 
 
 def simulate(panel, score: np.ndarray, first: int, spec: dict, *, cost_multiple: float | None = None,
              i_from: int | None = None, i_to: int | None = None, end: int | None = None, prepared=None,
-             job=None) -> dict:
-    """只撮合：{"res", "days", "i0", "i1", "returns", "sharpe", "notes"}。prepared 是 plan 的结果（扫描时可以复用）。"""
-    days, decisions, notes = prepared or plan(panel, score, first, spec, i_from, i_to, job)
+             job=None, returns: np.ndarray | None = None) -> dict:
+    """只撮合：{"res", "days", "i0", "i1", "returns", "sharpe", "notes"}。prepared 是 plan 的结果（扫描时可以复用）；
+    returns 是各只股票的日收益（权重不是等权时要用，反复跑时先算好传进来）。"""
+    days, decisions, notes = prepared or plan(panel, score, first, spec, i_from, i_to, job, returns)
     i0 = days[0]
     i1 = len(panel.dates) - 1 if end is None else end
     res = portfolio.run(panel, decisions, config(spec, cost_multiple), i0, i1)
