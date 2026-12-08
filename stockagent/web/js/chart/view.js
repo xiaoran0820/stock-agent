@@ -273,8 +273,11 @@ export default class ChartView {
     if (!c || !c.data) { this.head.setStatus("按写明的规则画图、算指标、设提醒"); return; }
     const d = c.data;
     const last = d.bars.d[d.bars.d.length - 1];
-    this.head.setStatus(`${d.name || d.symbol} ${d.symbol} · ${this.periodName(d.period)} · ${this.typeName(d.chart_type)}`
-      + `${last ? ` · ${c.replay ? "回放到" : "截至"} ${last}` : ""}${this.cells.length > 1 ? ` · ${this.cells.length} 格` : ""}`);
+    const parts = [`${d.name || d.symbol} ${d.symbol}`, this.periodName(d.period), this.typeName(d.chart_type)];
+    if (last) parts.push(`${c.replay ? "回放到" : "截至"} ${last}`);
+    if (this.cells.length > 1) parts.push(`${this.cells.length} 格`);
+    // 每一段自己不折行（窄屏上日期会被折成"2026-12-"和"08"两行），要折就在点号那里折
+    this.head.setStatus(...parts.flatMap((p, i) => [i ? " · " : "", h("span", { class: "ct-nowrap" }, p)]));
   }
 
   periodName(p) { return this.periodNames?.get(p) || p; }
@@ -411,7 +414,7 @@ export default class ChartView {
         onClick: () => { s.adjust = s.adjust === "none" ? "qfq" : "none"; cell.load(); this.saveLayout(); } },
       { label: "给十字线那根记一笔（双击 K 线也行）", icon: "blank", onClick: () => this.noteAt(cell, cell.hoverIndex ?? (cell.bars ? cell.bars.t.length - 1 : 0)) },
       { label: "这只股票的笔记…", icon: "blank", onClick: () => P.notesSheet(this, cell) },
-      { label: "给这只股票设警报…", icon: "alert", onClick: () => P.alertEditor(this, null, { symbol: s.symbol, period: s.period }) },
+      { label: "给这只股票设警报…", icon: "blank", onClick: () => P.alertEditor(this, null, { symbol: s.symbol, period: s.period }) },
     );
     openMenu(anchor, items, "这格图");
   }

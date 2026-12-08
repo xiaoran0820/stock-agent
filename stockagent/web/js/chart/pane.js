@@ -460,7 +460,8 @@ export class ChartCell {
       layout: { background: { type: lc.ColorType.Solid, color: t.surface }, textColor: t.ink2, fontSize: 11, fontFamily: t.fontUi,
                 attributionLogo: false, panes: { separatorColor: t.line, separatorHoverColor: t.line, enableResize: true } },
       grid: { vertLines: { visible: false }, horzLines: { color: t.grid, style: lc.LineStyle.Solid } },
-      rightPriceScale: { borderVisible: false, mode: this.spec.compare.length && !index ? lc.PriceScaleMode.Percentage : lc.PriceScaleMode.Normal },
+      // 这里的设置是每个窗格右边刻度的默认值：对比时只把主图换成百分比（下面建好指标栏以后单独设），指标栏照旧
+      rightPriceScale: { borderVisible: false, mode: lc.PriceScaleMode.Normal },
       timeScale: { borderColor: t.line, minBarSpacing: 1, fixLeftEdge: true, fixRightEdge: true, timeVisible: this.minute,
                    secondsVisible: false,
                    tickMarkFormatter: index ? (time) => { const k = keyAt(time); return k.length > 10 ? k.slice(5, 16) : k.slice(2); } : undefined },
@@ -482,6 +483,8 @@ export class ChartCell {
     this.main.attachPrimitive(this.drawings.layer);
     this.fpOn = false;
     this.addIndicators(chart, t);
+    // 对比时主图换成百分比。要在指标栏都建好以后再设：图表库把这个设置同时记成整张图的默认值，之后新建的窗格会跟着变成百分比
+    if (this.spec.compare.length && !index) this.main.priceScale().applyOptions({ mode: lc.PriceScaleMode.Percentage });
     this.updateData();
     const panes = chart.panes();
     if (panes.length > 1) {

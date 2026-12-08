@@ -259,6 +259,7 @@
 .ct-row-title b { font-weight: 600; }
 .ct-row-title .code { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
 .ct-row-meta { font-size: var(--fs-xs); color: var(--text-2); }
+.ct-nowrap { white-space: nowrap; }
 .ct-row-warn { display: block; margin-top: 2px; color: var(--watch-text); }
 .ct-row-sub {
   margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2);
@@ -268,7 +269,13 @@
 .ct-empty { padding: var(--sp-4) 0; font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
 .ct-busy { display: flex; align-items: center; gap: var(--sp-2); }
 .ct-list .empty-state { padding: var(--sp-5) 0; }
-@container stage (max-width: 599px) { .ct-row { flex-wrap: wrap; } }
+@container stage (max-width: 599px) {
+  .ct-row { flex-wrap: wrap; }
+  /* 手机上图例折成几行会盖住半张图：每个窗格只占一行，放不下的左右滑着看 */
+  .ct-legend { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; pointer-events: auto; }
+  .ct-legend::-webkit-scrollbar { display: none; }
+  .ct-leg { flex-wrap: nowrap; flex: none; }
+}
 @media (max-width: 520px) { .ct-row { flex-wrap: wrap; } .ct-row-acts { flex-wrap: wrap; } }
 
 .ct-code, .ct-textarea { height: auto; padding: var(--sp-2); resize: vertical; }

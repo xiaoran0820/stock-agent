@@ -60,6 +60,8 @@ const field = (label, control, hint) => h("label", { class: "field ct-field" }, 
   hint ? h("small", { class: "ct-hint" }, hint) : null);
 const group = (label, ...children) => h("div", { class: "field ct-field", role: "group", "aria-label": label }, h("span", {}, label), ...children);
 
+// 表单都带 novalidate：范围、整数这些由各自的 apply 用中文说清楚（浏览器自带的校验在 WKWebView 里可能一声不吭地拦下提交，
+// 步长和最小值对不齐时连默认值都提交不了，比如 min 1.01、step 0.5 时的 3）
 function numInput(value, { min, max, step = "any", placeholder } = {}) {
   return h("input", { class: "input", type: "number", inputmode: "decimal", value: value ?? "", min: min ?? null, max: max ?? null,
     step, placeholder: placeholder || null });
@@ -111,7 +113,7 @@ export function askText(title, initial = "", { multiline = false, max = 500, okL
     let close = null;
     const ok = () => { finish(input.value.trim() || null); close(); };
     if (multiline) input.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok(); } });
-    const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); ok(); } }, input,
+    const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); ok(); } }, input,
       h("div", { class: "ct-actions" }, h("span", { class: "grow" }),
         h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => close() }, "取消"),
         h("button", { class: "btn btn-small btn-primary", type: "submit" }, okLabel)));
@@ -258,7 +260,7 @@ function paramSheet(view, cell, id) {
       view.saveLayout();
       close();
     };
-    const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
+    const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
       h("p", { class: "ct-desc" }, spec.description),
       fields.length ? h("div", { class: "ct-fields" }, ...fields) : h("p", { class: "ct-hint" }, "这个指标没有参数。"),
       msg,
@@ -295,7 +297,7 @@ function paramSheet(view, cell, id) {
     view.saveLayout();
     close();
   };
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
     h("p", { class: "ct-desc" }, f.lang === "python" ? "用 Python 写的指标。" : `自己写的公式，画出：${(f.outputs || []).join("、")}。`,
       " 这里改的参数只用在这格图上，存下来的公式不变。"),
     ctl.size ? h("div", { class: "ct-fields" }, ...[...ctl].map(([k, el]) => field(k, el))) : h("p", { class: "ct-hint" }, "这个公式没有参数。"),
@@ -373,7 +375,7 @@ export function formulaEditor(view, f = null, cell = null, lang = "formula") {
     }
   };
   const canAdd = Boolean(cell) && !onChart;
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); save(canAdd); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); save(canAdd); } },
     py ? h("p", { class: "ct-warn", role: "note" }, icon("alert"), h("span", {}, PY_WARNING)) : null,
     h("div", { class: "ct-fields ct-fields-2" }, field("名字", name), group("画在哪", seg.el)),
     field(py ? "代码" : "公式", code),
@@ -481,7 +483,7 @@ export async function templatesSheet(view, cell) {
     }
   };
   const body = h("div", { class: "ct-panel" }, list,
-    h("form", { class: "ct-inline-form", onSubmit: (e) => { e.preventDefault(); save(); } },
+    h("form", { novalidate: true, class: "ct-inline-form", onSubmit: (e) => { e.preventDefault(); save(); } },
       field("把这一格存成模板（指标、参数和图表类型；同名的会被换掉）", name),
       h("button", { class: "btn btn-small btn-primary", type: "submit" }, "存成模板")),
     msg);
@@ -619,7 +621,7 @@ function operandPicker(ctx, side, init) {
     } else if (k === "footprint") {
       const of = meta.orderflow;
       const sideSel = selectEl([["buy", "主动买"], ["sell", "主动卖"]], o.side || "buy", "哪一边");
-      const ratio = numInput(o.ratio ?? of.ratio, { min: 1.01, max: 100, step: 0.5 });
+      const ratio = numInput(o.ratio ?? of.ratio, { min: 1.01, max: 100 });
       const run = numInput(o.run ?? of.run, { min: 1, max: 20, step: 1 });
       ratio.setAttribute("aria-label", "失衡倍数");
       run.setAttribute("aria-label", "连续几格");
@@ -785,7 +787,7 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
       showErr(msg, e.message);
     }
   };
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); submit(); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); submit(); } },
     h("p", { class: "ct-desc" }, h("b", {}, stock), ` ${symbol}`),
     field("按哪个周期的 K 线判断", periodSel),
     group("条件", conds.el),
@@ -923,7 +925,7 @@ export function scanSheet(view) {
       go.disabled = false;
     }
   };
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); run(); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); run(); } },
     h("p", { class: "ct-desc" }, `在自选股（最多 ${meta.limits.scan} 只）最新一根定下来的 K 线上，看这几个条件是不是都成立。`),
     field("周期", periodSel),
     group("条件", conds.el),
@@ -1020,7 +1022,7 @@ export function orderflowSheet(view, cell) {
   const fpPeriod = of.footprint_periods.includes(s.period);
   const isFp = s.chart_type === "footprint";
   const cluster = selectEl(Object.entries(of.clusters), s.footprint.cluster, "格子里显示什么");
-  const ratio = numInput(s.footprint.ratio ?? of.ratio, { min: 1.01, max: 100, step: 0.5 });
+  const ratio = numInput(s.footprint.ratio ?? of.ratio, { min: 1.01, max: 100 });
   const run = numInput(s.footprint.run ?? of.run, { min: 1, max: 20, step: 1 });
   const noHeat = market === "CN" || market === "HK";
   const heat = h("input", { type: "checkbox", checked: s.heatmap && !noHeat, disabled: noHeat });
@@ -1053,7 +1055,7 @@ export function orderflowSheet(view, cell) {
       title: fpPeriod ? null : "足迹图只有日线和分钟线",
       onClick: () => { if (!fpPeriod) { toast("足迹图只有日线和分钟线（周线、月线一根里的成交太多）：先换周期"); return; } apply("footprint"); } },
       "换成足迹图");
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(null); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(null); } },
     h("section", { class: "ct-sec" }, h("h3", {}, "足迹图"),
       h("p", { class: "ct-desc" }, `把每根 K 线按价位分成格，格里是主动买、主动卖的量（A 股是外盘 × 内盘）；`
         + `一格里一边是另一边的几倍算失衡，连续几格失衡标出来。放大到每根够宽时才画格子，窄了按蜡烛画。`),
@@ -1126,7 +1128,7 @@ export function brickSheet(view, cell) {
     close();
   };
   const boxLabel = type === "kagi" ? "转向幅度（价格）" : "格子大小（价格）";
-  const body = h("form", { class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
+  const body = h("form", { novalidate: true, class: "ct-panel ct-form", onSubmit: (e) => { e.preventDefault(); apply(); } },
     h("div", { class: "ct-fields" },
       keys.includes("source") ? field("按什么价格", source) : null,
       keys.includes("box") ? field(boxLabel, box, "空着就是自动：取窗口里最后一根的 ATR(14)，取整到最小变动价位。") : null,
