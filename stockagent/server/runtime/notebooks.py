@@ -67,23 +67,26 @@ def _output_size(output) -> int:
 
 
 def _clean_output(output) -> dict:
+    """整理成 nbformat 4.5 认的样子：每种输出只留规范里有的字段（规范不许多余的字段，多了 Jupyter 打开时会报"格式不对"）。
+    运行时的输出比文件里的多几样（报错的行号 line、整段文字 text），存的时候去掉。"""
     if not isinstance(output, dict) or output.get("output_type") not in ("stream", "display_data", "execute_result", "error"):
         return {"output_type": "stream", "name": "stderr", "text": "（这条输出的格式不认识，没有保存）\n"}
     if _output_size(output) > MAX_OUTPUT:
         return {"output_type": "stream", "name": "stderr", "text": TOO_BIG + "\n"}
-    out = dict(output)
-    if out["output_type"] == "stream":
-        out["name"] = "stderr" if out.get("name") == "stderr" else "stdout"
-        out["text"] = _text(out.get("text"))
-    elif out["output_type"] in ("display_data", "execute_result"):
-        data = out.get("data") if isinstance(out.get("data"), dict) else {}
-        out["data"] = {k: (_text(v) if k.startswith("text/") else v) for k, v in data.items()}
-        out["metadata"] = out.get("metadata") if isinstance(out.get("metadata"), dict) else {}
-        if out["output_type"] == "execute_result":
-            out["execution_count"] = out.get("execution_count") if isinstance(out.get("execution_count"), int) else None
-    else:
-        out["traceback"] = [str(x) for x in (out.get("traceback") or [])]
-        out["ename"], out["evalue"] = str(out.get("ename") or ""), str(out.get("evalue") or "")
+    kind = output["output_type"]
+    if kind == "stream":
+        return {"output_type": "stream", "name": "stderr" if output.get("name") == "stderr" else "stdout",
+                "text": _text(output.get("text"))}
+    if kind == "error":
+        return {"output_type": "error", "ename": str(output.get("ename") or ""), "evalue": str(output.get("evalue") or ""),
+                "traceback": [str(x) for x in (output.get("traceback") or [])]}
+    data = output.get("data") if isinstance(output.get("data"), dict) else {}
+    out = {"output_type": kind,
+           "data": {str(k): (_text(v) if str(k).startswith("text/") else v) for k, v in data.items()},
+           "metadata": output.get("metadata") if isinstance(output.get("metadata"), dict) else {}}
+    if kind == "execute_result":
+        count = output.get("execution_count")
+        out["execution_count"] = count if isinstance(count, int) and not isinstance(count, bool) else None
     return out
 
 

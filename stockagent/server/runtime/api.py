@@ -344,7 +344,7 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
                 "在一个和服务分开的全新 Python 进程里跑一段代码，返回打印的内容、指定变量的值（默认取 result）、"
                 "报错的行号和调用栈。进程跑完就扔掉，变量不留。最长等 120 秒。"
                 "代码以用户的身份和权限运行，没有沙箱：能读写用户的文件、能联网，所以先说清要跑什么。"
-                "用户没有在「设置 → 运行环境」里打开时返回「运行环境没有打开」，这时不要替用户打开。"),
+                "用户没有在「运行环境 → 设置」里打开时返回「运行环境没有打开」，这时不要替用户打开。"),
             "effects": ["write", "delete", "external"],
             "input_schema": {
                 "type": "object",

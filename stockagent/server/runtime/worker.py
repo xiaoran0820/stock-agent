@@ -267,7 +267,9 @@ def table_json(value, rows: int = TABLE_ROWS):
     elif not isinstance(value, pd.DataFrame):
         return None
     shape = [int(frame.shape[0]), int(frame.shape[1])]
-    if not isinstance(frame.index, pd.RangeIndex) or any(n is not None for n in frame.index.names):
+    plain = isinstance(frame.index, pd.RangeIndex) and frame.index.start == 0 and frame.index.step == 1
+    if not plain or any(n is not None for n in frame.index.names):
+        # 页面左边的行号就是第几行；别的索引（日期、从 100 开始的切片）当成一列放进来，不丢
         frame = frame.reset_index(allow_duplicates=True)
     head = frame.head(rows)
     columns = []
@@ -321,6 +323,7 @@ def _brief(value) -> str:
     return ""
 
 
+_HERE = os.path.abspath(__file__)
 PIP_RE = re.compile(r"^\s*[%!]\s*(pip3?|conda|mamba|micromamba|uv)\b")
 
 
@@ -594,6 +597,8 @@ class Worker:
             if fr.filename in self.user_files or self._in_files(fr.filename):
                 started = True
                 shown.append(fr)
+            elif os.path.abspath(fr.filename) == _HERE:
+                continue                                        # 运行环境自己的（中断时的信号处理）：不算用户要看的
             elif started:
                 hidden += 1
                 lib = _lib_name(fr.filename)
@@ -844,12 +849,28 @@ def _no_network() -> None:
     socket.getaddrinfo = getaddrinfo
 
 
+class MissingQ:
+    """q 没载进来时放在命名空间里的替身：一用就说清为什么（不然只会看到 NameError: name 'q' is not defined）。"""
+
+    def __init__(self, why: str) -> None:
+        self._why = why
+
+    def __getattr__(self, name):
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise RuntimeError(self._why)
+
+    def __repr__(self) -> str:
+        return f"<q 不能用：{self._why}>"
+
+
 def _preload_q(worker: Worker) -> None:
     import importlib
 
     target = "stockagent.server.research.qapi"
     try:
         worker.ns["q"] = importlib.import_module(target)
+        return
     except ModuleNotFoundError as exc:
         if exc.name and target.startswith(exc.name):
             worker.q_problem = "q 还不能用：量化模块的 q 入口（stockagent/server/research/qapi.py）还没写好"
@@ -857,6 +878,7 @@ def _preload_q(worker: Worker) -> None:
             worker.q_problem = f"q 载入出错：缺少 {exc.name}"
     except Exception as exc:                                    # noqa: BLE001
         worker.q_problem = f"q 载入出错：{type(exc).__name__}: {exc}"[:500]
+    worker.ns["q"] = MissingQ(worker.q_problem)
 
 
 def main(argv: list[str] | None = None) -> int:

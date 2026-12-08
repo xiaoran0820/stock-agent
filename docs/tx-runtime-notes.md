@@ -147,14 +147,15 @@ with rt.session(label="quant.strategy") as s:
   **单个输出超过 2 MB 不保存**，换成一行"输出太大，没有保存；再跑一次这一格就能看到"。
 - 内核：每个笔记本一个 `Session`，第一次跑格子时启动；跑的格子排队（Jupyter 的规矩），中断时当前格得到
   `KeyboardInterrupt`，排在后面的不跑（"前面的格子被中断了"）。内核意外退出：写明退出码和最后几行错误输出，变量没了，点重启继续。
-- 输出用 nbformat 的写法：`stream`、`execute_result` / `display_data`（`data` 里按类型）、`error`（`ename`、`evalue`、`traceback`，多一个 `line`）。
+- 输出用 nbformat 的写法：`stream`、`execute_result` / `display_data`（`data` 里按类型）、`error`（`ename`、`evalue`、`traceback`；
+  事件里多一个 `line`，存文件时去掉——nbformat 4.5 的输出不许有多余的字段，多了 Jupyter 打开时报格式不对）。
   `data` 里会出现的类型：`text/plain`；`application/vnd.kanpan.table+json`（DataFrame、Series：`{shape, columns: [{name, type, missing}], rows: 前 500 行}`）；
   `image/png`（base64，matplotlib 的图——要用户自己装 matplotlib，工作进程用 Agg 后端，每格跑完把新画的图收进输出）；
   `application/vnd.kanpan.chart+json`（内核里自带的 `chart(数据, kind="line")`，不靠任何新依赖，页面用 SVG 画折线 / 柱状）。
   **不出 HTML 输出**（`_repr_html_`）：页面里渲染别人生成的 HTML 有跨站脚本的风险，表格走上面的 JSON。
 - `input()`：格子里调用时页面在输出末尾给一个输入框；一次性的 `rt.run` 里调用会报错"这里不能用 input()"。
-- `q.*`：内核启动时 `import stockagent.server.research.qapi as q`（tx-quant 写，写好后会通知我）；载入失败时 `q` 不存在，
-  内核状态里写原因。对 `qapi.py` 的要求：import 时不联网、不做重活；**不要调 `config.get_settings()`**（它会读项目的 `.env`），
+- `q.*`：内核启动时 `import stockagent.server.research.qapi as q`（tx-quant 写，`769c817`，用法在 `docs/tx-quant-notes.md` 第 3 节）；
+  载入失败时 `q` 换成一个占位对象，一用就报"q 不能用：<原因>"，内核状态（快照的 `q_problem`）里也写原因。对 `qapi.py` 的要求：import 时不联网、不做重活；**不要调 `config.get_settings()`**（它会读项目的 `.env`），
   数据目录读环境变量 `STOCKAGENT_DATA_DIR`（工作进程里设成服务的数据目录）。
 - 格子里写 `%pip`、`!pip` 这类的，拒绝并提示"到「装包」页装"（Talyx 也这样）。
 
@@ -362,4 +363,29 @@ Windows 上用户代码自己起的子进程，杀工作进程时不会跟着被
 太大的输出换成说明、版本号对不上 409、导入 Jupyter 的笔记本再下载回来；格子按顺序跑、变量留着、`execute_result`、
 出错后排着的格子取消、中断后变量还在、重启后变量没了、不理中断的代码重启才停、内核崩了写明退出码、下次跑自动起新的、
 `input()` 从页面回答、表格和自带的图出 JSON 不出 HTML、漏了事件给快照、长轮询有事马上回、关开关停内核、删笔记本停内核；
-助手的四个工具。q 还没写好（tx-quant），内核照样能用，状态里写原因。
+助手的四个工具。q 载入失败时内核照样能用，一用 q 就报原因。
+
+### 笔记本的页面（第 5 节）
+
+做了：`stockagent/web/js/runtime/`（`api.js` 带口令的请求、`outputs.js` 画输出、`notebook.js` 编辑器、`view.js` 整页）、
+`stockagent/web/css/runtime.css`，`registry.js` 加了一行。导航里叫「运行环境」，地址 `#/runtime`（笔记本列表）、
+`#/runtime/nb/<id>`、`#/runtime/settings`（开关、允许别的设备、现在开着的内核）。导航图标用的是现有的 `panel`
+（`ui.js` 的图标里没有"代码"那种，`ui.js` 不归我改）。
+
+- 开关关着时整页只有一句说明和"打开运行环境"（先讲清没有沙箱）；别的设备上、没允许时说要到这台电脑上打开。
+- 格子：Shift+Enter 跑完到下一格、Ctrl/⌘+Enter 原地跑、Alt+Enter 跑完在下面加一格；Tab 缩进、回车跟着上一行缩进（冒号结尾多缩 4 格）；
+  输入法选字时（`isComposing`）这些键都不管。Markdown 格离开时渲染、点一下回到编辑。
+- 输出：文字（去掉 ANSI 颜色码、处理 `\r`）、报错（中断时标题写"被中断了"）、表格（行号列、缺失值浅色、整数值的浮点列照样写 `.0`）、
+  自带的图（SVG，刻度按 Heckbert 的 nice numbers，纵轴用万 / 亿，指到哪一列图例显示那一列的值，宽度变了重画）、PNG。**从不当 HTML 渲染**。
+- 变量：宽屏（内容区 ≥1100）在右边一栏，窄屏从底下弹出；DataFrame、Series、ndarray 能点开看前几行。
+- 保存：停 2 秒存、最多 20 秒存一次、跑格子前存、关页面时用 keepalive 存（正文不超过 6 万字时）。存的时候版本号对不上：只有输出变了就
+  直接读最新的；源码也改了就停下来让人选"把这边的另存一份"或"打开最新的（这边没存的改动会丢掉）"。
+- 重启要点两下（3 秒内），删一格能撤销（8 秒），删笔记本要在弹框里再点一次。
+
+验证（浏览器面板，`STOCKAGENT_DATA_DIR` 指向临时目录、端口 8070 另起的实例）：关着时的页面和打开；新建；报错带格子号和行号；
+print 和表格；自动保存后刷新输出还在；图（含指上去的图例）；`input()`；宽屏的变量栏和 DataFrame 预览；中断（排着的格子取消并说明）；
+两下重启后变量清空；Markdown；导入 .ipynb（名字取文件名、输出和编号留着）；别处改过时的提示和"另存一份"；从列表删掉；
+375 宽的手机布局（工具条一行、按钮只留图标）；1024 宽浅色（含图的配色）和深色。`tests/test_web_assets.py` 核对 import 都找得到。
+
+没验到：WebKit（Safari、Mac 版窗口、iPhone 版）里没看；pywebview 窗口里点"下载 .ipynb"会不会真的存下文件；关页面时的 keepalive 保存
+只在代码里，没在浏览器里试关页面；Windows 上没看。

@@ -83,7 +83,10 @@ def test_code_that_ignores_interrupts_is_killed(rt):
 def test_a_crashing_worker_does_not_take_the_service_down(rt):
     res = rt.run("import os\nos._exit(7)")
     assert res.status == "crashed" and "退出码 7" in res.error["evalue"]
-    res = rt.run("import faulthandler\nfaulthandler._sigsegv()")          # 真的段错误
+    # 被信号直接杀掉。不用真的段错误（faulthandler._sigsegv）：这台 Mac 的 Python 是 framework 版，可执行文件在
+    # Python.app 里，段错误一次 macOS 就弹一次"Python 意外退出"、存一份崩溃报告——2026-12-08 一晚上弹了 11 次。
+    # Windows 没有 SIGKILL，os.kill 配 SIGTERM 在那边是 TerminateProcess，一样是不打招呼就没了。
+    res = rt.run("import os, signal\nos.kill(os.getpid(), getattr(signal, 'SIGKILL', signal.SIGTERM))")
     assert res.status == "crashed"
     assert rt.run("result = 1 + 1").values == {"result": 2}                # 服务照常
 
@@ -316,3 +319,25 @@ def test_input_in_a_session_asks_the_caller(rt):
         res = s.execute("name = input('哪只？')\nname", allow_input=True, on_event=answer)
         assert res.ok and res.outputs[-1]["data"]["text/plain"] == "'茅台'"
         assert "哪只？茅台" in res.stdout
+
+
+def test_q_that_failed_to_load_says_why_when_used(monkeypatch):
+    """q 载不进来时命名空间里放一个替身：一用就说清为什么，而不是 NameError。"""
+    import importlib
+
+    from stockagent.server.runtime import worker as wk
+
+    def missing(name):
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    monkeypatch.setattr(importlib, "import_module", missing)
+    fake = type("W", (), {})()
+    fake.ns, fake.q_problem = {}, None
+    wk._preload_q(fake)
+    assert "还没写好" in fake.q_problem
+    q = fake.ns["q"]
+    with pytest.raises(RuntimeError, match="还没写好"):
+        q.load("600519")
+    assert "不能用" in repr(q)
+    with pytest.raises(AttributeError):
+        q.__array__                                              # numpy 之类探测特殊属性时照常说没有

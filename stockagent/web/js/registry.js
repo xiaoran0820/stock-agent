@@ -43,6 +43,7 @@ export const MODULES = [
   { id: "pa", label: "价格行为", icon: "pa", need: "pa", backend: "pa", load: () => import("./pa/view.js"), css: ["/css/pa.css"],
     keywords: "jgxw pa price action 价格行为 计划 证据 预测 关键位 交易倾向", actions: paActions },
   { id: "news", label: "快讯", icon: "news", view: NewsView, tab: true, keywords: "kx news 新闻 7x24" },
+  { id: "runtime", label: "运行环境", icon: "panel", need: "runtime", backend: "runtime", load: () => import("./runtime/view.js"), css: ["/css/runtime.css"], keywords: "yxhj bjb python notebook jupyter ipynb 笔记本 代码 colab" },
 ];
 
 /** 价格行为在命令面板里的操作：行情页正在看一只股票时「价格行为分析：<名字>」；价格行为页有结果时「带去问助手」。 */

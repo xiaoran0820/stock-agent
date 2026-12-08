@@ -120,6 +120,33 @@ def test_saving_checks_the_version_and_drops_huge_outputs(tmp_path):
         store.read("../../etc/passwd")
 
 
+# nbformat 4.5 的规范（nbformat/v4/nbformat.v4.5.schema.json）里每种输出允许的字段，多一个 Jupyter 打开时就报格式不对
+NB_OUTPUT_KEYS = {
+    "stream": {"output_type", "name", "text"},
+    "display_data": {"output_type", "data", "metadata"},
+    "execute_result": {"output_type", "execution_count", "data", "metadata"},
+    "error": {"output_type", "ename", "evalue", "traceback"},
+}
+
+
+def test_saved_outputs_keep_only_the_fields_nbformat_allows(tmp_path):
+    store = Notebooks(tmp_path)
+    nb_id, nb, version = store.create("a")
+    nb["cells"][0]["outputs"] = [
+        {"output_type": "stream", "name": "stdout", "text": "1\n", "extra": 1},
+        {"output_type": "error", "ename": "ValueError", "evalue": "坏了", "traceback": ["第 1 行"], "line": 3, "text": "整段"},
+        {"output_type": "execute_result", "execution_count": 2, "data": {"text/plain": ["1", "2"]}, "metadata": {}, "x": 0},
+        {"output_type": "display_data", "data": {"application/vnd.kanpan.table+json": {"shape": [1, 1]}}},
+    ]
+    store.save(nb_id, nb, version)
+    raw = json.loads((tmp_path / "notebooks" / f"{nb_id}.ipynb").read_text(encoding="utf-8"))
+    outs = raw["cells"][0]["outputs"]
+    for out in outs:
+        assert set(out) == NB_OUTPUT_KEYS[out["output_type"]], out
+    assert outs[1]["traceback"] == ["第 1 行"] and outs[2]["data"]["text/plain"] == "12"
+    assert outs[3]["metadata"] == {} and outs[3]["data"]["application/vnd.kanpan.table+json"] == {"shape": [1, 1]}
+
+
 def test_importing_a_jupyter_notebook_and_downloading_it_back(client):
     jupyter = {"nbformat": 4, "nbformat_minor": 4, "metadata": {"kernelspec": {"name": "python3"}},
                "cells": [{"cell_type": "code", "source": ["print(1)"], "metadata": {}, "outputs": [],
@@ -179,7 +206,8 @@ def test_cells_run_in_order_and_keep_variables(client):
     assert states[:3] == ["starting", "idle", "busy"] and states[-1] == "idle"
     snap = client.get(f"/api/runtime/notebooks/{nb_id}/kernel").json()
     assert snap["outputs"]["c2"]["status"] == "ok" and snap["outputs"]["c2"]["count"] == 2
-    assert snap["q_problem"]                                            # q 还没写好：内核照样能用，原因写在状态里
+    # q（量化模块的 qapi.py）载不进来时内核照样能用，原因写在状态里；载进来了就是 None
+    assert snap["q_problem"] is None or snap["q_problem"].startswith("q ")
     table = client.get(f"/api/runtime/notebooks/{nb_id}/kernel/variables/x").json()
     assert table == {"name": "x", "table": None}
 
@@ -289,6 +317,12 @@ def test_tables_and_charts_come_out_as_json(client):
     assert "text/html" not in table["data"]                                      # 不出 HTML 输出
     preview = client.get(f"/api/runtime/notebooks/{nb_id}/kernel/variables/df").json()["table"]
     assert preview["shape"] == [3, 1]
+    # 从中间切出来的一段：行号不是从 0 开始，原来的行号当成一列放进来，不丢
+    r2 = run_cell(client, nb_id, "c2", "pd.DataFrame({'v': range(10)}).iloc[5:7]")
+    assert feed.done(r2)["status"] == "ok"
+    t2 = feed.outputs(r2)[0]["data"]["application/vnd.kanpan.table+json"]
+    assert [c["name"] for c in t2["columns"]] == ["index", "v"] and t2["rows"] == [[5, 5], [6, 6]]
+    # 存进文件的输出和页面看到的一样（表格、图是 JSON 对象，规范允许 application/…+json 存成对象）
 
 
 def test_missed_events_give_a_snapshot(client):
