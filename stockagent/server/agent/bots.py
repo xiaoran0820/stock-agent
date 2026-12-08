@@ -371,7 +371,7 @@ class Bots:
 
     def meta(self) -> dict:
         """页面要的：角色、能叫醒 Bot 的事件、模板、定时任务能用的工具、最密多久一次。"""
-        tools = [{"name": e.name, "title": e.title} for e in self.svc.catalog.entries() if list(e.effects) == ["read"]]
+        tools = [{"name": e.name, "title": e.title} for e in self.svc.catalog.entries() if e.trusted_read]
         return {"roles": [{"id": k, **v} for k, v in ROLES.items()],
                 "events": [{"topic": k, "label": v["label"],
                             "filters": [{"key": f, "label": t} for f, t in v["filters"].items()]}
@@ -633,8 +633,9 @@ class Bots:
     # ------------------------------------------------------------ 定时任务 ----
     def _read_only_tool(self, name: Any):
         entry = self.svc.catalog.get(str(name or ""))
-        if entry is None or list(entry.effects) != ["read"]:
-            raise BotError("定时任务只能用只读的工具（查行情、看概览、看信号这类）；会改东西或往外发的不行")
+        if entry is None or not entry.trusted_read:
+            raise BotError("定时任务只能用只读的工具（查行情、看概览、看信号这类）；会改东西或往外发的不行，"
+                           "从文件装上的模块的工具也不行（它报的效果核对不了）")
         return entry
 
     def task_view(self, row: dict) -> dict:
@@ -931,7 +932,7 @@ class Bots:
         role = (conversation.get("turn_data") or {}).get("role")
         if not role:
             return None
-        names = {e.name for e in self.svc.catalog.entries() if list(e.effects) == ["read"]}
+        names = {e.name for e in self.svc.catalog.entries() if e.trusted_read}     # 装上的模块的工具不算
         if role == "execute":
             names.add("send_notification")
         return names

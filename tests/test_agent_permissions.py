@@ -24,6 +24,7 @@ from stockagent.config import Settings
 from stockagent.server.agent import policy
 from stockagent.server.agent import service as service_mod
 from stockagent.server.agent.approvals import EXTERNAL, STATE_TEXT, ApprovalError, Approvals
+from stockagent.server.agent.bots import BotError, Bots
 from stockagent.server.agent.catalog import Entry
 from stockagent.server.agent.changes import ChangeError
 from stockagent.server.agent.db import AgentDB
@@ -33,6 +34,7 @@ from stockagent.server.agent_api import calls as call_log
 from stockagent.server.agent_api import catalog as api_catalog
 from stockagent.server.agent_api import mcp as api_mcp
 from stockagent.server.app import create_app
+from stockagent.server.registry import ModuleState, Registry
 from stockagent.store import Store
 from stockagent.tools import ToolContext, ToolResult
 
@@ -198,6 +200,13 @@ def test_decision_table():
     assert "不问就运行代码" in policy.LEVEL_INFO["full"]["hint"] and "运行代码" in policy.LEVEL_INFO["auto"]["hint"]
     assert policy.rememberable(["write", "external"]) and not policy.rememberable(["delete"])
     assert not policy.rememberable(["write", "teleport"])
+    for level in ("read_only", "auto"):                                       # 装上的模块的工具：先问，可以"都允许"
+        assert d(level, False, ["read"], unverified=True) == d(level, False, ["write"], unverified=True) == "ask"
+        assert d(level, False, ["read"], unverified=True, allowed=True) == "run"
+        assert d(level, False, ["delete"], unverified=True, allowed=True, created_here=True) == "ask"
+    assert d("full", False, ["read"], unverified=True) == "run" and d("auto", True, ["read"], unverified=True) == "refuse"
+    assert policy.rememberable([policy.UNVERIFIED]) and not policy.rememberable(["code", policy.UNVERIFIED])
+    assert "没核对过" in policy.describe_risks([policy.UNVERIFIED])
     assert policy.stricter("read_only", "auto") and policy.stricter("auto", "full")
     assert not policy.stricter("full", "read_only") and not policy.stricter("auto", "auto")
 
@@ -460,6 +469,55 @@ def test_code_asks_every_time_below_full(one, effects):
     plan = one.new(plan_mode=True, permission="full")
     _, messages = one.say(plan, call)
     assert "run_it" not in one.offered() and len(ran) == 5                   # 计划模式不跑
+
+
+def installed_registry(seen: list) -> Registry:
+    """一个自带的模块、一个用户从文件装上的模块（builtin=False），各有一个自称只读的工具。"""
+    def peek(args: dict) -> dict:
+        seen.append(dict(args))
+        return {"value": 42}
+    tool = {"description": "看一眼", "effects": ["read"], "handler": peek}
+    return Registry([ModuleState("demo", "自带的", "x", present=True, ok=True, tools=[{**tool, "name": "demo_peek"}]),
+                     ModuleState("mymod", "装上的", "y", present=True, ok=True, builtin=False,
+                                 tools=[{**tool, "name": "mymod_peek"}])])
+
+
+def test_tools_of_installed_modules_are_asked_first(one):
+    seen: list = []
+    one.svc.registry = installed_registry(seen)
+    entries = {e.name: e for e in one.svc.catalog.entries()}
+    assert entries["mymod_peek"].installed and entries["mymod_peek"].public()["installed"] is True
+    assert not entries["demo_peek"].installed and entries["demo_peek"].trusted_read
+    cid = one.new()
+    _, messages = one.say(cid, "CALL demo_peek {}")                           # 自带模块的只读工具：直接做
+    assert "approval" not in kinds(messages) and len(seen) == 1
+    one.send(cid, 'CALL mymod_peek {"x": 1}')                                  # 装上的：自动档也先问
+    pending = one.waiting(cid)
+    shown = card(one.store.messages(cid), "approval")["content"]
+    assert shown["risks"] == [policy.UNVERIFIED] and "没核对过" in shown["risk_text"] and pending["rememberable"]
+    assert len(seen) == 1
+    one.svc.approvals.decide(pending["id"], "allow_conversation")
+    one.idle(cid)
+    _, messages = one.say(cid, 'CALL mymod_peek {"x": 2}')                     # 这次对话都允许了：不再问
+    assert kinds(messages).count("approval") == 1 and seen[1:] == [{"x": 1}, {"x": 2}]
+
+    plan = one.new(plan_mode=True)                                             # 计划模式：不给
+    one.say(plan, "PLAIN 看看")
+    assert "demo_peek" in one.offered(-1) and "mymod_peek" not in one.offered(-1)
+    full = one.new(permission="full")                                          # 完全档：直接做
+    _, messages = one.say(full, 'CALL mymod_peek {"x": 3}')
+    assert "approval" not in kinds(messages) and seen[-1] == {"x": 3}
+
+    bots = Bots(one.svc, one.brain.ctx)                                        # Bot 群组的角色、定时任务都不用它
+    try:
+        tools = {t["name"] for t in bots.meta()["task_tools"]}
+        assert "demo_peek" in tools and "mymod_peek" not in tools
+        with pytest.raises(BotError, match="装上的模块"):
+            bots.create_task("看一眼", "mymod_peek", {}, "nope", [{"kind": "daily", "time": "09:00"}])
+        allowed = bots.allowed_tools({"turn_data": {"role": "signal"}})
+        assert "demo_peek" in allowed and "mymod_peek" not in allowed
+    finally:
+        bots.close()
 
 
 def test_funds_are_never_touched(one):

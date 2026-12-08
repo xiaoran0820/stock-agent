@@ -215,10 +215,12 @@ class AgentService:
             return self._not_run(entry, args, ToolResult({"error": over}, is_error=True))
         settings = self.convs.get(cid)
         risk = policy.risks(entry.effects)
+        asked = sorted(set(risk) | {policy.UNVERIFIED}) if entry.installed else risk   # 批准卡片、"都允许"按这个
         obj = entry.obj(args)
         created = obj is not None and self.changes.created_here(cid, obj)
         verdict = policy.decide(settings["permission"], settings["plan_mode"], entry.effects,
-                                allowed=self.approvals.allows(cid, name, risk), created_here=created)
+                                allowed=self.approvals.allows(cid, name, asked), created_here=created,
+                                unverified=entry.installed)
         if verdict == "refuse":
             text = policy.FUNDS_REFUSED if "funds" in risk else PLAN_REFUSED
             return self._not_run(entry, args, ToolResult({"error": text}, is_error=True))
@@ -232,7 +234,7 @@ class AgentService:
                 return self._not_run(entry, args, ToolResult({"error": shown}, is_error=True))
         approved = False
         if verdict == "ask":
-            state = self.ask(info, tool_id, entry, args, risk)
+            state = self.ask(info, tool_id, entry, args, asked)
             if state != "allowed":
                 return self._not_run(entry, args, ToolResult({"error": STATE_TEXT[state], "approval": state},
                                                              is_error=True))

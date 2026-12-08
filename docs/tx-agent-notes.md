@@ -143,6 +143,19 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
   `test_other_devices_neither_run_nor_approve_code`（设了访问口令、用两个客户端分别当本机和局域网里的设备走 HTTP），
   `test_effect_labels_are_the_catalogs`（副作用标签和工具目录的 `EFFECTS` 一样）。
 
+### 2.2 用户从文件装上的模块的工具（12-09，tx-runtime-notes 9.4 让我定的）
+
+运行环境能从文件装模块（方案第 7 节）。装上的模块（注册表里 `builtin` 是 False）报的副作用标签运行环境只查了"不为空"，核对不了真假。
+定的做法：这类工具在助手的目录里标 `installed`，判定时多一个风险 `unverified`（policy.py 第 8 条）——
+
+- 只读档、自动档：都先问，哪怕它自称只读；批准卡片上写"装上的模块的工具（它报的效果没核对过）"。可以选"这次对话都允许"
+  （它本身带删除、跑代码的照旧每次问）。完全档直接做。
+- 计划模式：不给模型，按名字硬调也不做。
+- Bot 群组的角色（只给只读工具的那几处）和定时任务（只能用只读工具）都不用它们：那几处是靠"它是只读的"放行、没人在看的。
+- 理由：装上模块等于信了它的代码（它本来就在软件的进程里跑），但不能让一个自称只读的工具在没人看见的情况下被助手调用。
+- 测试：`tests/test_agent_permissions.py` 的 `test_decision_table`、`test_tools_of_installed_modules_are_asked_first`（用真的
+  `Registry`，一个自带模块、一个 builtin=False 的模块）。
+
 ## 3. 第 4 项：附件、@ 引用、/ 命令（后端；页面等 `chat.js` 交接后做）
 
 代码在 `server/agent/inputs.py`，路由在 `api.py`，测试 `tests/test_agent_inputs.py`（13 条，两种接口格式都跑）。
@@ -243,6 +256,9 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
   以后别的跑代码的工具（装包、装模块、Python 指标 / 策略 / 因子）参数里没有 `code` 的，也照这样给。
 - 后端会话：`Store` 加一个公开的 `delete_messages_from(cid, message_id) -> int`（删掉一段对话里从某条消息起的全部消息），
   "从这里改"要用；加了以后 `service.delete_messages_from` 自动改用它。
+- 后端会话（12-09 记下，还没发）：不问用户的那条路（`tools.py` 的 `extra_tools()`：Managed Agents、演示大脑、助手模块没起来时的
+  TurnHooks）和 MCP 的只读工具，现在也会带上**用户从文件装上的模块**自称只读的工具（`set_extra_tools` 的取法遍历注册表里全部模块）。
+  助手这边已经改成先问（见 2.2）；那两条路要不要排除 `builtin=False` 的模块，由后端会话定。
 - `tests/test_server.py::test_signals_for_one_stock_and_the_watchlist` 断言 `features == ["screen", "signals"]`，
   模块一报 features（research 已经报了，agent 也要报）就会挂。那是后端会话的文件，已告诉它。
 

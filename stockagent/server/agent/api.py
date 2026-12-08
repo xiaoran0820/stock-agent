@@ -243,8 +243,8 @@ def register(deps) -> dict:
     def agent_meta():
         return {"levels": [{"id": k, **policy.LEVEL_INFO[k]} for k in policy.LEVELS],
                 "default_permission": service.convs.defaults()["permission"],
-                "effects": policy.EFFECT_INFO, "thinking": [t for t in THINKING if t], "plan_go": PLAN_GO,
-                "code_note": CODE_NOTE}
+                "effects": policy.EFFECT_INFO, "risks": policy.RISK_INFO,    # risks 多一项：装上的模块的工具
+                "thinking": [t for t in THINKING if t], "plan_go": PLAN_GO, "code_note": CODE_NOTE}
 
     @app.put("/api/agent/defaults")
     def agent_defaults(body: DefaultsBody):
