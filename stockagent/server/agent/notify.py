@@ -12,6 +12,10 @@
   （哪一家、HTTP 状态、服务商的错误码和说明），说明里不带密钥。
 - 每次发送记一条（notify_log，最多留 500 条）。每个渠道每分钟最多发几条先在本机拦下（各家都限频，PushPlus 最严）。
 - 各家接口照官方文档写（12-09 核对，出处在 docs/tx-agent-notes.md 第 9 节）。**没有连过真实的服务**，只对本机的模拟服务验证过。
+- **订阅事件**（notify_subs）：渠道可以订图表警报触发了（可只订某只股票）、Bot 或群组跑完了、定时任务跑完了（可只订某一个、
+  只订某几种结果）。事件来自模块的事件总线（chart.alert_fired、agent.run_finished）；在发事件的线程里只查表、排队，
+  由一个后台线程依次发（最多排 200 条，再多的记一条没发），不拖住警报和 Bot。同一件事同一个渠道只发一次。订阅只能由用户
+  在页面上改，助手没有改订阅的工具。
 """
 
 from __future__ import annotations
@@ -20,19 +24,25 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
+import queue
 import re
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import requests
 
+from ...markets import CN_TZ
 from ...store import new_id
 from .catalog import Entry, own_runner
 from .db import AgentDB, dumps, loads
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notify_channels (
@@ -43,6 +53,9 @@ CREATE TABLE IF NOT EXISTS notify_log (
     kind TEXT NOT NULL, origin TEXT NOT NULL, title TEXT NOT NULL, chars INTEGER NOT NULL, ok INTEGER NOT NULL,
     detail TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_notify_log_channel ON notify_log(channel_id, at);
+CREATE TABLE IF NOT EXISTS notify_subs (
+    id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, kind TEXT NOT NULL, filters TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1, created_at REAL NOT NULL);
 """
 
 TIMEOUT = (5.0, 10.0)           # 连接、读；通知是顺手的事，不能拖住一轮对话或一个定时任务
@@ -53,6 +66,21 @@ MAX_INPUT = 20_000              # 一次最多交来这么多字（再按各家�
 DEFAULT_TITLE = "看盘助手"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 MASK = "••••"
+MAX_SUBS = 100
+QUEUE_LIMIT = 200               # 订阅的通知最多排这么多条等着发
+SUB_TEXT_CHARS = 3500           # Bot 的结论、任务的结果最多带这么多字（各家再按自己的上限截）
+
+SUB_KINDS = {                   # 渠道能订的事件：topic 是事件总线上的名字；Bot / 群组 / 定时任务跑完是同一个事件，按主人分
+    "alert": {"label": "图表警报触发了", "topic": "chart.alert_fired", "owners": (),
+              "help": "图表页设的警报每触发一次发一条；可以只订某一只股票的"},
+    "bot": {"label": "Bot、群组跑完了", "topic": "agent.run_finished", "owners": ("bot", "group"),
+            "help": "Bot 或群组每跑完一次发一条，带上它最后写的结论；可以只订某一个、只订某几种结果"},
+    "task": {"label": "定时任务跑完了", "topic": "agent.run_finished", "owners": ("task",),
+             "help": "定时任务本来就把结果发到它自己的渠道；这里是另外再发一份，比如只在没做成时提醒"},
+}
+RUN_STATES = {"done": "做完了", "failed": "没做成", "stopped": "被停下", "skipped": "没运行"}
+DEFAULT_STATES = ("done", "failed", "stopped")      # "没运行"（没接模型、预算花完、关着）要自己勾：不然没接模型时每次到点都发
+OWNER_LABELS = {"bot": "Bot", "group": "群组", "task": "定时任务"}
 
 
 class NotifyError(ValueError):
@@ -343,6 +371,107 @@ def _scrub(text: str, secrets: dict) -> str:
     return text[:400]
 
 
+# ------------------------------------------------------------------ 订阅 ----
+
+SYMBOL = re.compile(r"^[A-Z0-9.]{1,20}$")
+
+
+def clean_filters(kind: str, raw: Any) -> dict:
+    """订阅的过滤条件。alert：symbol（不填 = 所有警报）；bot / task：owner_id（不填 = 所有）、states（默认做完了、没做成、被停下）。"""
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise NotifyError("过滤条件不对")
+    allowed = {"symbol"} if kind == "alert" else {"owner_id", "states"}
+    extra = sorted(set(raw) - allowed)
+    if extra:
+        raise NotifyError(f"不认识的过滤条件：{'、'.join(map(str, extra))}")
+    out: dict = {}
+    if kind == "alert":
+        symbol = str(raw.get("symbol") or "").strip().upper()
+        if symbol:
+            if not SYMBOL.match(symbol):
+                raise NotifyError("股票代码只能是字母、数字和点，最长 20 位")
+            out["symbol"] = symbol
+        return out
+    oid = str(raw.get("owner_id") or "").strip()
+    if oid:
+        if len(oid) > 40:
+            raise NotifyError("编号太长")
+        out["owner_id"] = oid
+    states = raw.get("states")
+    if states is None:
+        states = list(DEFAULT_STATES)
+    if not isinstance(states, list) or not states or any(x not in RUN_STATES for x in states):
+        raise NotifyError("结果只能从 " + "、".join(f"{k}（{v}）" for k, v in RUN_STATES.items()) + " 里选，至少选一种")
+    out["states"] = [k for k in RUN_STATES if k in states]
+    return out
+
+
+def sub_matches(kind: str, filters: dict, payload: dict) -> bool:
+    if kind == "alert":
+        want = filters.get("symbol")
+        got = str(payload.get("symbol") or "").strip().upper()
+        return not want or got == want or got.split(".")[0] == want      # 600519 和 600519.SH 都算对上
+    if payload.get("owner_kind") not in SUB_KINDS[kind]["owners"]:
+        return False
+    if filters.get("owner_id") and str(payload.get("owner_id") or "") != filters["owner_id"]:
+        return False
+    return payload.get("state") in (filters.get("states") or DEFAULT_STATES)
+
+
+def describe_sub(kind: str, filters: dict) -> str:
+    if kind == "alert":
+        return f"{filters['symbol']} 的图表警报触发时" if filters.get("symbol") else "任何一个图表警报触发时"
+    who = "这一个" if filters.get("owner_id") else "任何一个"
+    what = " Bot 或群组" if kind == "bot" else "定时任务"
+    states = "、".join(RUN_STATES[x] for x in filters.get("states") or DEFAULT_STATES)
+    return f"{who}{what}跑完、结果是{states}时"
+
+
+def _number(v: Any) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return f"{x:.4f}".rstrip("0").rstrip(".") if abs(x) < 1 else f"{x:.2f}"
+
+
+def _clock(ts: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(ts), CN_TZ).strftime("%m-%d %H:%M:%S")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def sub_message(kind: str, payload: dict) -> tuple[str, str, str]:
+    """一件事整理成（标题、正文、记录里的来源）。字段照事件给的写，不加判断。"""
+    if kind == "alert":
+        stock = str(payload.get("stock") or payload.get("symbol") or "").strip()
+        alert = str(payload.get("alert") or "").strip()
+        title = f"图表警报：{stock}" + (f"（{alert}）" if alert else "")
+        lines = [" ".join(x for x in (stock, str(payload.get("symbol") or "")) if x)]
+        if payload.get("message"):
+            lines.append(str(payload["message"]))
+        if payload.get("price") is not None:
+            lines.append(f"价格 {_number(payload['price'])}")
+        if payload.get("period"):
+            lines.append(f"周期 {payload['period']}" + (f"，K 线 {payload['bar']}" if payload.get("bar") else ""))
+        when = _clock(payload.get("fired_at"))
+        if when:
+            lines.append(f"触发时间 {when}（北京时间）")
+        return title, "\n".join(x for x in lines if x), "订阅：图表警报"
+    who = OWNER_LABELS.get(str(payload.get("owner_kind")), "")
+    name = str(payload.get("owner_name") or "")
+    state = RUN_STATES.get(str(payload.get("state")), str(payload.get("state") or ""))
+    head = str(payload.get("cause") or "") + (f"：{payload['detail']}" if payload.get("detail") else "")
+    result = str(payload.get("result") or "").strip()
+    if len(result) > SUB_TEXT_CHARS:
+        result = result[:SUB_TEXT_CHARS] + f"……（后面还有 {len(result) - SUB_TEXT_CHARS} 字，在软件的运行记录里看）"
+    text = "\n\n".join(x for x in (head, result) if x) or state
+    return f"{who}「{name}」{state}", text, f"订阅：{who}「{name}」"[:60]
+
+
 # ------------------------------------------------------------------ 渠道 ----
 
 class Notifier:
@@ -352,6 +481,10 @@ class Notifier:
         self._post = post or _post
         self._lock = threading.Lock()
         self._recent: dict[str, deque] = {}
+        self._jobs: queue.Queue = queue.Queue(QUEUE_LIMIT)   # 订阅的通知：(渠道, 标题, 正文, 来源)
+        self._worker: threading.Thread | None = None
+        self._worker_lock = threading.Lock()
+        self._closed = False
 
     # --------------------------------------------------------- 给页面看的 ----
     @staticmethod
@@ -471,6 +604,7 @@ class Notifier:
     def delete(self, cid: str) -> bool:
         with self._lock:
             self._recent.pop(str(cid), None)
+        self.db.run("DELETE FROM notify_subs WHERE channel_id=?", (str(cid)[:40],))
         return self.db.run("DELETE FROM notify_channels WHERE id=?", (str(cid)[:40],)) > 0
 
     def find(self, ref: Any) -> dict:
@@ -548,6 +682,140 @@ class Notifier:
             sql, args = sql + " WHERE channel_id=?", (str(channel_id)[:40],)
         rows = self.db.all(sql + " ORDER BY id DESC LIMIT ?", (*args, max(1, min(int(limit), MAX_LOG))))
         return [{**r, "ok": bool(r["ok"])} for r in rows]
+
+    # ---------------------------------------------------------------- 订阅 ----
+    @staticmethod
+    def sub_kinds() -> list[dict]:
+        return [{"kind": k, "label": v["label"], "help": v["help"]} for k, v in SUB_KINDS.items()]
+
+    def _sub_view(self, row: dict) -> dict:
+        filters = loads(row["filters"], {})
+        channel = self._row(row["channel_id"])
+        return {"id": row["id"], "channel_id": row["channel_id"], "channel_name": channel["name"] if channel else "",
+                "kind": row["kind"], "kind_label": SUB_KINDS[row["kind"]]["label"], "filters": filters,
+                "text": describe_sub(row["kind"], filters), "enabled": bool(row["enabled"]),
+                "created_at": row["created_at"]}
+
+    def subscriptions(self, channel_id: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM notify_subs", ()
+        if channel_id:
+            sql, args = sql + " WHERE channel_id=?", (str(channel_id)[:40],)
+        return [self._sub_view(r) for r in self.db.all(sql + " ORDER BY created_at, rowid", args)
+                if r["kind"] in SUB_KINDS]
+
+    def _sub_row(self, sid: str) -> dict:
+        row = self.db.one("SELECT * FROM notify_subs WHERE id=?", (str(sid)[:40],))
+        if row is None:
+            raise NotifyError("没有这个订阅")
+        return row
+
+    def _same_sub(self, channel_id: str, kind: str, filters: dict, skip: str = "") -> bool:
+        return any(r["id"] != skip and loads(r["filters"], {}) == filters for r in self.db.all(
+            "SELECT id, filters FROM notify_subs WHERE channel_id=? AND kind=?", (channel_id, kind)))
+
+    def subscribe(self, channel: Any, kind: Any, filters: Any = None, enabled: bool = True) -> dict:
+        row = self.find(channel)
+        if kind not in SUB_KINDS:
+            raise NotifyError("能订的只有 " + "、".join(f"{k}（{v['label']}）" for k, v in SUB_KINDS.items()))
+        count = self.db.one("SELECT COUNT(*) AS n FROM notify_subs")
+        if count and count["n"] >= MAX_SUBS:
+            raise NotifyError(f"最多 {MAX_SUBS} 条订阅")
+        clean = clean_filters(kind, filters)
+        if self._same_sub(row["id"], kind, clean):
+            raise NotifyError(f"「{row['name']}」已经订了一样的")
+        sid = new_id()
+        self.db.run("INSERT INTO notify_subs VALUES (?,?,?,?,?,?)",
+                    (sid, row["id"], kind, dumps(clean), 1 if enabled else 0, time.time()))
+        return self._sub_view(self._sub_row(sid))
+
+    def update_subscription(self, sid: str, *, filters: Any = None, enabled: bool | None = None) -> dict:
+        row = self._sub_row(sid)
+        if filters is not None:
+            clean = clean_filters(row["kind"], filters)
+            if self._same_sub(row["channel_id"], row["kind"], clean, skip=row["id"]):
+                raise NotifyError("这个渠道已经订了一样的")
+            self.db.run("UPDATE notify_subs SET filters=? WHERE id=?", (dumps(clean), row["id"]))
+        if enabled is not None:
+            self.db.run("UPDATE notify_subs SET enabled=? WHERE id=?", (1 if enabled else 0, row["id"]))
+        return self._sub_view(self._sub_row(row["id"]))
+
+    def unsubscribe(self, sid: str) -> bool:
+        return self.db.run("DELETE FROM notify_subs WHERE id=?", (str(sid)[:40],)) > 0
+
+    def drop_owner(self, owner_id: str) -> int:
+        """Bot、群组、定时任务删掉时，只订它的那几条一起删。"""
+        gone = [r["id"] for r in self.db.all("SELECT id, filters FROM notify_subs WHERE kind IN ('bot', 'task')")
+                if loads(r["filters"], {}).get("owner_id") == owner_id]
+        for sid in gone:
+            self.db.run("DELETE FROM notify_subs WHERE id=?", (sid,))
+        return len(gone)
+
+    def on_event(self, topic: str, payload: Any) -> int:
+        """事件总线上的事：对得上的订阅排进队列（在发事件的线程里，只查表、不发）。返回排了几条。"""
+        kinds = [k for k, v in SUB_KINDS.items() if v["topic"] == topic]
+        if not kinds or not isinstance(payload, dict) or self._closed:
+            return 0
+        rows = self.db.all(
+            "SELECT s.* FROM notify_subs s JOIN notify_channels c ON c.id = s.channel_id "
+            f"WHERE s.enabled=1 AND c.enabled=1 AND s.kind IN ({','.join('?' * len(kinds))}) "
+            "ORDER BY s.created_at, s.rowid", tuple(kinds))
+        queued, seen = 0, set()
+        for row in rows:
+            if row["channel_id"] in seen or not sub_matches(row["kind"], loads(row["filters"], {}), payload):
+                continue
+            seen.add(row["channel_id"])                              # 同一件事同一个渠道只发一次
+            title, text, origin = sub_message(row["kind"], payload)
+            if self._queue((row["channel_id"], title, text, origin)):
+                queued += 1
+        return queued
+
+    def _queue(self, job: tuple) -> bool:
+        try:
+            self._jobs.put_nowait(job)
+        except queue.Full:
+            row = self._row(job[0])
+            if row is not None:
+                self._log(row, job[3], job[1], job[2], False, f"等着发的通知超过 {QUEUE_LIMIT} 条，这条没发", time.time())
+            return False
+        with self._worker_lock:
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._drain, name="agent-notify", daemon=True)
+                self._worker.start()
+        return True
+
+    def _drain(self) -> None:
+        while True:
+            job = self._jobs.get()
+            try:
+                if job is None:
+                    return
+                channel_id, title, text, origin = job
+                try:
+                    self.send(channel_id, text, title, origin=origin)
+                except NotifyError:                                  # 排队的时候渠道被删了、被关了
+                    pass
+                except Exception:                                    # noqa: BLE001 —— 一条出错不影响后面的
+                    log.exception("订阅的通知没发出去")
+            finally:
+                self._jobs.task_done()
+
+    def flush(self, timeout: float = 10.0) -> bool:
+        """等排着的订阅通知发完（测试用）。"""
+        deadline = time.time() + timeout
+        while self._jobs.unfinished_tasks and time.time() < deadline:
+            time.sleep(0.02)
+        return not self._jobs.unfinished_tasks
+
+    def close(self) -> None:
+        self._closed = True
+        with self._worker_lock:
+            worker = self._worker
+        if worker is not None and worker.is_alive():
+            try:
+                self._jobs.put_nowait(None)
+            except queue.Full:
+                return
+            worker.join(timeout=2)
 
     # ---------------------------------------------------------------- 工具 ----
     def tools(self) -> list[Entry]:

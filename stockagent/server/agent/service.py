@@ -52,6 +52,7 @@ CODE_NOT_SHOWN = ("这个工具没有给出要跑的代码全文，批准卡片�
 REMOTE_CODE = ("这一轮不是在这台电脑上发起的（别的设备，或者不经助手页面），跑代码的工具不执行，也不在这里问。"
                "要让别的设备也能用，请在这台电脑上打开「运行环境 → 设置 → 允许别的设备使用」。")
 ORIGINS = ("local", "remote")   # 这一轮是谁发起的：本机的页面 / 本机的定时任务算 local；别的设备算 remote
+ROLE_REFUSED = "这一轮只能用规定的几样工具（群组里的角色有限制），这个工具用不了。"
 
 
 def code_of(args: Any) -> str:
@@ -118,6 +119,11 @@ class AgentService:
         self.changes.register("watchlist", *watchlist_handlers(store))
         self.changes.use_module_hooks(self._module_hooks)
         self.prompt_parts: list = []          # 其余各部分（个性化、记忆、技能……）往系统提示词里加的段落：fn(info) -> str
+        # 下面几样是给 Bot（bots.py）这类后来加的部分挂的，没人挂时和以前一样：
+        self.limits: list = []          # fn(cid) -> str：这段对话现在不能再请求模型的原因（Bot 的月预算）；空 = 能
+        self.tool_rules: list = []      # fn(conversation) -> set[str] | None：这一轮只能用哪些工具（群组的角色）；None = 不限
+        self.finish_hooks: list = []    # fn(info, outcome)：一轮结束以后（Bot 记运行结果）
+        self.purposes: list = []        # fn(cid) -> str：用量账本里这段对话记成什么（"Bot：名字"）；都没有就是"对话"
 
     def remote_code_allowed(self) -> bool:
         """不在这台电脑上发起的一轮能不能跑代码、能不能在别的设备上批准跑代码（方案 8.10）。查不出来按不能。"""
@@ -127,7 +133,36 @@ class AgentService:
             return False
 
     def close(self) -> None:
+        self.notify.close()                 # 先停发订阅通知的线程：它要用 db
         self.db.close()
+
+    def _first(self, fns: list, *args: Any) -> Any:
+        """依次问挂上来的函数，返回第一个非空的答案；出错的跳过（记日志），不影响这一轮。"""
+        for fn in fns:
+            try:
+                got = fn(*args)
+            except Exception:                                  # noqa: BLE001
+                log.exception("挂在助手上的 %s 出错", getattr(fn, "__name__", fn))
+                continue
+            if got:
+                return got
+        return None
+
+    def conversation_refusal(self, cid: str) -> str:
+        return self._first(self.limits, cid) or ""
+
+    def allowed_names(self, conversation: dict) -> set[str] | None:
+        """这一轮只能用哪些工具（几条限制取交集）；None = 不限。"""
+        allowed = None
+        for fn in self.tool_rules:
+            try:
+                names = fn(conversation)
+            except Exception:                                  # noqa: BLE001 —— 算不出来就什么都不给，宁严勿宽
+                log.exception("工具限制 %s 出错", getattr(fn, "__name__", fn))
+                names = set()
+            if names is not None:
+                allowed = set(names) if allowed is None else allowed & set(names)
+        return allowed
 
     # ------------------------------------------------------------ 工具目录 ----
     def _module_hooks(self, name: str):
@@ -141,7 +176,10 @@ class AgentService:
         entry = self.catalog.get(name)
         if entry is None:
             return ToolResult({"error": f"没有名为 {name} 的工具"}, is_error=True)
-        over = self.usage.check(info.profile.provider, info.profile.model)
+        allowed = self.allowed_names(conv)
+        if allowed is not None and name not in allowed:
+            return self._not_run(entry, args, ToolResult({"error": ROLE_REFUSED}, is_error=True))
+        over = self.usage.check(info.profile.provider, info.profile.model) or self.conversation_refusal(cid)
         if over:                                               # 这一轮里花到了上限：不再执行，也不再请求模型
             if not info.stop.is_set():
                 info.sink.notice(over)
@@ -205,7 +243,8 @@ class AgentService:
         title = entry.title_for(args)
         code = code_for(entry, args) if "code" in risk else code_of(args)
         record = self.approvals.request(cid, turn_id, entry.name, title, args, risk, code)
-        timeout = BACKGROUND_WAIT_SECONDS if conv.get("background") else WAIT_SECONDS
+        background = conv.get("background") or (conv.get("turn_data") or {}).get("background")
+        timeout = BACKGROUND_WAIT_SECONDS if background else WAIT_SECONDS
         card = {"approval_id": record["id"], "tool_id": tool_id, "tool": entry.name, "title": title, "risks": risk,
                 "risk_text": policy.describe_risks(risk), "args": _preview(args), "state": "waiting",
                 "rememberable": record["rememberable"], "timeout": timeout}
@@ -297,16 +336,20 @@ class AgentService:
         return "".join(parts)
 
     def turn_refusal(self, conversation: dict, profile: Any) -> str:
-        """一轮开始之前：本月用量到了上限（或设了上限而这个模型没填价格）时不开始，返回原因。"""
-        return self.usage.check(profile.provider, profile.model)
+        """一轮开始之前：本月用量到了上限（或设了上限而这个模型没填价格）、这段对话自己的限制（Bot 的预算）到了时
+        不开始，返回原因。"""
+        return self.usage.check(profile.provider, profile.model) or self.conversation_refusal(str(conversation["id"]))
 
     def record_usage(self, info: Any, used: tuple[int, int]) -> None:
+        cid = str(info.conversation["id"])
         self.usage.record(info.profile.provider, info.profile.model, used[0], used[1],
-                          conversation_id=str(info.conversation["id"]), purpose="对话")
+                          conversation_id=cid, purpose=self._first(self.purposes, cid) or "对话")
 
     def offered_tools(self, info: Any) -> list:
         settings = self.convs.get(str(info.conversation["id"]))
-        return [e.tool() for e in self.catalog.offered(settings["plan_mode"])]
+        allowed = self.allowed_names(info.conversation)
+        return [e.tool() for e in self.catalog.offered(settings["plan_mode"])
+                if allowed is None or e.name in allowed]
 
     def finish(self, info: Any, outcome: str) -> None:
         cid = str(info.conversation["id"])
@@ -314,6 +357,11 @@ class AgentService:
             first = next((line.strip(" #*-") for line in info.last_text.splitlines() if line.strip()), "")
             self._card(info.sink, "plan", {"state": "waiting", "summary": first[:80],
                                            "turn_id": str(info.conversation.get("turn_id") or "")})
+        for fn in self.finish_hooks:
+            try:
+                fn(info, outcome)
+            except Exception:                                  # noqa: BLE001 —— 收尾出错不能影响这一轮
+                log.exception("一轮结束后的 %s 出错", getattr(fn, "__name__", fn))
 
     # ------------------------------------------------------------ 对话操作 ----
     def _conversation(self, cid: str) -> dict:

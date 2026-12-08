@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -285,6 +286,113 @@ def test_the_assistant_can_only_send_to_channels_the_user_set_up(one, fake):
 
     turn = max(int(t) for t in svc.changes.turns(cid))
     assert svc.changes.turns(cid)[str(turn)]["not_undoable"] >= 1            # 发出去的撤不回，页面上标出来
+
+
+# ------------------------------------------------------------------ 订阅 ----
+
+ALERT = {"id": 7, "alert_id": "a1", "fired_at": 1765263600.0, "symbol": "600519.SH", "stock": "贵州茅台",
+         "alert": "突破", "message": "收盘价上穿 1500", "price": 1502.5, "bar": "2026-12-09", "period": "day",
+         "frequency": "once", "conditions": [], "sound": True}
+
+
+def run(kind: str = "bot", oid: str = "b1", state: str = "done", **more) -> dict:
+    return {"id": "r1", "owner_kind": kind, "owner_id": oid, "owner_name": "收盘复盘", "cause": "定时",
+            "detail": "周一到周五 15:40（北京时间）", "state": state, "state_text": "x", "result": "今天自选股都收涨。",
+            **more}
+
+
+def test_subscriptions_check_their_filters(notifier, fake):
+    tg = notifier.create("telegram", "电报", fake.telegram())
+    made = notifier.subscribe("电报", "alert", {"symbol": " 600519 "})
+    assert (made["channel_id"], made["kind"], made["filters"]) == (tg["id"], "alert", {"symbol": "600519"})
+    assert made["text"] == "600519 的图表警报触发时" and made["channel_name"] == "电报" and made["enabled"] is True
+    bot = notifier.subscribe(tg["id"], "bot")
+    assert bot["filters"] == {"states": ["done", "failed", "stopped"]}                  # 默认不订"没运行"
+    assert bot["text"] == "任何一个 Bot 或群组跑完、结果是做完了、没做成、被停下时"
+    task = notifier.subscribe(tg["id"], "task", {"owner_id": "t1", "states": ["skipped", "failed", "failed"]})
+    assert task["filters"] == {"owner_id": "t1", "states": ["failed", "skipped"]}
+    for kind, filters, why in [("weather", None, "能订的只有"), ("alert", {"symbol": "6005 19"}, "股票代码"),
+                               ("alert", {"owner_id": "b1"}, "不认识的过滤条件"), ("bot", {"states": []}, "至少选一种"),
+                               ("bot", {"states": ["running"]}, "至少选一种"), ("bot", {"states": "done"}, "至少选一种"),
+                               ("bot", ["x"], "过滤条件不对"), ("alert", {"symbol": "600519"}, "已经订了一样的")]:
+        with pytest.raises(NotifyError, match=why):
+            notifier.subscribe("电报", kind, filters)
+    with pytest.raises(NotifyError, match="没有叫「微信」的通知渠道"):
+        notifier.subscribe("微信", "alert")
+    other = notifier.subscribe(tg["id"], "task", {"owner_id": "t3"})
+    assert other["text"] == "这一个定时任务跑完、结果是做完了、没做成、被停下时"
+    with pytest.raises(NotifyError, match="已经订了一样的"):
+        notifier.update_subscription(other["id"], filters={"states": ["skipped", "failed"], "owner_id": "t1"})
+    with pytest.raises(NotifyError, match="没有这个订阅"):
+        notifier.update_subscription("nope", enabled=False)
+    changed = notifier.update_subscription(task["id"], filters={"owner_id": "t2", "states": ["failed"]}, enabled=False)
+    assert changed["filters"] == {"owner_id": "t2", "states": ["failed"]} and changed["enabled"] is False
+    assert [x["id"] for x in notifier.subscriptions(tg["id"])] == [made["id"], bot["id"], task["id"], other["id"]]
+    assert notifier.drop_owner("t2") == 1 and notifier.unsubscribe(bot["id"]) is True
+    assert notifier.unsubscribe(bot["id"]) is False
+    notifier.delete(tg["id"])                                                    # 渠道删了，订阅跟着删
+    assert notifier.subscriptions() == []
+
+
+def test_subscribed_events_reach_the_channel_in_the_background(notifier, fake):
+    tg = notifier.create("telegram", "电报", fake.telegram())
+    discord = notifier.create("discord", "Discord 频道", fake.discord())
+    notifier.subscribe(tg["id"], "alert", {"symbol": "600519"})
+    notifier.subscribe(tg["id"], "alert")                                         # 同一件事同一个渠道只发一次
+    notifier.subscribe(discord["id"], "bot", {"owner_id": "b1", "states": ["failed"]})
+    notifier.subscribe(discord["id"], "task")
+    assert notifier.on_event("chart.alert_fired", ALERT) == 1
+    assert notifier.on_event("chart.alert_fired", {**ALERT, "symbol": "000001.SZ", "stock": "平安银行"}) == 1
+    assert notifier.on_event("chart.drawing_saved", ALERT) == 0 and notifier.on_event("chart.alert_fired", "x") == 0
+    assert notifier.on_event("agent.run_finished", run()) == 0                    # 只订了 b1 没做成的
+    assert notifier.on_event("agent.run_finished", run(state="failed", oid="b2")) == 0
+    assert notifier.on_event("agent.run_finished", run(kind="group", state="failed", oid="b1")) == 1
+    assert notifier.on_event("agent.run_finished", run(kind="task", oid="t9", state="skipped")) == 0
+    assert notifier.on_event("agent.run_finished", run(kind="task", oid="t9")) == 1
+    assert notifier.flush()
+    tg_texts = [r["body"]["text"] for r in fake.requests if "chat_id" in r["body"]]
+    assert tg_texts[0] == ("图表警报：贵州茅台（突破）\n\n贵州茅台 600519.SH\n收盘价上穿 1500\n价格 1502.50\n"
+                           "周期 day，K 线 2026-12-09\n触发时间 12-09 15:00:00（北京时间）")
+    assert tg_texts[1].startswith("图表警报：平安银行（突破）") and len(tg_texts) == 2
+    contents = [r["body"]["content"] for r in fake.requests if "content" in r["body"]]
+    assert contents == ["群组「收盘复盘」没做成\n\n定时：周一到周五 15:40（北京时间）\n\n今天自选股都收涨。",
+                        "定时任务「收盘复盘」做完了\n\n定时：周一到周五 15:40（北京时间）\n\n今天自选股都收涨。"]
+    origins = [e["origin"] for e in notifier.log()]
+    assert origins == ["订阅：定时任务「收盘复盘」", "订阅：群组「收盘复盘」", "订阅：图表警报", "订阅：图表警报"]
+    no_secrets(notifier.log())
+
+
+def test_closed_channels_and_subscriptions_send_nothing(notifier, fake):
+    tg = notifier.create("telegram", "电报", fake.telegram())
+    sub = notifier.subscribe(tg["id"], "alert")
+    notifier.update_subscription(sub["id"], enabled=False)
+    assert notifier.on_event("chart.alert_fired", ALERT) == 0
+    notifier.update_subscription(sub["id"], enabled=True)
+    notifier.update(tg["id"], enabled=False)
+    assert notifier.on_event("chart.alert_fired", ALERT) == 0
+    notifier.update(tg["id"], enabled=True)
+    fake.mode = "error"                                                          # 发没成照实记
+    assert notifier.on_event("chart.alert_fired", ALERT) == 1 and notifier.flush()
+    [entry] = notifier.log()
+    assert entry["ok"] is False and "chat not found" in entry["detail"]
+    notifier.close()                                                             # 关了以后不再排
+    assert notifier.on_event("chart.alert_fired", ALERT) == 0
+
+
+def test_long_results_and_a_full_queue(notifier, fake, monkeypatch):
+    tg = notifier.create("telegram", "电报", fake.telegram())
+    notifier.subscribe(tg["id"], "bot")
+    title, text, _ = notify_mod.sub_message("bot", run(result="字" * 5000))
+    assert title == "Bot「收盘复盘」做完了" and text.endswith("……（后面还有 1500 字，在软件的运行记录里看）")
+    gate = threading.Event()
+    monkeypatch.setattr(notifier, "send", lambda *a, **k: gate.wait(5))         # 发不动：队列会满
+    monkeypatch.setattr(notify_mod, "QUEUE_LIMIT", 2)
+    notifier._jobs = notify_mod.queue.Queue(2)
+    sent = [notifier.on_event("agent.run_finished", run()) for _ in range(4)]
+    assert sum(sent) in (2, 3)                                                   # 后台线程取走一条以后又能排一条
+    assert any("超过 2 条" in e["detail"] for e in notifier.log())
+    gate.set()
+    assert notifier.flush()
 
 
 # ------------------------------------------------------------------ 接口 ----

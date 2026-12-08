@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
@@ -15,10 +17,11 @@ from ..app import dump, opt_list_field
 from . import inputs as inputs_mod
 from . import policy
 from .approvals import ApprovalError
+from .bots import TICK_SECONDS, BotError, Bots
 from .changes import ChangeError
 from .convs import THINKING, ConvError
 from .hooks import AgentHooks
-from .notify import NotifyError
+from .notify import RUN_STATES, SUB_KINDS, NotifyError
 from .service import CODE_NOTE, PLAN_GO, AgentService
 from .usage import CURRENCIES, UsageError
 
@@ -90,6 +93,44 @@ class ChannelBody(BaseModel):
     values: dict | None = None          # 各项的值：没给 / null = 不改，"" = 清空（只收字符串和数字）
 
 
+class SubBody(BaseModel):
+    channel_id: str = Field(default="", max_length=80)          # 渠道的编号或名字（新建时要）
+    kind: str = Field(default="", max_length=20)                # alert / bot / task（新建时要）
+    filters: dict | None = None                                 # alert：symbol；bot / task：owner_id、states
+    enabled: bool | None = None
+
+
+class BotBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    duty: str | None = Field(default=None, max_length=8000)
+    budget: float | None = None                     # 改的时候给 null = 去掉预算
+    permission: str | None = Field(default=None, max_length=20)
+    model: str | None = Field(default=None, max_length=120)     # 改的时候给 null 或 "" = 用接入时填的默认模型
+    enabled: bool | None = None
+    triggers: list[dict] | None = opt_list_field(10)
+    schedules: list[dict] | None = opt_list_field(8)
+
+
+class GroupBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    members: list[dict] | None = opt_list_field(8)
+    enabled: bool | None = None
+    schedules: list[dict] | None = opt_list_field(8)
+
+
+class TaskBody(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    tool: str | None = Field(default=None, max_length=80)
+    args: dict | None = None
+    channel_id: str | None = Field(default=None, max_length=80)
+    enabled: bool | None = None
+    schedules: list[dict] | None = opt_list_field(8)
+
+
+class RunBody(BaseModel):
+    note: str = Field(default="", max_length=1000)
+
+
 class SendBody(BaseModel):
     text: str = Field(default="", max_length=8000)
     attachments: list[str] | None = opt_list_field(20)
@@ -124,6 +165,14 @@ def register(deps) -> dict:
         return getattr(gate, "allow_remote", False) is True
 
     service.remote_code_ok = remote_code_ok
+    bots = Bots(service, deps.ctx, connected=lambda: deps.profiles.get() is not None)
+    service.bots = bots
+    deps.scheduler.every(TICK_SECONDS, bots.tick, name="agent.bots")
+    for topic in ("chart.alert_fired",):
+        deps.events.subscribe(topic, lambda payload, topic=topic: bots.on_event(topic, payload))
+    bots.listeners.append(lambda run: deps.events.publish("agent.run_finished", run))
+    for topic in sorted({v["topic"] for v in SUB_KINDS.values()}):          # 通知渠道的订阅
+        deps.events.subscribe(topic, lambda payload, topic=topic: service.notify.on_event(topic, payload))
     approver = service.external_approval
     if api_mcp is not None:
         api_mcp.set_approver(approver)
@@ -141,6 +190,7 @@ def register(deps) -> dict:
     unwatch = oneshot.watch(oneshot_guard, oneshot_record)
 
     def close() -> None:
+        bots.close()
         unwatch()
         if api_mcp is not None and api_mcp.current_approver() is approver:
             api_mcp.set_approver(None)
@@ -355,6 +405,153 @@ def register(deps) -> dict:
     @app.get("/api/agent/notify/log")
     def agent_notify_log(limit: int = Query(100, ge=1, le=500), channel_id: str | None = Query(None, max_length=40)):
         return {"log": service.notify.log(limit, channel_id)}
+
+    def _sub_filters(kind: str, filters: dict | None) -> dict | None:
+        """订阅里指名的 Bot、群组、定时任务要在。"""
+        if filters is not None and len(json.dumps(filters, ensure_ascii=False)) > 1000:
+            raise HTTPException(400, "过滤条件太长")
+        oid = str((filters or {}).get("owner_id") or "").strip()[:41]
+        if oid and kind in ("bot", "task"):
+            found = ([bots.db.one("SELECT id FROM bots WHERE id=?", (oid,)),
+                      bots.db.one("SELECT id FROM bot_groups WHERE id=?", (oid,))] if kind == "bot"
+                     else [bots.db.one("SELECT id FROM agent_tasks WHERE id=?", (oid,))])
+            if not any(found):
+                raise HTTPException(400, "没有这个 Bot 或群组" if kind == "bot" else "没有这个定时任务")
+        return filters
+
+    def _notify_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except NotifyError as exc:
+            raise HTTPException(404 if "没有这个" in str(exc) or "没有叫" in str(exc) else 400, str(exc)) from None
+
+    @app.get("/api/agent/notify/subscriptions")
+    def agent_notify_subs(channel_id: str | None = Query(None, max_length=40)):
+        return {"subscriptions": service.notify.subscriptions(channel_id), "kinds": service.notify.sub_kinds(),
+                "states": [{"state": k, "label": v} for k, v in RUN_STATES.items()]}
+
+    @app.post("/api/agent/notify/subscriptions")
+    def agent_notify_subscribe(body: SubBody):
+        return _notify_call(service.notify.subscribe, body.channel_id, body.kind, _sub_filters(body.kind, body.filters),
+                            enabled=body.enabled is not False)
+
+    @app.patch("/api/agent/notify/subscriptions/{sid}")
+    def agent_notify_sub_update(sid: str, body: SubBody):
+        row = service.notify.db.one("SELECT kind FROM notify_subs WHERE id=?", (sid[:40],))
+        if row is None:
+            raise HTTPException(404, "没有这个订阅")
+        return _notify_call(service.notify.update_subscription, sid[:40],
+                            filters=_sub_filters(row["kind"], body.filters), enabled=body.enabled)
+
+    @app.delete("/api/agent/notify/subscriptions/{sid}")
+    def agent_notify_unsubscribe(sid: str):
+        if not service.notify.unsubscribe(sid[:40]):
+            raise HTTPException(404, "没有这个订阅")
+        return {"ok": True}
+
+    # ---------------------------------------------------------- 第 6 项：Bot、群组、定时任务 ----
+    def _bot_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except BotError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    def _given(body: BaseModel) -> dict:
+        return dump(body, exclude_unset=True)
+
+    @app.get("/api/agent/bots/meta")
+    def agent_bots_meta():
+        return bots.meta()
+
+    @app.get("/api/agent/bots")
+    def agent_bots():
+        return {"bots": bots.bots()}
+
+    @app.post("/api/agent/bots")
+    def agent_bot_create(body: BotBody):
+        given = _given(body)
+        return _bot_call(bots.create_bot, given.get("name"), given.get("duty"), budget=given.get("budget"),
+                         permission=given.get("permission"), model=given.get("model"), triggers=given.get("triggers"),
+                         schedules=given.get("schedules"), enabled=given.get("enabled") is not False)
+
+    @app.get("/api/agent/bots/{bid}")
+    def agent_bot(bid: str):
+        return _bot_call(bots.bot, bid[:40])
+
+    @app.patch("/api/agent/bots/{bid}")
+    def agent_bot_update(bid: str, body: BotBody):
+        given = _given(body)
+        if "model" in given and given["model"] is None:
+            given["model"] = ""                                   # null = 改回默认模型
+        return _bot_call(bots.update_bot, bid[:40], **given)
+
+    @app.delete("/api/agent/bots/{bid}")
+    def agent_bot_delete(bid: str):
+        if not bots.delete_bot(bid[:40]):
+            raise HTTPException(404, "没有这个 Bot")
+        return {"ok": True}
+
+    @app.post("/api/agent/bots/{bid}/run")
+    def agent_bot_run(bid: str, body: RunBody, request: Request):
+        """现在运行一次（可以附一句这次要交代的话）。没运行时 run_id 是 null，原因在 run 里。"""
+        rid = _bot_call(bots.wake, bid[:40], "手动运行", "", note=body.note, origin=origin_of(request))
+        return {"run_id": rid, "run": bots.run(rid) if rid else bots.runs(1, "bot", bid[:40])[0]}
+
+    @app.get("/api/agent/bot-groups")
+    def agent_groups():
+        return {"groups": bots.groups()}
+
+    @app.post("/api/agent/bot-groups")
+    def agent_group_create(body: GroupBody):
+        given = _given(body)
+        return _bot_call(bots.create_group, given.get("name"), given.get("members"), given.get("schedules"),
+                         enabled=given.get("enabled") is not False)
+
+    @app.patch("/api/agent/bot-groups/{gid}")
+    def agent_group_update(gid: str, body: GroupBody):
+        return _bot_call(bots.update_group, gid[:40], **_given(body))
+
+    @app.delete("/api/agent/bot-groups/{gid}")
+    def agent_group_delete(gid: str):
+        if not bots.delete_group(gid[:40]):
+            raise HTTPException(404, "没有这个群组")
+        return {"ok": True}
+
+    @app.post("/api/agent/bot-groups/{gid}/run")
+    def agent_group_run(gid: str):
+        """在后台依次叫醒各位，马上返回；进度看 /api/agent/bot-runs。"""
+        rid = _bot_call(bots.run_group, gid[:40], "手动运行")
+        return {"run_id": rid, "run": bots.run(rid)}
+
+    @app.get("/api/agent/tasks")
+    def agent_tasks():
+        return {"tasks": bots.tasks()}
+
+    @app.post("/api/agent/tasks")
+    def agent_task_create(body: TaskBody):
+        given = _given(body)
+        return _bot_call(bots.create_task, given.get("name"), given.get("tool"), given.get("args"),
+                         given.get("channel_id"), given.get("schedules"), enabled=given.get("enabled") is not False)
+
+    @app.patch("/api/agent/tasks/{tid}")
+    def agent_task_update(tid: str, body: TaskBody):
+        return _bot_call(bots.update_task, tid[:40], **_given(body))
+
+    @app.delete("/api/agent/tasks/{tid}")
+    def agent_task_delete(tid: str):
+        if not bots.delete_task(tid[:40]):
+            raise HTTPException(404, "没有这个定时任务")
+        return {"ok": True}
+
+    @app.post("/api/agent/tasks/{tid}/run")
+    def agent_task_run(tid: str):
+        """现在跑一次：调工具、发通知，跑完才返回（在线程池里，最多等发通知的 15 秒加上工具本身的时间）。"""
+        return {"run": _bot_call(bots.run_task, tid[:40], "手动运行")}
+
+    @app.get("/api/agent/bot-runs")
+    def agent_bot_runs(limit: int = Query(100, ge=1, le=500), owner_kind: str | None = Query(None, max_length=10),
+                       owner_id: str | None = Query(None, max_length=40)):
+        return {"runs": bots.runs(limit, owner_kind, owner_id)}
 
     @app.get("/api/agent/refs")
     def agent_refs(q: str = Query("", max_length=40), limit: int = Query(12, ge=1, le=30)):
