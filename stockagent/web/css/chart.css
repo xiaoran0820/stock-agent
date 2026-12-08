@@ -6,14 +6,15 @@
    · 多格时当前那格一圈橙色细线（--ember-line）：橙只给"当前选中"；新触发的警报数是"要处理的事"，也用橙
    · 涨跌色只表示涨跌：盘口梯的价格按比昨收高低上色，量条用中性灰
    · 内容区宽 ≥ 860（和行情页双栏同一个断点）时整块占满一屏高，图在里面伸缩；窄于 860 格子竖着排、每格 62% 屏高
-     （至少 340），画线工具横着放在图上面，盘口梯排到图下面
+     （至少 340），画线工具横着放在图上面，盘口梯排到图下面。"屏高"用 --stage-h：宽屏工作区里是这个面板的高，
+     一页一页显示时没有这个变量、还是窗口高（docs/terminal-ui-notes.md 1.3）
    · 触屏：可点的地方放到 44 / 36（app.css 末尾的规矩），输入框 16px 由 app.css 统一处理；悬停样式都在 (hover: hover) 里 */
 
 /* ---------------------------------------------------------------- 外框 ---- */
 .view-chart .view-head { margin-bottom: var(--sp-2); }
 .ct-frame { display: flex; flex-direction: column; min-width: 0; }
 @container stage (min-width: 860px) {
-  .ct-frame { height: max(560px, calc(100dvh - var(--top) - var(--sp-8))); }
+  .ct-frame { height: max(560px, calc(var(--stage-h, 100dvh) - var(--top) - var(--sp-8))); }
   .ct-work { flex: 1 1 auto; min-height: 0; }
 }
 .ct-notes .footnotes { margin-top: var(--sp-4); }
@@ -222,7 +223,7 @@
   .ct-work, .ct-work[data-side] { grid-template-columns: minmax(0, 1fr); }
   .ct-rail { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
   .ct-rail-sep { width: 1px; height: auto; margin: var(--sp-1h) var(--sp-1); }
-  .ct-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max(340px, 62dvh); }
+  .ct-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: max(340px, calc(var(--stage-h, 100dvh) * .62)); }
   .ct-foot { flex-wrap: wrap; }
   .ct-legends { right: 56px; }
 }

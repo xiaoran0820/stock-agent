@@ -1,6 +1,9 @@
 // 图表工作台（#/chart）：照 Talyx 的图表模块（modules/chart 的说明）做的看盘工作台。
 //
-// 地址：#/chart（上次的布局）、#/chart/<代码>（当前这格换成这只股票）、#/chart/alert（打开警报）。
+// 地址：#/chart（上次的布局）、#/chart/<代码>（当前这格换成这只股票）、#/chart/alert（打开警报，一次性的：
+// 打开以后地址换回 #/chart，见 show()）。
+// 宽屏工作区里几页同时在屏幕上（docs/terminal-ui-notes.md 1.3）：量宽度传 this.el、快捷键先问 app.isFocused、
+// 高度用 --stage-h；看不见的标签调 hide()（停定时刷新），回来调 show(上次的参数, true)。
 // 布局：上面一条工具栏（股票、周期、图表类型、指标、对比、警报、回放、布局、模板、更多），左边一列画线工具，
 // 中间 1~8 格图，可选右边的盘口梯，底下是时间范围的快捷键和回放的控制条。内容区窄于 860 时格子竖着排、画线工具横着放。
 // 多图联动（布局菜单里开关）：同步股票（换股票时几格一起换）、同步十字线（按日期对到各格的那一根）、同步时间范围。
@@ -132,7 +135,13 @@ export default class ChartView {
     if (!this.meta && !(await this.init())) return;
     this.visible = true;
     if (arg === "alert") {
-      this.openAlerts(true);
+      // 「打开警报」是一次性的动作：只在地址就是它的时候打开，打开后把地址换回 #/chart（replace，不多一条历史、
+      // 后退不会又弹出来）。不然宽屏工作区把 alert 记成这个面板的参数，每次切回这个标签、重开软件都会再弹一次；
+      // 后台面板带着旧的 alert 参数显示出来时（地址是别的面板的），不弹、也不动地址。
+      if (location.hash.replace(/^#\/?/, "") === "chart/alert") {
+        this.openAlerts(true);
+        location.replace("#/chart");
+      }
     } else if (arg && arg !== this.lastArg) {
       this.setSymbol(arg);
     }
