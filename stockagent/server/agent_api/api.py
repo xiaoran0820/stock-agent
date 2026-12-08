@@ -1,19 +1,73 @@
-"""工具接口模块（终端版方案 5.8）：把各功能模块报的工具接到助手上。
+"""工具接口模块（终端版方案 5.8）：工具目录、调用记录、MCP，以及把各模块的工具接到助手上。
 
-第一部分只做这一件事：`tools.set_extra_tools` 登记"现在有哪些模块工具"的取法，电脑版的助手
-（`tools.assistant_tools()` / `tools.execute()`）就能调到价格行为等模块的工具。工具目录、调用记录、MCP 在第二部分加。
+- `GET /api/tools`：一份工具目录（助手和外部 AI 用的是同一份），每个工具带副作用标签、是否对外开放；
+  另给 MCP 的地址和接入命令（设置页显示）。
+- `GET /api/calls?limit=&origin=&tool=`：助手和外部 AI 的调用记录（留 30 天，存在 `data/agent_api.db`）。
+- `POST /mcp`：给外部 AI 的 MCP 接口（见 `mcp.py`）。
+- `tools.set_extra_tools`：电脑版的助手（`tools.assistant_tools()` / `tools.execute()`）调得到各模块的工具；
+  `tools.set_call_observer`：助手每调一次工具记一条。
 """
 
 from __future__ import annotations
 
+from fastapi import Query, Request
+
 from ... import tools
+from . import calls, catalog, mcp
+
+FEATURE = "tools"
+FILE_NAME = "agent_api.db"
+
+
+def mcp_info(request: Request, settings) -> dict:
+    url = str(request.base_url).rstrip("/") + "/mcp"
+    needs_token = bool(getattr(settings, "app_password", ""))
+    command = f"claude mcp add --transport http kanpan {url}"
+    if needs_token:
+        command += ' --header "Authorization: Bearer <你的访问口令>"'
+    return {"url": url, "command": command, "auth": "bearer" if needs_token else "local",
+            "protocol_versions": list(mcp.PROTOCOL_VERSIONS),
+            "notes": ["对外只开放只读的工具；外部 AI 调用时，回测、选股这类工具不会顺手存结果。",
+                      "没设访问口令时只有这台电脑上的程序能连；设了口令要在请求头里带上它（不要放进网址）。",
+                      f"每个回答最多 {catalog.MAX_CHARS} 字符，超了会报错让对方缩小范围，不会悄悄截断。"]}
 
 
 def register(deps) -> dict:
-    registry = deps.registry
+    log = calls.CallLog(deps.settings.data_dir / FILE_NAME)
 
     def provider() -> list[tools.Tool]:
+        registry = deps.registry
         return [tools.module_tool(spec) for spec in (registry.tools() if registry is not None else [])]
 
+    def effects_of(name: str) -> list[str]:
+        entry = catalog.find(deps.registry, name)
+        return list(entry.effects) if entry else ["write"]
+
     tools.set_extra_tools(provider)
-    return {"close": lambda: tools.set_extra_tools(None) if tools._extra_provider is provider else None}
+    calls.install(log, effects_of)
+    tools.set_call_observer(calls.observe_assistant)
+
+    app = deps.app
+
+    @app.get("/api/tools")
+    def tool_catalog(request: Request):
+        return {"limit_chars": catalog.MAX_CHARS, "tools": [e.public() for e in catalog.entries(deps.registry)],
+                "mcp": mcp_info(request, deps.settings)}
+
+    @app.get("/api/calls")
+    def call_records(limit: int = Query(100, ge=1, le=500), origin: str | None = Query(None, max_length=20),
+                     tool: str | None = Query(None, max_length=80)):
+        return {"calls": log.list(limit, origin or None, tool or None), "retention_days": calls.RETENTION_DAYS}
+
+    mcp.mount(app, deps)
+
+    def close() -> None:
+        if tools._extra_provider is provider:
+            tools.set_extra_tools(None)
+        if tools._call_observer is calls.observe_assistant:
+            tools.set_call_observer(None)
+        if calls.current() is log:
+            calls.install(None)
+        log.close()
+
+    return {"features": [FEATURE], "close": close}

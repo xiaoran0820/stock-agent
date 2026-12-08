@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import json
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Callable
@@ -876,8 +879,41 @@ def describe_call(name: str, args: dict) -> str:
     return f"{title}：{detail[:60]}" if detail else title
 
 
+# ---- 调用记录（终端版方案 5.8）：每执行一次通知一下（server/agent_api 登记，记成"助手的一次调用"）--------
+_call_observer: Callable[[str, dict | None, ToolResult, float], None] | None = None
+_observer_paused: ContextVar[bool] = ContextVar("tools_observer_paused", default=False)
+
+
+def set_call_observer(fn: Callable[[str, dict | None, ToolResult, float], None] | None) -> None:
+    """fn(工具名, 参数, 结果, 毫秒)。传 None 撤掉。"""
+    global _call_observer
+    _call_observer = fn
+
+
+@contextmanager
+def call_observer_paused():
+    """上层自己记录时（外部 AI 的调用、助手模块包住的一次调用），里面经过 execute 的这一层不再通知。"""
+    token = _observer_paused.set(True)
+    try:
+        yield
+    finally:
+        _observer_paused.reset(token)
+
+
 def execute(name: str, args: dict | None, ctx: ToolContext) -> ToolResult:
     """执行工具。任何失败都转成 is_error 的结果返回给模型，不抛异常。"""
+    t0 = time.perf_counter()
+    result = _execute(name, args, ctx)
+    fn = _call_observer
+    if fn is not None and not _observer_paused.get():
+        try:
+            fn(name, args if isinstance(args, dict) else None, result, (time.perf_counter() - t0) * 1000)
+        except Exception:  # noqa: BLE001 - 记录出错不能影响调用
+            pass
+    return result
+
+
+def _execute(name: str, args: dict | None, ctx: ToolContext) -> ToolResult:
     tool = find_tool(name)
     if tool is None:
         return ToolResult({"error": f"没有名为 {name} 的工具"}, is_error=True)

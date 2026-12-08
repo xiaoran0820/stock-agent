@@ -114,6 +114,67 @@ Managed Agents 的定义（`agents/stock-agent.md`）已经重新导出，含这
 `./run.sh test`：见提交说明。2026-12-08 第一次跑全部测试时，`tests/test_agent_permissions.py`（另一个会话正在写的、
 还没提交的文件）有 21 个失败，单独跑时只剩 0~1 个、而且每次不一样，判断是那边正在改；没动它。
 
+## 第二部分：工具目录、调用记录、MCP（2026-12-08）
+
+### 文件
+
+| 文件 | 内容 |
+| --- | --- |
+| `stockagent/server/agent_api/catalog.py` | 工具目录：共用的 16 个 + 各模块报的，带副作用标签；`legacy_effects()` 给助手模块用；只读的库 `ReadOnlyStore` |
+| `stockagent/server/agent_api/calls.py` | 调用记录（自己的库 `data/agent_api.db`，留 30 天、最多 5 万条）；`record_run` 给助手模块用 |
+| `stockagent/server/agent_api/mcp.py` | `POST /mcp` |
+| `stockagent/server/agent_api/api.py` | 路由，`features` 加 `"tools"` |
+| `stockagent/tools.py` | `set_call_observer` / `call_observer_paused`：`execute` 每执行一次通知一下 |
+| `tests/test_agent_api.py` | 测试 |
+
+### 副作用标签怎么定的
+
+- 共用的 16 个：只有 `update_watchlist` 是 `write`。自选股"移出"也算 write 不算 delete：随时能加回来，助手模块还能撤销；
+  一开始标成 `["write", "delete"]`，助手模块的权限规则对 delete 每次都问，它的测试就挂了，改回 write。
+- 回测、对比、寻优、强化学习、选股：标 `read`，另记 `saves_result: true`。它们会顺手存一份结果（回测结果卡片、选股记录），
+  不改用户自己的东西；但外部 AI 调用时工具拿到的是只读的库（`ReadOnlyStore`），这两样不存，
+  免得外部客户端连着跑几百次回测，把用户自己的回测记录挤出上限（`MAX_ARTIFACTS`）。别的写方法在只读的库上一律报错。
+- 模块报的工具：只认 read / write / delete / external 四种，没报或者报了不认识的按 write 算。
+- 对外（MCP）只开放标签正好是 `["read"]` 的。
+
+### 调用记录怎么记
+
+- 外部 AI：`/mcp` 的 `tools/call` 在入口记，来源 `external`，客户端取 `User-Agent`。
+- 助手：`tools.execute` 每执行一次通知 `calls.observe_assistant`，来源 `assistant`。
+  助手模块（`server/agent`）的 module 工具不经过 `tools.execute`，要它在 `AgentService.run_tool` 里用
+  `calls.record_run(origin, tool, effects, args, fn)` 包住 `entry.run`（`fn` 是无参函数，返回 ToolResult）；
+  包住以后里面那层 `tools.execute` 不重复记（`ContextVar`）。这一处在 tx-agent 名下，已经告诉 leader。
+- 摘要：出错时是错误信息；成功时是"做了什么 · 结果多少字符"。参数存前 300 字。
+
+### MCP
+
+- 只做 Streamable HTTP 里最小的一块：每次 POST 一条 JSON-RPC 2.0，回 JSON；不开 SSE（GET 回 405），不发会话号。
+  方法：`initialize`（协议版本认 2025-11-25、2025-06-18、2025-03-26、2024-11-05，不认识的回最新的）、`ping`、
+  `tools/list`、`tools/call`。通知和客户端发来的回复回 202；批量回 400（-32600）；
+  带了不认识的 `MCP-Protocol-Version` 回 400。
+- 没设口令：只认本机发来的、Host 是本机地址的（和 `/api` 一样，用 `server/auth.py` 的两个判断）；
+  设了口令：要 `Authorization: Bearer <口令>`，网址里的口令不认，同一来源连续错 10 次锁 60 秒。
+  带了 Origin 的必须和 Host 同源（`null` 也拒）。Content-Type 必须是 `application/json`。请求体最多 1 MB。
+- 工具结果放在 `content[0].text`（紧凑 JSON），没加 `structuredContent`（同样的内容再放一份会让长度翻倍）。
+  超过 2 万字符回 `isError: true` 和"结果太长，请缩小范围"，不截断。工具注解：`readOnlyHint: true`、`openWorldHint: true`
+  （数据来自外面的行情接口）。
+- 工具在线程池里跑（要联网取数，不能卡住事件循环）。
+
+### 在约定（方案 5.7）之外加的
+
+- `GET /api/tools` 另有 `mcp: {url, command, auth: "local"|"bearer", protocol_versions, notes}`（设置页显示地址和
+  `claude mcp add` 命令；设了口令时命令里是 `<你的访问口令>` 占位，不放真口令），每个工具另有 `source`
+  （`shared` / `module:<id>`）、`saves_result`、`mcp`（是否对外开放）。
+- `GET /api/calls` 还收 `origin`、`tool` 两个筛选，返回另有 `retention_days`，每条另有 `args`（前 300 字）。
+
 ## 参考了 Talyx 的什么
 
-第一部分没有参考 Talyx。
+只读了 TalyxTerminal（Apache-2.0）的 `docs/architecture.md`（`gh api` 读的，没有克隆、没有看代码），用到的是做法，代码是按这个项目自己的结构写的：
+
+- "一份工具目录，内部和外部的 AI 用同一份"；副作用标签要如实（它有 read、write、delete、code、external、funds 六种，
+  这里用得到的是前四种里的 read / write / delete / external）；外部 AI 经 MCP 接入时，标签转成 MCP 的工具注解。
+- 调用记录和业务数据分开存，记开始、结束、来源、结果摘要，留 30 天。
+- 给 AI 的每个回答最多 2 万字符的紧凑 JSON，超了报错让调用方分页，不截断。
+- 来源在入口处盖章（助手 / 外部），下游改不了。
+
+第一部分（价格行为）没有参考 Talyx。
