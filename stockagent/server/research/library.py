@@ -171,6 +171,8 @@ class Library:
                 kind = "result" if table or colab_only else RUN_TO_KIND.get(run["kind"], "result")
             if table and kind != "result":
                 raise ResearchError("这次运行的打分是笔记本里给的表：没法重算，也没法查偷看未来，只能存成「结果」（钉住这次运行）")
+            if run["kind"] == "rl_tune" and kind != "result":
+                raise ResearchError("强化学习调参的运行只能存成「结果」（钉住这次运行）")
             if colab_only and kind != "result":
                 raise ResearchError("这次运行用的是深度学习模板，只在 Colab 上训练，本机重算不了：只能存成「结果」（钉住这次运行，"
                                     "偷看未来的检查导回时已经做过，结果里写着）")

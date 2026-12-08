@@ -25,7 +25,8 @@ from .db import ResearchDB, dumps, loads
 KEEP = 300
 WHERE = {"local": "本机", "notebook": "笔记本", "colab": "Colab"}
 KIND_NAMES = {"factor": "因子评估", "model": "模型评估", "allocation": "资产配置", "backtest": "组合回测", "sweep": "参数扫描",
-              "walk": "滚动验证", "robust": "稳健性检查", "holdout": "留出期验证"}
+              "walk": "滚动验证", "robust": "稳健性检查", "holdout": "留出期验证",
+              "rl_tune": "强化学习调参"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -80,6 +81,12 @@ def headline(kind: str, result: dict) -> dict:
             return {"efficiency": result.get("efficiency"), "mean_oos": result.get("mean_oos"), "tries": result.get("tries")}
         if kind == "robust":
             return {"tally": result.get("tally"), "tries": result.get("tries")}
+        if kind == "rl_tune" and isinstance(result.get("tune"), dict):     # 在 Colab 上跑的调参（colab_rl.py）
+            t = result["tune"]
+            hold = ((t.get("test_summary") or {}).get("holdout") or {}).get("best") or {}
+            return {"best_score": (t.get("table") or [{}])[0].get("score"), "holdout_sharpe": hold.get("sharpe"),
+                    "holdout_bh_sharpe": hold.get("bh_sharpe"), "tries": result.get("tries"),
+                    "lookahead_ok": (result.get("lookahead") or {}).get("ok")}
     except (TypeError, AttributeError):
         return {}
     return {}

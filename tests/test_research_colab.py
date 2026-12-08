@@ -322,7 +322,7 @@ def test_routes_go_through_the_runtime_gate_and_handlers_are_registered(tmp_path
     app = create_app(settings)
     with TestClient(app, base_url=local, client=("127.0.0.1", 50000),
                     headers={"X-Requested-With": "stockagent"}) as client:
-        assert "quant_model" in app.state.runtime.colab._handlers          # 运行环境发 runtime.colab 时登记的
+        assert {"quant_model", "quant_dl", "rl_tune"} <= set(app.state.runtime.colab._handlers)   # 发 runtime.colab 时登记的
         body = {"what": "model", "spec": dict(MODEL, pool="nope")}
         assert client.get("/api/research/colab").status_code == 403
         assert client.post("/api/research/colab/export", json=body).status_code == 403
@@ -330,10 +330,12 @@ def test_routes_go_through_the_runtime_gate_and_handlers_are_registered(tmp_path
         full = {"Origin": local, TOKEN_HEADER: tok}
         assert client.post("/api/research/colab/export", json=body, headers={"Origin": local}).json()["code"] == "token"
         listed = client.get("/api/research/colab", headers=full).json()         # 不要求运行环境开着
-        assert listed["exports"] == [] and [w["id"] for w in listed["what"]["what"]] == ["model", "backtest"]
+        assert listed["exports"] == [] and [w["id"] for w in listed["what"]["what"]] == ["model", "backtest", "rl_tune"]
         assert "没有在真的 Colab 上跑过" in listed["what"]["not_run_on_colab"]
         resp = client.post("/api/research/colab/export", json=body, headers=full)
         assert resp.status_code == 400 and "没有这个股票池" in resp.text      # 门槛过了：接着才是没下载这个池
+        resp = client.post("/api/research/colab/export", json={"what": "rl_tune", "spec": {"round": 7}}, headers=full)
+        assert resp.status_code == 400 and "没有这一次" in resp.text
 
 
 # ---------------------------------------------------------------- 深度学习模板（只在 Colab 上跑） ----

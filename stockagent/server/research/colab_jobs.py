@@ -9,6 +9,9 @@
   再把数据截在 55%、75%、92% 处各一遍；评估、回测是导回以后在本机拿 Colab 算的打分算的（这两步快，而且和本机跑的
   是同一段代码，数一样）。
 - quant_dl：深度学习模板（deep.py，多层感知机），只在 Colab 上跑；别的和 quant_model 一样。
+- rl_tune：强化学习的调参搜索（backtest/rl_tune.py 调过的某一次，设置照 ROUNDS），在 Colab 上从头重跑；行情导出时
+  在本机取（后台任务，要联网），打包和 Colab 上的入口在 colab_rl.py。导回时挑选的每一步拿成绩表照 rl_tune 的规矩
+  重算、测试期的汇总在本机重算；查测试期（改掉一只股票测试期的价格，验证期的成绩要一模一样）没过的照样记下。
 
 导回时（运行环境先核对任务号、代码 / 参数 / 数据的指纹、每个结果文件，对不上就拒收，这里不再管）
 - 本机的数据要和导出时一样：同一个股票池、同样的日期和价格（导出以后新加的日子不算）。重新下载过、更新改了以前的
@@ -26,18 +29,22 @@ import uuid
 
 import numpy as np
 
-from . import colab_entry, deep, specs
+from ...backtest import rl, rl_tune
+from ..quant.runner import BacktestError
+from . import colab_entry, colab_rl, deep, specs
 from . import model as model_mod
-from .common import ResearchError, now_iso
+from .common import CONCLUSION, DISCLAIMER, ResearchError, now_iso
 from .library import CHECK_POINTS, lookahead
 from .pycode import data_digest
 from .runs import fingerprint
 
-KINDS = {"quant_model": "模型训练", "quant_dl": "深度学习（只在 Colab 上跑）"}
-WHAT = {"model": "模型评估", "backtest": "组合回测"}
+KINDS = {"quant_model": "模型训练", "quant_dl": "深度学习（只在 Colab 上跑）", "rl_tune": "强化学习调参"}
+WHAT = {"model": "模型评估", "backtest": "组合回测", "rl_tune": "强化学习调参（重跑 rl_tune 的一次）"}
 ENTRY = {"quant_model": "stockagent.server.research.colab_entry:run_model",
-         "quant_dl": "stockagent.server.research.deep:run_colab"}
-SOURCES = {"quant_model": ["stockagent.server.research.colab_entry"], "quant_dl": ["stockagent.server.research.deep"]}
+         "quant_dl": "stockagent.server.research.deep:run_colab",
+         "rl_tune": "stockagent.server.research.colab_rl:run_tune"}
+SOURCES = {"quant_model": ["stockagent.server.research.colab_entry"], "quant_dl": ["stockagent.server.research.deep"],
+           "rl_tune": ["stockagent.server.research.colab_rl"]}
 IMPORT_HINT = "回到看盘助手的「研究」页，在「Colab」里点「导回结果」选这个压缩包（运行环境页的「导回」也行）。"
 HOW = ["下载笔记本（.ipynb；数据大的另有一个数据压缩包，一起下载）。",
        "打开 colab.research.google.com，File 菜单里选 Upload notebook，选这个笔记本。",
@@ -68,7 +75,7 @@ class ColabJobs:
             return
         self.colab = colab
         for kind in KINDS:
-            colab.on_import(kind, self.import_model)
+            colab.on_import(kind, self.import_tune if kind == "rl_tune" else self.import_model)
 
     def _need(self):
         if self.colab is None:
@@ -79,6 +86,8 @@ class ColabJobs:
 
     def export(self, body: dict) -> dict:
         what = str((body or {}).get("what") or "model")
+        if what == "rl_tune":
+            return self.start_tune((body or {}).get("spec") or {})
         if what in WHAT:
             return self.export_model(what, (body or {}).get("spec") or {})
         raise ResearchError("能放到 Colab 上跑的：" + " / ".join(f"{k}（{v}）" for k, v in WHAT.items()))
@@ -151,6 +160,74 @@ class ColabJobs:
                  "评估、回测是导回以后在本机用 Colab 算的打分算的。不带任何密钥：只有上面的行情、看盘助手的源码和这次的参数。"]
         return lines + list(notes)
 
+    # ---------------------------------------------------------------- 导出：强化学习调参 ----
+
+    def start_tune(self, raw: dict) -> dict:
+        """导出 rl_tune 的一次调参：先在后台取行情（要联网，几十只股票各 10 年），取完导出笔记本。返回后台任务，
+        做完以后任务的结果就是导出的结果（和模型的导出一样，带下载地址）。"""
+        rd = colab_rl.tune_round((raw or {}).get("round") if isinstance(raw, dict) else None)
+        self._need()
+        job = self.r.jobs.submit("colab_export", f"导出到 Colab：强化学习调参第 {rd.no} 次",
+                                 lambda job: self.run_tune_export(job, rd), lane="download",
+                                 params={"what": "rl_tune", "round": rd.no}, key=f"colab:rl_tune:{rd.no}")
+        return {"job": job.public()}
+
+    def run_tune_export(self, job, rd) -> dict:
+        codes = list(rd.tune) + list(rd.holdout)
+        data = {}
+        for i, code in enumerate(codes):
+            job.check()
+            job.progress(i, len(codes), "取行情", f"{code}（截止 {rd.end} 的 10 年日线）")
+            try:
+                data.update(rl_tune.load([code], rd.end))
+            except BacktestError as exc:
+                raise ResearchError(f"{code} 的行情取不到：{exc}") from None
+        job.progress(len(codes), len(codes), "导出", "打包行情、写笔记本")
+        return self.export_tune(rd, data)
+
+    def export_tune(self, rd, data: dict, *, episodes: int | None = None, monkeys: int | None = None,
+                    workers: int = 0) -> dict:
+        """行情取好以后导出笔记本。episodes / monkeys 只有测试会改小（见 colab_rl.tune_params）。"""
+        from ..runtime.colab import Job, collect_sources
+        colab = self._need()
+        bad = [code for code, (_, prep) in data.items() if prep.hist.degraded]
+        if bad:
+            raise ResearchError("这几只的复权数据暂时没取到：" + "、".join(bad[:8]) + "。拿不复权的价格调参，数会对不上，"
+                                "没有导出；过一会儿再导（腾讯的复权接口取得太密会暂时拒绝）")
+        blob = colab_rl.pack_basket(data)
+        code, _ = collect_sources(SOURCES["rl_tune"])
+        params = colab_rl.tune_params(rd, episodes, monkeys, workers)
+        meta = {"what": "rl_tune", "params": params, "stocks": colab_rl.basket_info(data),
+                "basket_sha256": hashlib.sha256(blob).hexdigest()}
+        exp = colab.export_job(Job(
+            kind="rl_tune", title=f"Colab 训练｜强化学习调参第 {rd.no} 次", code=code, entry=ENTRY["rl_tune"],
+            params=params, data={colab_rl.BASKET_FILE: blob}, describe=self._describe_tune(rd, meta), meta=meta,
+            import_hint=IMPORT_HINT))
+        return self._view(exp)
+
+    @staticmethod
+    def _describe_tune(rd, meta: dict) -> list[str]:
+        stocks = meta["stocks"]
+        first = min(x["first"] for x in stocks.values())
+        last = max(x["last"] for x in stocks.values())
+        p = meta["params"]
+        n_first = len(rl_tune.sweep_rewards(rl_tune.base_reward(rd.base), rd.sweep))
+        return [
+            f"行情：{len(rd.tune)} 只调参用的、{len(rd.holdout)} 只检验用的股票，截止 {rd.end} 的 10 年日线"
+            f"（{first} ~ {last}；开高低收、成交量、复权因子、涨跌停标记），连同每只的交易规则和回测设置",
+            "调参用：" + "、".join(rd.tune) + "；检验用：" + "、".join(rd.holdout),
+            f"在 Colab 上做的：照 rl_tune.py 第 {rd.no} 次的设置，从「{rl.PRESETS[rd.base].title}」出发，单项搜索 {n_first} 组"
+            f"奖惩、再把每个旋钮最好的 {rl_tune.TOP_LEVELS} 档组合起来搜一遍，每组在 {len(rd.folds)} 段训练期内的验证上、"
+            f"{len(rd.seeds)} 个随机种子打分（每次训练 {p['episodes']} 轮、{p['monkeys']} 只猴子）；挑完以后改掉一只股票"
+            "测试期的价格重算几组，查挑选有没有用到测试期；最后在测试期上按网页的完整流程检验"
+            f"（{len(rd.test_seeds)} 个种子取平均）",
+            "要跑很久：第二次调参在 M4 Pro 上用 12 个进程约半小时（rl_tune.py 的说明）；Colab 免费版一般只有 2 个 CPU，"
+            "会慢很多（没有实测）。每算几组存一次进度，断了从上到下重跑会接着算；连上 Google 云端硬盘的话，换了机器也接得上",
+            f"这是重跑：设置和 README「哪种奖惩最合适」里第 {rd.no} 次的一样，那时测试期已经看过，这次不是新的检验；"
+            "行情是现在重新取的，前复权价会随之后的分红送转变，数和 README 里的可能有出入",
+            "不带任何密钥：只有上面的行情、看盘助手的源码和这次的参数。",
+        ]
+
     @staticmethod
     def _view(exp: dict) -> dict:
         """运行环境给的导出结果，加上下载地址（下载要过运行环境的门槛，带 X-Runtime-Token）。"""
@@ -169,7 +246,7 @@ class ColabJobs:
     def what_view() -> dict:
         """页面用：哪些能放到 Colab 上跑、怎么打开、诚实的说明。"""
         return {"what": [{"id": k, "name": v} for k, v in WHAT.items()], "kinds": KINDS, "how": HOW,
-                "not_run_on_colab": NOT_RUN_ON_COLAB}
+                "not_run_on_colab": NOT_RUN_ON_COLAB, "rl_tune_rounds": colab_rl.rounds_view()}
 
     # ---------------------------------------------------------------- 导回 ----
 
@@ -211,6 +288,67 @@ class ColabJobs:
         self.r.runs.save(run_id, kind, title, out, place="colab", pinned=self.r._pinned())
         text = f"记成了一次运行：{title}" + ("" if check["ok"] else "。没过偷看未来的检查，这次的数不能信")
         return {"run_id": run_id, "kind": kind, "text": text, "lookahead_ok": bool(check["ok"])}
+
+    def import_tune(self, imp) -> dict:
+        """强化学习调参的结果：核对挑选、重算测试期的汇总，记成一次运行（kind rl_tune，在 Colab 上跑的）。"""
+        meta = imp.meta if isinstance(imp.meta, dict) else {}
+        if meta.get("what") != "rl_tune":
+            raise _problem("这份结果的导出记录不全（不知道是哪一次调参），没有导回")
+        try:
+            res = colab_rl.read_result(imp.result, meta)
+        except colab_rl.Bad as exc:
+            raise _problem(f"{exc}，没有导回") from None
+        info = imp.info if isinstance(imp.info, dict) else {}
+        on_colab = bool(info.get("colab"))
+        took = info.get("seconds")
+        check = res["check"]
+        title = f"强化学习调参第 {res['round']} 次（Colab）"
+        stocks = meta.get("stocks") if isinstance(meta.get("stocks"), dict) else {}
+        firsts = [str(x.get("first"))[:10] for x in stocks.values() if isinstance(x, dict) and x.get("first")]
+        lasts = [str(x.get("last"))[:10] for x in stocks.values() if isinstance(x, dict) and x.get("last")]
+        out = {
+            "spec": {"kind": "rl_tune", "round": res["round"], "end": res["end"], "start_from": res["base"]},
+            "data": {"pool": "", "first": min(firsts) if firsts else None, "last": max(lasts) if lasts else None,
+                     "symbols": len(res["tune_symbols"]) + len(res["holdout_symbols"]),
+                     "digest": str(meta.get("basket_sha256") or "")[:16]},
+            "tune": res, "tries": res["tried"]["total"], "lookahead": {"ok": check["ok"], "text": check["text"]},
+            "notes": self._tune_notes(res, imp.job_id, on_colab, info, took),
+            "place": "colab",
+            "colab": {"job_id": imp.job_id, "on_colab": on_colab, "python": info.get("python"), "seconds": took,
+                      "finished": info.get("finished"), "imported_at": now_iso()},
+        }
+        run_id = uuid.uuid4().hex[:12]
+        self.r.runs.save(run_id, "rl_tune", title, out, place="colab", pinned=self.r._pinned())
+        text = f"记成了一次运行：{title}" + ("" if check["ok"] else "。没过查测试期的检查，这次的数不能信")
+        return {"run_id": run_id, "kind": "rl_tune", "text": text, "lookahead_ok": bool(check["ok"])}
+
+    @staticmethod
+    def _tune_notes(res: dict, job_id: str, on_colab: bool, info: dict, took) -> list[str]:
+        where = "在 Colab 上" if on_colab else "在别的地方（不是 Colab）"
+        check = res["check"]
+        notes = [
+            f"这次调参是{where}跑的（任务 {job_id}" + (f"，Python {str(info.get('python'))[:12]}" if info.get("python") else "")
+            + (f"，用了 {_minutes(took)}" if isinstance(took, (int, float)) else "")
+            + "）；挑选的每一步导回时在本机照 rl_tune 的规矩拿成绩表重算过，测试期的汇总也是本机重算的。",
+            ("查过了：" + check["text"] + "。") if check["ok"] else ("没过查测试期的检查：" + check["text"] + "。这次的数不能信。"),
+            f"一共试了 {res['tried']['total']} 组奖惩：单项搜索 {res['tried']['first']} 组（一次只动一个旋钮），组合搜索"
+            f" {res['tried']['second']} 组（有和单项搜索重复的）；挑的时候只看训练期里的滚动验证，测试期挑完才看"
+            "（对挑选来说是样本外，但这次是照 README 里的设置重跑，那时测试期已经看过，不是新的检验）。",
+        ]
+        base_title = rl.PRESETS[res["base"]].title if res["base"] in rl.PRESETS else res["base"]
+        for group, label in (("holdout", "检验用的"), ("tune", "调参用的")):
+            s = res["test_summary"].get(group) or {}
+            if not all(s.get(tag) for tag in colab_rl.TAGS):
+                notes.append(f"{label}股票在测试期上没有算出能用的成绩。")
+                continue
+            b, f, d = s["best"], s["first_best"], s["default"]
+            notes.append(
+                f"{label} {b['stocks']} 只股票在测试期上（{len(res['settings']['test_seeds'])} 个种子平均）：夏普 组合冠军"
+                f" {b['sharpe']:+.2f}、单项冠军 {f['sharpe']:+.2f}、基准（{base_title}）{d['sharpe']:+.2f}，买入持有"
+                f" {b['bh_sharpe']:+.2f}；收益中位数 组合冠军 {b['median_return_pct']:+.1f}%、买入持有"
+                f" {b['bh_median_return_pct']:+.1f}%；夏普跑赢买入持有的 组合冠军 {b['beat_bh_sharpe']}/{b['stocks']} 只。")
+        notes += [DISCLAIMER, CONCLUSION]
+        return notes
 
     def _panel_as_exported(self, spec: dict, meta: dict):
         """导出时用的那份面板：现在的数据截到导出时的最后一天，摘要要和导出时一样。"""
