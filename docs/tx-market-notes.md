@@ -127,3 +127,14 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
   1179 个通过（含别的会话当时还没提交的改动）。
 - 后端七项是写完一起提交的，没有按"每做完一项提交一次"分开：几项共用测试替身（`tests/test_market2_fakes.py` 要清
   总览、事件的缓存），拆开提交中间那几个提交的测试跑不起来。
+- 旧依赖（pydantic 1.10.27、starlette 0.50.0、fastapi 0.125.0，照 `packaging/ios/requirements-compat.txt` 装在临时虚拟环境里）：
+  1190 个通过，1 个失败：`tests/test_ios_fixtures.py`（选股、强化学习接口在 pydantic 1 下的报错文字和状态码不一样，
+  和行情模块无关；这个测试只在 Apple 芯片的 Mac 上跑，CI 的 ios-dependencies 任务在 Linux 上会跳过它）。行情模块的测试全过。
+
+## 8. 还没做的（2026-12-08 晚，额度用完时停下）
+
+- **前端一页都还没有**：看板（总览 / 事件 / 自选表 / 公式选股 / 数据源）、`web/css/market2.css`、`registry.js` 里的那一行。
+  已定的做法、实测到的坑和写了一半的两个文件放在共享笔记目录的 `tx-market-frontend-wip/` 里（没放进仓库：
+  写了一半的页面会引用还不存在的文件，`tests/test_web_assets.py` 会失败）。
+- 所以也还没有在浏览器里按 1440 / 1024 / 390、深浅两套点过，没有截图。
+- 方案 8.7 给 tx-market 的订单流数据、可登记的数据源（含要密钥的）不在这次的任务里，没做。
