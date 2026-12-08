@@ -166,8 +166,10 @@ def test_weekly_bars_feed_the_analysis():
 
 def test_timeframe_and_risk_validation():
     assert pl.normalize_timeframe("week") == "1w" and pl.normalize_timeframe("1M") == "1M"
-    with pytest.raises(pl.PaError):
-        pl.normalize_timeframe("5m")
+    assert [pl.normalize_timeframe(x) for x in ("5m", "15min", "m30", "1h", "60M")] == ["5m", "15m", "30m", "60m", "60m"]
+    for bad in ("1m", "2h", "tick"):                                  # 1 分钟线不做
+        with pytest.raises(pl.PaError):
+            pl.normalize_timeframe(bad)
     assert pl.normalize_risk(None) == 1.0
     for bad in (0, 9, "x", float("nan")):
         with pytest.raises(pl.PaError):

@@ -83,7 +83,9 @@ def test_analyze_runs_track_delete(client):
 
 def test_bad_requests(client):
     assert client.post("/api/pa/analyze", json={"symbol": "600519", "risk_pct": 9}).status_code == 400
-    assert client.post("/api/pa/analyze", json={"symbol": "600519", "timeframe": "5m"}).status_code == 400
+    for tf in ("1m", "2h"):                                     # 1 分钟线不做（只取得到一天多）
+        r = client.post("/api/pa/analyze", json={"symbol": "600519", "timeframe": tf})
+        assert r.status_code == 400 and "5、15、30、60 分钟" in str(r.json())
     assert client.post("/api/pa/analyze", json={"symbol": "600519", "mode": "magic"}).status_code == 400
     assert client.get("/api/pa/runs/nope/track").status_code == 404
 

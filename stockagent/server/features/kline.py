@@ -138,10 +138,20 @@ def round_step(price: float) -> float:
     return 10 ** math.floor(math.log10(price)) / 2
 
 
+def bar_labels(dates) -> tuple[list[str], bool]:
+    """K 线的时刻标签和是不是分钟线：日线及以上只写日期（2026-12-09），分钟线写到分钟（2026-12-09 10:35，这根走完的时刻）。
+    有一根不在零点就算分钟线。分析结果的 as_of、关键位的名字、事后跟踪、预测对答案都用这一套，所以要一致。"""
+    ts = pd.to_datetime(pd.Series(dates))
+    intraday = bool(len(ts)) and bool((ts != ts.dt.normalize()).any())
+    fmt_ = "%Y-%m-%d %H:%M" if intraday else "%Y-%m-%d"
+    return [d.strftime(fmt_) for d in ts], intraday
+
+
 class KlineFeatures:
     """一次算好整段的逐根数组，`snapshot(t)` 取第 t 根收盘时的特征。
 
-    df 至少要有 date、open、high、low、close、volume 几列（复权价）。unit 是周期的中文单位（日 / 周 / 月），只用在关键位的名字里。
+    df 至少要有 date、open、high、low、close、volume 几列（复权价；分钟线是不复权价，date 是这根走完的时刻）。
+    unit 是周期的中文单位（日 / 周 / 月 / 5 分钟……），只用在关键位的名字里。
     """
 
     def __init__(self, df: pd.DataFrame, unit: str = "日") -> None:
@@ -149,7 +159,9 @@ class KlineFeatures:
             raise ValueError("没有 K 线")
         self.df = df.reset_index(drop=True)
         self.unit = unit
-        self.dates = [d.strftime("%Y-%m-%d") for d in pd.to_datetime(self.df["date"])]
+        self.dates, self.intraday = bar_labels(self.df["date"])
+        self.days = [d[:10] for d in self.dates]                       # 每根属于哪个交易日（A 股分钟线的 T+1 按它算）
+        self.day_index = np.unique(np.array(self.days), return_inverse=True)[1]
         o = self.df["open"].to_numpy(dtype=float)
         h = self.df["high"].to_numpy(dtype=float)
         lo = self.df["low"].to_numpy(dtype=float)
@@ -400,7 +412,7 @@ class KlineFeatures:
                 if p > 0:
                     raw.append((p, "round", "整数关口", None))
         for w, val in mas.items():
-            raw.append((val, "ma", f"{w} {self.unit}均线", None))
+            raw.append((val, "ma", f"{self.unit}级别 {w} 均线" if self.intraday else f"{w} {self.unit}均线", None))
 
         seen: set[tuple[str, float]] = set()
         levels: list[Level] = []

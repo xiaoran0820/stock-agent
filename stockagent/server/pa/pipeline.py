@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
@@ -21,7 +22,7 @@ import pandas as pd
 from ...data import service as ds
 from ...data.http import DataError
 from ...markets import MARKET_TZ, Symbol, TradingRules, day_bar_final, default_rules
-from ..features.kline import KlineFeatures, Snapshot, snapshot_dict
+from ..features.kline import KlineFeatures, Snapshot, bar_labels, snapshot_dict
 from ..quant import runner
 from ..quant.evidence import (
     CORE_STRATEGIES, DEFAULT_THRESHOLD, Evidence, EvidenceThreshold, build_core_strategy_evidences, validate_evidence,
@@ -38,9 +39,15 @@ from .stance import HARD_MIN_RR, Stance, get as get_stance
 
 YEARS = {"1d": 8, "1w": 15, "1M": 20}       # 各周期取几年日线：日线 8 年约 1950 根；周线 15 年约 780 根；月线 20 年 240 根
 PERIOD = {"1d": "day", "1w": "week", "1M": "month"}
+# 分钟周期（方案 8.4）：数据来自行情模块的 ds.get_minute_bars，只取得到最近一段（A 股最多 320 根、港股最近 5 个交易日、
+# 美股约 1000 根），不复权。1 分钟只有 A 股有、只取得到一天多，不做。三个自有策略的证据照旧用日 K（取 YEARS["1d"] 年）。
+INTRADAY = {"5m": 5, "15m": 15, "30m": 30, "60m": 60}
+TIMEFRAME_IDS = ("1d", "1w", "1M", *INTRADAY)
 TF_ALIASES = {"1d": "1d", "d": "1d", "day": "1d", "daily": "1d",
               "1w": "1w", "w": "1w", "week": "1w", "weekly": "1w",
-              "1M": "1M", "1mo": "1M", "m": "1M", "month": "1M", "monthly": "1M"}
+              "1M": "1M", "1mo": "1M", "m": "1M", "month": "1M", "monthly": "1M",
+              **{k: tf for tf, n in INTRADAY.items() for k in (tf, f"{n}min", f"m{n}")}, "1h": "60m", "h1": "60m"}
+MINUTE_SOURCES = {"tencent_mkline": "腾讯财经", "tencent_5day": "腾讯财经（五日分时合成）", "sina_us_mink": "新浪财经"}
 MIN_BARS = 80           # 至少 80 根定下来的 K 线：60 均线 + 20 根区间
 RISK_DEFAULT, RISK_MIN, RISK_MAX = 1.0, 0.1, 5.0
 CORE_OOS = 0.3
@@ -54,8 +61,13 @@ def normalize_timeframe(tf: str | None) -> str:
     key = str(tf or "1d").strip()
     out = TF_ALIASES.get(key) or TF_ALIASES.get(key.lower())
     if out is None:
-        raise PaError("周期只能是日线（1d）、周线（1w）或月线（1M）")
+        raise PaError("周期只能是日线（1d）、周线（1w）、月线（1M），或者 5、15、30、60 分钟（5m、15m、30m、60m）；"
+                      "1 分钟线只取得到一天多，不做")
     return out
+
+
+def is_intraday(tf: str) -> bool:
+    return tf in INTRADAY
 
 
 def normalize_risk(risk: float | None) -> float:
@@ -91,6 +103,11 @@ class Bars:
     rules: TradingRules
     lot: int
     now: datetime
+    intraday: bool = False      # 分钟周期
+    approx: bool = False        # 港股的分钟 K 线由分时合成，开高低是近似的
+    source: str = ""            # 分钟 K 线的来源（MINUTE_SOURCES 的键）
+    cut_from: str | None = None  # 分钟 K 线这段里有除权除息：只用这一天起的（不复权价前后对不上）
+    dropped_bars: int = 0       # 分钟线去掉的还没定下来的根数
 
 
 def _week_done(market: str, local: datetime) -> bool:
@@ -125,15 +142,38 @@ def finalize_period(daily: pd.DataFrame, timeframe: str, market: str, now: datet
     return out, False
 
 
+def minute_frame(mb, events: list[dict]) -> tuple[pd.DataFrame, str | None]:
+    """行情模块的分钟 K（`ds.MinuteBars`）换成分析用的表：date = 这根走完的时刻。分钟 K 是不复权价，这一段里有除权除息的话
+    前后的价位对不上，只留最后一次除权那天起的（除权日那天的已经是除权后的价）。返回 (表, 从哪天起切的)。"""
+    m = mb.df
+    df = pd.DataFrame({"date": pd.to_datetime(m["end"]),
+                       **{k: m[k].astype(float).to_numpy() for k in ("open", "high", "low", "close", "volume")}})
+    if not len(df):
+        return df, None
+    first = df["date"].iloc[0].strftime("%Y-%m-%d")
+    inside = [str(e["date"]) for e in events if str(e.get("date") or "") > first]
+    if not inside:
+        return df, None
+    cut = max(inside)
+    return df[df["date"] >= pd.Timestamp(cut)].reset_index(drop=True), cut
+
+
 def load_bars(symbol: str, timeframe: str, now: datetime | None = None) -> Bars:
     sym = ds.resolve(symbol)
     tz = MARKET_TZ[sym.market]
     now = (now or datetime.now(tz)).astimezone(tz)
-    start = now.date() - timedelta(days=int(365.25 * YEARS[timeframe]))
+    start = now.date() - timedelta(days=int(365.25 * YEARS.get(timeframe, YEARS["1d"])))
     hist = ds.get_history(sym, start=start)
     daily, dropped_day = ds.complete_bars(hist.df, sym.market, now)
     daily = daily[daily["date"] >= pd.Timestamp(start)].reset_index(drop=True)
-    df, dropped_period = finalize_period(daily, timeframe, sym.market, now)
+    extra: dict = {}
+    if timeframe in INTRADAY:
+        mb = ds.get_minute_bars(sym, INTRADAY[timeframe], final_only=True, now=now)
+        df, cut = minute_frame(mb, hist.events)
+        dropped_period, dropped_day = False, False      # 分钟线用到最后一根定下来的分钟 K；日 K 定没定下来只影响自有策略那几条
+        extra = dict(intraday=True, approx=bool(mb.approx), source=mb.source, cut_from=cut, dropped_bars=int(mb.dropped))
+    else:
+        df, dropped_period = finalize_period(daily, timeframe, sym.market, now)
     name, lot = sym.code, None
     try:
         q = ds.get_quote(sym)
@@ -145,14 +185,45 @@ def load_bars(symbol: str, timeframe: str, now: datetime | None = None) -> Bars:
     return Bars(sym=sym, name=name, timeframe=timeframe, unit=texts.UNIT[timeframe], df=df, daily=daily,
                 quality=hist.quality, quality_note=hist.note, events=list(hist.events), exhausted=hist.exhausted,
                 degraded=hist.degraded, dropped_day=dropped_day, dropped_period=dropped_period,
-                tick=tick_size(sym, daily), rules=rules, lot=rules.lot_size, now=now)
+                tick=tick_size(sym, daily), rules=rules, lot=rules.lot_size, now=now, **extra)
+
+
+def _quality_text(bars: Bars) -> str:
+    return {"total_return": "按涨跌幅复权", "vendor": "腾讯前复权", "raw": "未复权"}.get(bars.quality, bars.quality)
 
 
 def _data_source(bars: Bars) -> str:
-    q = {"total_return": "按涨跌幅复权", "vendor": "腾讯前复权", "raw": "未复权"}.get(bars.quality, bars.quality)
-    d0 = pd.Timestamp(bars.df["date"].iloc[0]).strftime("%Y-%m-%d")
-    d1 = pd.Timestamp(bars.df["date"].iloc[-1]).strftime("%Y-%m-%d")
-    return f"腾讯财经{bars.unit} K（{q}）· {bars.sym.canonical} · {d0}~{d1}"
+    labels, _ = bar_labels(bars.df["date"].iloc[[0, -1]])
+    if bars.intraday:
+        src = MINUTE_SOURCES.get(bars.source, bars.source or "行情接口")
+        how = "不复权" + ("，开高低由分时合成、是近似的" if bars.approx else "")
+        return f"{src}{bars.unit} K（{how}）· {bars.sym.canonical} · {labels[0]}~{labels[1]}"
+    return f"腾讯财经{bars.unit} K（{_quality_text(bars)}）· {bars.sym.canonical} · {labels[0]}~{labels[1]}"
+
+
+def _core_source(bars: Bars) -> str:
+    """三个自有策略用的日 K 的来源。"""
+    if not bars.intraday:
+        return _data_source(bars).replace(f"{bars.unit} K", "日 K")
+    d0, d1 = (pd.Timestamp(bars.daily["date"].iloc[i]).strftime("%Y-%m-%d") for i in (0, -1))
+    return f"腾讯财经日 K（{_quality_text(bars)}）· {bars.sym.canonical} · {d0}~{d1}"
+
+
+def _compact(as_of: str) -> str:
+    """编号里用的 as_of：只留数字（20261209、分钟线 202612091035）。"""
+    return re.sub(r"\D", "", as_of)
+
+
+def spaced_unit(bars: Bars) -> str:
+    """接在"根""的"后面的周期单位：分钟线以数字开头，前面空一格（"320 根 5 分钟 K"）。"""
+    return f" {bars.unit}" if bars.unit[:1].isdigit() else bars.unit
+
+
+def _as_of_text(bars: Bars, as_of: str, weekday: bool = True) -> str:
+    wd = f"（周{'一二三四五六日'[date.fromisoformat(as_of[:10]).weekday()]}）" if weekday else ""
+    if bars.intraday:
+        return f"截至 {as_of[:10]}{wd}{' ' if not wd else ''}{as_of[11:]} 走完的那根{spaced_unit(bars)} K"
+    return f"截至 {as_of}{wd}{' ' if not wd else ''}收盘的{bars.unit} K"
 
 
 def _computed_at(bars: Bars) -> str:
@@ -160,7 +231,9 @@ def _computed_at(bars: Bars) -> str:
 
 
 def _as_of_iso(bars: Bars, as_of: str) -> str:
-    """诊断里的 as_of：最后一根那天的收盘时刻（当地时区）。"""
+    """诊断里的 as_of：最后一根那天的收盘时刻（当地时区）；分钟线是这根走完的时刻。"""
+    if len(as_of) > 10:
+        return datetime.strptime(as_of, "%Y-%m-%d %H:%M").replace(tzinfo=MARKET_TZ[bars.sym.market]).isoformat()
     close_t = {"CN": (15, 0), "HK": (16, 0), "US": (16, 0)}[bars.sym.market]
     d = date.fromisoformat(as_of)
     return datetime(d.year, d.month, d.day, *close_t, tzinfo=MARKET_TZ[bars.sym.market]).isoformat()
@@ -169,7 +242,7 @@ def _as_of_iso(bars: Bars, as_of: str) -> str:
 # ------------------------------------------------------------------ 证据 ----
 
 def _ev_id(as_of: str, idx: int) -> str:
-    return f"ev_{as_of.replace('-', '')}_{idx:03d}"
+    return f"ev_{_compact(as_of)}_{idx:03d}"
 
 
 def _evidence_item(ev: Evidence, label: str, context: dict | None, threshold: EvidenceThreshold,
@@ -192,7 +265,7 @@ def core_evidence(bars: Bars, as_of: str, threshold: EvidenceThreshold) -> list[
     try:
         evs = build_core_strategy_evidences(
             df, market=bars.sym, out_of_sample=True, oos_ratio=CORE_OOS, computed_at=_computed_at(bars),
-            data_source=_data_source(bars).replace(f"{bars.unit} K", "日 K"), id_prefix=f"ev_{as_of.replace('-', '')}",
+            data_source=_core_source(bars), id_prefix=f"ev_{_compact(as_of)}",
             initial_capital=capital, details=details)
     except ValueError:
         return []
@@ -245,6 +318,8 @@ def _pool_patterns(pool_lookup, bars: Bars, tf: str, direction: str, st: Stance,
     """问一下股票池的形态统计（只读存好的，不等、不联网）。返回 (证据, 说明)。"""
     if pool_lookup is None:
         return [], None
+    if bars.intraday:
+        return [], texts.INTRADAY_POOL_NOTE
     raw, note = pool_lookup(symbol=bars.sym.canonical, market=bars.sym.market, timeframe=tf, stance=st,
                             direction=direction, as_of=as_of)
     return ([pool_evidence(raw, direction, st, as_of, idx, threshold)] if raw else []), note
@@ -264,7 +339,7 @@ def _predictions(feats: KlineFeatures, t: int) -> tuple[dict, dict]:
     def text_bar() -> str:
         cond = f"周期位置是「{lab['cycle_position'][snap.cycle_position]}」、最后一根「{lab['bias'][snap.bar.bias]}」"
         if nb["samples"] == 0:
-            return f"历史上没有{cond}的日子，看不出来"
+            return f"历史上没有{cond}的时候，看不出来"
         p, b = nb["probabilities"], nb["base_rate"]
         s = (f"历史上{cond}的 {nb['samples']} 根里，下一根收阳 {p['up']}%、收阴 {p['down']}%、平 {p['flat']}%；"
              f"不分条件时是 {b['up']}% / {b['down']}% / {b['flat']}%。")
@@ -279,7 +354,7 @@ def _predictions(feats: KlineFeatures, t: int) -> tuple[dict, dict]:
     def text_phase() -> str:
         cond = f"周期位置是「{lab['cycle_position'][snap.cycle_position]}」、趋势「{lab['trend'][snap.trend]}」"
         if nph["samples"] == 0:
-            return f"历史上没有{cond}的日子，看不出来"
+            return f"历史上没有{cond}的时候，看不出来"
         p = nph["probabilities"]
         parts = "、".join(f"{lab['cycle_position'][k]} {p[k]}%" for k in stats.PHASE_KEYS)
         s = f"历史上{cond}的 {nph['samples']} 根里，{nph['horizon']} 根以后：{parts}。"
@@ -439,7 +514,7 @@ def _previous_public(prev: dict | None, action: str, direction: str, store: PaSt
 def risk_events(bars: Bars, feats: KlineFeatures, snap: Snapshot) -> list[str]:
     out = []
     t, df = snap.t, bars.df
-    recent = set(feats.dates[max(0, t - 19):t + 1])
+    recent = set(feats.days[max(0, t - 19):t + 1])            # 除权除息按交易日比（分钟线的标签带时分）
     for e in bars.events:
         if e.get("date") in recent:
             out.append(f"最近 20 根里有除权除息（{e['date']}{('，' + e['text']) if e.get('text') else ''}）")
@@ -601,7 +676,8 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
     st = get_stance(stance)
     bars = bars or load_bars(symbol, tf, now)
     if len(bars.df) < MIN_BARS:
-        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{bars.unit} K，至少要 {MIN_BARS} 根才分析")
+        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{spaced_unit(bars)} K，至少要 {MIN_BARS} 根才分析"
+                      + ("（分钟线只取得到最近一段，换短一点的周期试试）" if bars.intraday else ""))
     feats = KlineFeatures(bars.df, bars.unit)
     T = feats.n - 1
     snap = feats.snapshot(T)
@@ -686,7 +762,7 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
 
     # 决策
     diag = _diagnosis(bars, snap, as_of, risk_events(bars, feats, snap))
-    diag_ref = f"diag_{sym.canonical}_{tf}_{as_of}"
+    diag_ref = f"diag_{sym.canonical}_{tf}_{as_of.replace(' ', '_').replace(':', '')}"
     evidence_store = {e["evidence_id"]: Evidence(**{k: e[k] for k in Evidence.__dataclass_fields__}) for e in evidence}
     ctx_map = {e["evidence_id"]: e["context"] for e in evidence if e.get("context")}
     raw_decision = {
@@ -707,7 +783,8 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
 
     plan_public = plan.public() if trade else None
     checks = ([{"id": "final_bars", "ok": True,
-                "message": "只用已经定下来的 K 线" + ("（今天的日 K 还没定下来，没用）" if bars.dropped_day else "")}]
+                "message": "只用已经定下来的 K 线" + ("（今天的日 K 还没定下来，没用）" if bars.dropped_day else
+                                                 f"（最后 {bars.dropped_bars} 根还没定下来，没用）" if bars.dropped_bars else "")}]
               + checks_mod.diagnosis_checks(diag, snap)
               + checks_mod.plan_checks(plan_public, snap, risk, short_allowed=short_allowed)
               + [cont,
@@ -719,9 +796,10 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
         draft = {**plan.public(), "blocked_by": [trace.reason] + list(verdict.downgrade_reasons)}
 
     next_bar, next_phase = _predictions(feats, T)
-    notes = [f"截至 {as_of}（周{'一二三四五六日'[date.fromisoformat(as_of).weekday()]}）收盘的{bars.unit} K"]
+    notes = [_as_of_text(bars, as_of)]
     if mode_note:
         notes.append(mode_note)
+    notes.extend(intraday_notes(bars))
     if bars.dropped_day:
         notes.append("今天的日 K 还没定下来（收盘后还要等一会儿），用的是上一个交易日为止的数据")
     if bars.dropped_period:
@@ -758,6 +836,31 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
     return result
 
 
+def intraday_notes(bars: Bars) -> list[str]:
+    """分钟周期要知道的几件事（日线、周线、月线没有）。"""
+    if not bars.intraday:
+        return []
+    lab = labels_of(bars)
+    out = [f"分钟周期只取得到最近一段：这次是 {lab[0]} ~ {lab[1]} 的 {len(bars.df)} 根{spaced_unit(bars)} K（不复权价）；"
+           "证据只有这只股票自己这一段的，样本外只有几十根，形态统计多半到不了 30 笔"]
+    if bars.dropped_bars:
+        out.append(f"最后 {bars.dropped_bars} 根{spaced_unit(bars)} K 还没定下来（走完以后再过 2 分钟才算；收盘那根要等到 A 股 15:35、"
+                   "港股美股 16:20），没用")
+    if bars.cut_from:
+        out.append(f"{bars.cut_from} 有除权除息：分钟 K 是不复权价，前后对不上，只用这一天起的")
+    elif bars.degraded:
+        out.append("复权数据没取到，认不出这一段分钟 K 里有没有除权除息；有的话前后的价位对不上")
+    if bars.approx:
+        out.append("港股的分钟 K 由每分钟的价格合成，开高低比真实的窄一点，碰没碰到止损止盈会有出入")
+    if bars.rules.t_plus_1:
+        out.append("A 股当天买的当天不能卖：分钟线上按交易日算，成交那天剩下的几根都不能出场")
+    return out
+
+
+def labels_of(bars: Bars) -> list[str]:
+    return bar_labels(bars.df["date"].iloc[[0, -1]])[0] if len(bars.df) else ["", ""]
+
+
 def persist(store: PaStore, result: dict, *, bars: Bars, close: float, key_mode: str) -> str:
     """存一条分析记录（去重的键按"股票 + 周期 + 数据日期 + 请求摘要"，key_mode 进摘要），返回记录 id，
     result["record_id"] 也改成它。AI 模式（`ai.py`）也走这里。"""
@@ -790,7 +893,8 @@ def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = Non
     risk = normalize_risk(risk_pct)
     bars = bars or load_bars(symbol, tf, now)
     if len(bars.df) < MIN_BARS:
-        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{bars.unit} K，至少要 {MIN_BARS} 根才算证据")
+        raise PaError(f"{bars.name} 只有 {len(bars.df)} 根定下来的{spaced_unit(bars)} K，至少要 {MIN_BARS} 根才算证据"
+                      + ("（分钟线只取得到最近一段，换短一点的周期试试）" if bars.intraday else ""))
     feats = KlineFeatures(bars.df, bars.unit)
     as_of = feats.dates[-1]
     threshold = evidence_threshold()
@@ -805,7 +909,7 @@ def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = Non
         idx += len(pooled)
         if note and note not in pool_notes:
             pool_notes.append(note)
-    notes = [f"截至 {as_of} 收盘的{bars.unit} K", *texts.EVIDENCE_NOTES, *pool_notes]
+    notes = [_as_of_text(bars, as_of, weekday=False), *intraday_notes(bars), *texts.EVIDENCE_NOTES, *pool_notes]
     if bars.sym.market == "CN":
         notes.append("A 股普通账户不能做空，只算做多方向")
     return plain({"symbol": bars.sym.canonical, "name": bars.name, "timeframe": tf, "as_of": as_of, "stance": st.public(),

@@ -66,3 +66,49 @@ def patch_loader(monkeypatch, frames: dict[str, pd.DataFrame] | None = None, def
 
     monkeypatch.setattr(pl, "load_bars", fake)
     return calls
+
+
+SESSIONS = {"CN": [((9, 30), (11, 30)), ((13, 0), (15, 0))], "HK": [((9, 30), (12, 0)), ((13, 0), (16, 0))],
+            "US": [((9, 30), (16, 0))]}
+
+
+def minute_frame(seed: int = 11, days: int = 12, period: int = 5, market: str = "CN", start: date = date(2026, 11, 23),
+                 base: float = 50.0) -> pd.DataFrame:
+    """分钟 K（date = 这根走完的时刻，当地时间、不带时区），按各市场的交易时段排，带几段起伏。不复权价，取到分。"""
+    times = []
+    for d in pd.bdate_range(start, periods=days):
+        for (h0, m0), (h1, m1) in SESSIONS[market]:
+            t, end = pd.Timestamp(d.year, d.month, d.day, h0, m0), pd.Timestamp(d.year, d.month, d.day, h1, m1)
+            while t < end:
+                t = min(t + pd.Timedelta(minutes=period), end)
+                times.append(t)
+    n = len(times)
+    rng = np.random.default_rng(seed)
+    k = np.arange(n, dtype=float)
+    wave = 0.04 * np.sin(2 * np.pi * k / 140.0 + seed) + 0.02 * np.sin(2 * np.pi * k / 55.0)
+    close = base * np.exp(wave + rng.normal(0, 0.0015, size=n).cumsum())
+    open_ = np.concatenate([[close[0]], close[:-1]]) * (1 + rng.normal(0, 0.001, size=n))
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.0008, size=n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.0008, size=n)))
+    df = pd.DataFrame({"date": times, "open": np.round(open_, 2), "high": np.round(high, 2), "low": np.round(low, 2),
+                       "close": np.round(close, 2), "volume": rng.integers(20_000, 200_000, size=n).astype(float)})
+    df["high"] = df[["open", "high", "close"]].max(axis=1)
+    df["low"] = df[["open", "low", "close"]].min(axis=1)
+    return df
+
+
+def minute_bars_for(mdf: pd.DataFrame, code: str = "600519", timeframe: str = "5m", daily: pd.DataFrame | None = None,
+                    name: str = "测试股", **over) -> pl.Bars:
+    """分钟周期的 Bars（不经过 load_bars）：日 K 只给三个自有策略和最小价位用。"""
+    sym = parse_symbol(code)
+    daily = frame(7) if daily is None else daily
+    last = pd.Timestamp(mdf["date"].iloc[-1])
+    now = datetime(last.year, last.month, last.day, last.hour, last.minute, tzinfo=MARKET_TZ[sym.market])
+    rules = default_rules(sym)
+    fields = dict(sym=sym, name=name, timeframe=timeframe, unit=pl.texts.UNIT[timeframe], df=mdf.reset_index(drop=True),
+                  daily=daily, quality="total_return", quality_note="", events=[], exhausted=False, degraded=False,
+                  dropped_day=False, dropped_period=False, tick=pl.tick_size(sym, daily), rules=rules,
+                  lot=rules.lot_size, now=now, intraday=True, approx=sym.market == "HK",
+                  source={"CN": "tencent_mkline", "HK": "tencent_5day", "US": "sina_us_mink"}[sym.market])
+    fields.update(over)
+    return pl.Bars(**fields)

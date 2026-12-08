@@ -8,8 +8,9 @@
   没成交而最低价先碰到止损 → 作废。
 - 挂单最多等 TRIGGER_BARS 根，过了没成交就到期作废。
 - 成交那一根只查止损（同一根里先后不知道，按对自己不利的算），A 股当天买的不能卖，成交那一根什么都不查。
+  A 股的分钟线：成交那天剩下的几根也都不查，最早下一个交易日的第一根才能卖（`days` 给每根属于哪个交易日）。
 - 之后每根：开盘跳过止损 / 止盈按开盘价出；否则碰到止损按止损价出、碰到止盈按止盈价出；同一根两个都碰到按止损算。
-- 成交后拿满 HOLD_BARS 根还没出场，按那一根收盘了结（到期）。
+- 成交后拿满 HOLD_BARS 根还没出场，按那一根收盘了结（到期）；A 股分钟线上那一根还在成交当天的话，推到下一个交易日的第一根。
 做空完全对称（价格取负来算）。R = 计划里的入场到止损的距离；r_multiple = (出场 − 成交) ÷ R。
 """
 
@@ -17,9 +18,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import date
 
 import numpy as np
+import pandas as pd
 
 from ...markets import TradingRules
 from ..features.kline import KlineFeatures
@@ -52,8 +53,10 @@ class Outcome:
 
 def simulate(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, start: int, last: int, *,
              direction: str, order_type: str, entry: float, stop: float, take_profit: float,
-             t_plus_1: bool = False, trigger_bars: int = TRIGGER_BARS, hold_bars: int = HOLD_BARS) -> Outcome:
-    """从第 start 根开始（信号那根的下一根）按撮合规则走到第 last 根。返回的价格是真实价格。"""
+             t_plus_1: bool = False, trigger_bars: int = TRIGGER_BARS, hold_bars: int = HOLD_BARS,
+             days: np.ndarray | None = None) -> Outcome:
+    """从第 start 根开始（信号那根的下一根）按撮合规则走到第 last 根。返回的价格是真实价格。
+    `days`：分钟线上每根属于哪个交易日（同一天的数一样）；T+1 时成交当天剩下的都不能卖。日线不用给。"""
     s = 1.0 if direction == "long" else -1.0
     if s < 0:
         o, h, lo, c = -o, -lo, -h, -c
@@ -95,7 +98,12 @@ def simulate(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, start:
     if not t_plus_1 and lo[fill_idx] <= stop:
         px = stop if fill > stop else fill
         return Outcome("stopped", fill_idx, back(fill), fill_idx, back(px), "stop", fill_idx)
-    for k in range(fill_idx + 1, min(last, fill_idx + hold_bars) + 1):
+    sell_from, expire = fill_idx + 1, fill_idx + hold_bars
+    if t_plus_1 and days is not None:                  # 分钟线：成交那天剩下的几根卖不了
+        while sell_from <= last and days[sell_from] == days[fill_idx]:
+            sell_from += 1
+        expire = max(expire, sell_from)
+    for k in range(sell_from, min(last, expire) + 1):
         if o[k] <= stop:
             return Outcome("stopped", fill_idx, back(fill), k, back(o[k]), "stop", k)
         if o[k] >= take_profit:
@@ -104,7 +112,7 @@ def simulate(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray, start:
             return Outcome("stopped", fill_idx, back(fill), k, back(stop), "stop", k)
         if h[k] >= take_profit:
             return Outcome("target", fill_idx, back(fill), k, back(take_profit), "target", k)
-        if k == fill_idx + hold_bars:
+        if k == expire:
             return Outcome("expired", fill_idx, back(fill), k, back(c[k]), "time", k)
     return Outcome("triggered", fill_idx, back(fill), end_idx=last)
 
@@ -165,6 +173,7 @@ def scan_trades(feats: KlineFeatures, direction: str, stance, tick: float, risk_
     split = t0 + int((last - t0 + 1) * (1 - OOS_RATIO))
     scan = Scan([], t0, last, split)
     o, h, lo, c = feats.o, feats.h, feats.l, feats.c
+    days = feats.day_index if feats.intraday else None
     s = 1.0 if direction == "long" else -1.0
     for t in range(t0, last):
         plan = plan_for_stats(feats, t, direction, stance, tick, risk_pct)
@@ -172,7 +181,7 @@ def scan_trades(feats: KlineFeatures, direction: str, stance, tick: float, risk_
             continue
         scan.signals += 1
         out = simulate(o, h, lo, c, t + 1, last, direction=direction, order_type=plan.order_type, entry=plan.entry,
-                       stop=plan.stop_loss, take_profit=plan.take_profit, t_plus_1=rules.t_plus_1)
+                       stop=plan.stop_loss, take_profit=plan.take_profit, t_plus_1=rules.t_plus_1, days=days)
         if out.closed:
             cost = round_trip_cost_pct(rules, out.fill_price)
             ret = s * (out.exit_price - out.fill_price) / out.fill_price * 100 - cost
@@ -184,6 +193,14 @@ def scan_trades(feats: KlineFeatures, direction: str, stance, tick: float, risk_
         else:
             scan.unfilled += 1
     return scan
+
+
+INTRADAY_NO_ANNUAL = "分钟线的样本外只有几个交易日，从几天外推到一年没有意义，所以不年化（年化一项填 0）；最大回撤照算"
+
+
+def span_years(first: str, last: str) -> float:
+    """两个 K 线时刻标签（`bar_labels` 给的，日期或日期 + 时分）之间隔了几年（日历时间）。"""
+    return (pd.Timestamp(last) - pd.Timestamp(first)).total_seconds() / (365.25 * 86400)
 
 
 def _equity_stats(rets: list[float], years: float) -> tuple[float, float]:
@@ -237,10 +254,10 @@ def pattern_evidence(scan: Scan, feats: KlineFeatures, direction: str, rules: Tr
     solo = scan.independent(oos)
     solo_in = scan.independent(ins)
     main = _summary(solo)
-    d0 = date.fromisoformat(feats.dates[min(scan.split, scan.last)])
-    d1 = date.fromisoformat(feats.dates[scan.last])
-    years = (d1 - d0).days / 365.25
+    years = span_years(feats.dates[min(scan.split, scan.last)], feats.dates[scan.last])
     ann, mdd = _equity_stats([tr.ret_pct for tr in solo], years)
+    if feats.intraday:
+        ann = 0.0                   # 分钟线的样本外只有几个交易日，从几天外推到一年没有意义：不年化（明细里写明）
     hold = mean_hold(solo)
     c = feats.c
     s = 1.0 if direction == "long" else -1.0
@@ -264,6 +281,8 @@ def pattern_evidence(scan: Scan, feats: KlineFeatures, direction: str, rules: Tr
         "daily": daily,
         "signals": scan.signals, "unfilled": scan.unfilled, "open_at_end": scan.open_at_end,
     }
+    if feats.intraday:
+        extra["annualized"] = INTRADAY_NO_ANNUAL
     return ev, context, extra
 
 

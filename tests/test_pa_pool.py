@@ -188,6 +188,7 @@ def test_lookup_without_the_pool_or_the_research_module(wh):
     assert raw is None and "先在研究页的数据仓里下载" in note
     assert ps.lookup(symbol=CODES[0], market="CN", timeframe="1d", stance=get_stance("extreme"), direction="none",
                      as_of="2099-01-01") == (None, None)
+    assert ask(ps, timeframe="5m") == (None, None) and ps.pending() == 0     # 分钟周期没有股票池统计，也不排进后台
 
 
 def test_index_pools_are_market_scope(tmp_path):

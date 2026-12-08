@@ -286,7 +286,8 @@ def _diagnosis_inputs(bars: pl.Bars, feats: KlineFeatures, snap: Snapshot, base:
     nb, nph = base["next_bar"], base["next_phase"]
     return {
         "facts": {k: base["diagnosis"][k] for k in ("symbol", "market", "timeframe", "as_of")},
-        "name": base["name"], "tick": tick, "unit": bars.unit, "bars": rows, "answers": answers, "readings": readings,
+        "name": base["name"], "tick": tick, "unit": bars.unit, "intraday": bars.intraday, "bars": rows, "answers": answers,
+        "readings": readings,
         "levels": _level_rows(snap, tick), "risk_events": list(base["diagnosis"]["risk_events"]),
         "next_bar": {"text": nb["reasoning"], "conditions": nb["basis"]["conditions"], "samples": nb["basis"]["samples"],
                      "base_rate": nb["basis"]["base_rate"], "conditional": nb["basis"].get("conditional")},

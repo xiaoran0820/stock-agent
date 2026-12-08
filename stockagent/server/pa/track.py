@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
+from ..features.kline import bar_labels
 from . import texts
 from .plan import HOLD_BARS, TRIGGER_BARS, fmt
 from .stats import r_multiple, simulate
@@ -20,15 +22,17 @@ def make_ref(as_of: str, close: float, plan: dict | None, t_plus_1: bool, timefr
 
 
 def track(ref: dict, bars: pd.DataFrame) -> dict:
-    """ref 见 make_ref；bars 是现在已经定下来的同一周期的 K 线。"""
-    dates = [d.strftime("%Y-%m-%d") for d in pd.to_datetime(bars["date"])]
+    """ref 见 make_ref；bars 是现在已经定下来的同一周期的 K 线。分钟线的 ref["date"] 带时分（`bar_labels`）。"""
+    dates, intraday = bar_labels(bars["date"]) if len(bars) else ([], False)
     tick = float(ref.get("tick") or 0.01)
     plan = ref.get("plan")
     try:
         i = dates.index(ref["date"])
     except ValueError:
+        why = ("分钟 K 线只取得到最近一段，分析的那根已经不在里面了" if intraday or len(str(ref.get("date"))) > 10 else
+               "分析那天的 K 线在现在的数据里找不到（可能停牌了，或者数据源改了）")
         return {"status": "unknown", "bars_since": None, "entry_date": None, "exit": None, "r_multiple": None,
-                "notes": ["分析那天的 K 线在现在的数据里找不到（可能停牌了，或者数据源改了），跟踪不了"]}
+                "notes": [why + "，跟踪不了"]}
     n_after = len(dates) - 1 - i
     if not plan:
         return {"status": None, "bars_since": n_after, "entry_date": None, "exit": None, "r_multiple": None,
@@ -36,14 +40,16 @@ def track(ref: dict, bars: pd.DataFrame) -> dict:
     o, h, lo, c = (bars[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
     scale = float(c[i]) / float(ref["close"]) if ref.get("close") else 1.0
     entry, stop, tp = (float(plan[k]) * scale for k in ("entry", "stop_loss", "take_profit"))
+    days = np.unique(np.array([d[:10] for d in dates]), return_inverse=True)[1] if intraday else None
     out = simulate(o, h, lo, c, i + 1, len(c) - 1, direction=plan["direction"], order_type=plan["order_type"],
-                   entry=entry, stop=stop, take_profit=tp, t_plus_1=bool(ref.get("t_plus_1")))
+                   entry=entry, stop=stop, take_profit=tp, t_plus_1=bool(ref.get("t_plus_1")), days=days)
     notes: list[str] = []
     unit = texts.UNIT.get(ref.get("timeframe") or "1d", "日")
     if abs(scale - 1) > 1e-9:
         notes.append("分析以后有过除权除息，已经按复权换算回分析时的价格")
     if ref.get("t_plus_1"):
-        notes.append("A 股当天买的当天不能卖：成交那一根不检查止损止盈")
+        notes.append("A 股当天买的当天不能卖：" + ("成交那天剩下的几根不检查止损止盈，最早下一个交易日的第一根才能卖"
+                                              if intraday else "成交那一根不检查止损止盈"))
     entry_date = dates[out.fill_idx] if out.fill_idx is not None else None
     fill = out.fill_price / scale if out.fill_price is not None else None
     exit_ = None

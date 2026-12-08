@@ -60,13 +60,17 @@ probabilities 是整数百分数、加起来正好 100；direction（或 phase�
 用词：这是按规则的分析，不预测涨跌、不给买卖意见。所有文字里不要出现这些词：{_forbidden()}（「不是推荐」这种否定说法可以）。"""
 
 
-def _bar_table(rows: list[dict], unit: str) -> str:
-    head = f"| 日期 | 开 | 高 | 低 | 收 | 量比 | 摆动点 |\n|---|---|---|---|---|---|---|"
+def _bar_table(rows: list[dict], unit: str, intraday: bool = False) -> str:
+    """分钟线的时间是这根走完的时刻，价格不复权。"""
+    head = f"| {'时间' if intraday else '日期'} | 开 | 高 | 低 | 收 | 量比 | 摆动点 |\n|---|---|---|---|---|---|---|"
     lines = [head]
     for r in rows:
         mark = "、".join(x for x in (("摆动高点" if r.get("swing_high") else ""), ("摆动低点" if r.get("swing_low") else "")) if x)
         lines.append(f"| {r['date']} | {r['open']} | {r['high']} | {r['low']} | {r['close']} | {r['vol_ratio']} | {mark} |")
-    return f"最近 {len(rows)} 根{unit} K（已经定下来的、前复权价；量比 = 这一根的量 ÷ 前 20 根的平均量）：\n" + "\n".join(lines)
+    basis = "不复权价，时间是这根走完的时刻" if intraday else "前复权价"
+    sp = " " if unit[:1].isdigit() else ""                  # "60 根 5 分钟 K"
+    return (f"最近 {len(rows)} 根{sp}{unit} K（已经定下来的、{basis}；量比 = 这一根的量 ÷ 前 20 根的平均量）：\n"
+            + "\n".join(lines))
 
 
 def _level_table(levels: list[dict]) -> str:
@@ -83,7 +87,7 @@ def diagnosis_user(d: dict) -> str:
     nb, nph = d["next_bar"], d["next_phase"]
     parts = [
         f"## 程序给的事实（照抄）\n{_j(d['facts'])}\n股票名：{d['name']}；最小价位 {d['tick']}。",
-        "## K 线\n" + _bar_table(d["bars"], d["unit"]),
+        "## K 线\n" + _bar_table(d["bars"], d["unit"], bool(d.get("intraday"))),
         "## 程序量出来的特征（六个问题的机械答案）\n" + "\n".join(f"- 第 {i} 问：{t}" for i, t in enumerate(d["answers"], 1)),
         "## 其他读数\n" + "\n".join(f"- {t}" for t in d["readings"]),
         "## 关键位表（key_levels 只能从这里挑，价格、kind、distance_pct 原样抄）\n" + _level_table(d["levels"]),

@@ -120,7 +120,7 @@ def register(deps) -> dict:
         sym = None
         if symbol:
             sym = pipeline.ds.resolve(symbol).canonical
-            for t in ([tf] if tf else ["1d", "1w", "1M"]):
+            for t in ([tf] if tf else pipeline.TIMEFRAME_IDS):
                 if store.pending_predictions(sym, t):
                     bars = _run(pipeline.load_bars, sym, t)
                     pipeline.resolve_predictions(store, sym, t, pipeline.KlineFeatures(bars.df, bars.unit))
@@ -200,14 +200,16 @@ def _tool_evidence(args: dict) -> dict:
 _STANCE_SCHEMA = {"type": "string", "enum": list(STANCES),
                   "description": "交易倾向（默认 conservative 保守）：" + "；".join(
                       f"{s['id']} {s['label']}：{s['summary'].rstrip('。')}" for s in texts.STANCES) + "。"}
-_TF_SCHEMA = {"type": "string", "enum": ["1d", "1w", "1M"], "description": "周期：1d 日线（默认）、1w 周线、1M 月线"}
+_TF_SCHEMA = {"type": "string", "enum": list(pipeline.TIMEFRAME_IDS),
+              "description": "周期：1d 日线（默认）、1w 周线、1M 月线；5m、15m、30m、60m 分钟线（只取得到最近一段、不复权，"
+                             "证据只有这只股票自己这一段的，样本少，多半只给观察）"}
 
 TOOLS = [
     {
         "name": "analyze_price_action",
         "title": "价格行为分析",
         "description": (
-            "按写明的价格行为规则，机械地分析一只股票最后一根已经定下来的 K 线（只用收盘后定下来的数据）："
+            "按写明的价格行为规则，机械地分析一只股票最后一根已经定下来的 K 线（只用收盘后定下来的数据；分钟线是走完以后定下来的）："
             "六个诊断问题（高低点结构、20 根区间位置、最后一根强弱、量能、离关键位远近、波动），"
             "五道闸门（顺着趋势、盈亏比、证据、单笔风险额度、入场方式），"
             "证据（这只股票自己历史上按同样规则做的形态统计；本机研究数据仓里下载过包含它的股票池时，另有同一个池里逐只统计的；"

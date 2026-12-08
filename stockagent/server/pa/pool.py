@@ -260,8 +260,9 @@ class PoolStats:
     # ---- 分析时调：只读，不等 ----
     def lookup(self, *, symbol: str, market: str, timeframe: str, stance: Stance, direction: str,
                as_of: str) -> tuple[dict | None, str | None]:
-        """返回 (存好的统计, 给人看的说明)。没装研究模块时两个都是 None（什么都不说）。"""
-        if direction not in ("long", "short"):
+        """返回 (存好的统计, 给人看的说明)。没装研究模块时两个都是 None（什么都不说）。
+        只有日线、周线、月线（数据仓只存日线）；分钟周期由调用方自己说明（`texts.INTRADAY_POOL_NOTE`）。"""
+        if direction not in ("long", "short") or timeframe not in self.years:
             return None, None
         wh = self.source()
         if wh is None:
