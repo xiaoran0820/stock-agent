@@ -1,0 +1,71 @@
+// 看板（行情模块）用的接口：后端在 stockagent/server/market/api.py，路由都在 /api/market/ 下（分时用原来的 /api/minute）。
+// 写操作经 ../api.js 的 request 自动带防跨站的请求头；失败抛 ApiError，message 是给人看的中文。
+
+import { request } from "../api.js";
+
+const qs = (params) => {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") u.set(k, v);
+  const s = u.toString();
+  return s ? `?${s}` : "";
+};
+
+const enc = encodeURIComponent;
+
+export const m2 = {
+  meta: () => request("GET", "/api/market/meta"),
+
+  // 总览
+  board: (id) => request("GET", `/api/market/board/${enc(id)}`),
+  breadth: (market) => request("GET", `/api/market/breadth${qs({ market })}`),
+  movers: (market, kind, limit) => request("GET", `/api/market/movers${qs({ market, kind, limit })}`),
+  heatmap: (market, kind, size) => request("GET", `/api/market/heatmap${qs({ market, kind, size })}`),
+  sectorMembers: (code) => request("GET", `/api/market/heatmap/members${qs({ code })}`),
+  minute: (symbol) => request("GET", `/api/minute${qs({ symbol })}`),
+  crypto: (limit) => request("GET", `/api/market/crypto${qs({ limit })}`),
+  cryptoKlines: (symbol, interval, limit) => request("GET", `/api/market/crypto/klines${qs({ symbol, interval, limit })}`),
+
+  // 事件
+  events: ({ start, days, types, markets, importance }) => request("GET", `/api/market/events${qs({
+    start, days, types: types && types.join(","), markets: markets && markets.join(","), importance })}`),
+  watchEvents: (listId, back, ahead) => request("GET", `/api/market/events/watchlist${qs({ list_id: listId, back, ahead })}`),
+
+  // 自选表
+  lists: () => request("GET", "/api/market/watchlists"),
+  createList: (name) => request("POST", "/api/market/watchlists", { name }),
+  renameList: (id, name) => request("PATCH", `/api/market/watchlists/${id}`, { name }),
+  deleteList: (id) => request("DELETE", `/api/market/watchlists/${id}`),
+  list: (id, quotes = false) => request("GET", `/api/market/watchlists/${id}${qs({ quotes: quotes ? "true" : null })}`),
+  addItems: (id, symbols, groupId = null) => request("POST", `/api/market/watchlists/${id}/items`, { symbols, group_id: groupId }),
+  removeItem: (id, symbol) => request("DELETE", `/api/market/watchlists/${id}/items/${enc(symbol)}`),
+  addGroup: (id, name) => request("POST", `/api/market/watchlists/${id}/groups`, { name }),
+  updateGroup: (id, gid, patch) => request("PATCH", `/api/market/watchlists/${id}/groups/${gid}`, patch),
+  deleteGroup: (id, gid) => request("DELETE", `/api/market/watchlists/${id}/groups/${gid}`),
+  layout: (id, groups, ungrouped) => request("PUT", `/api/market/watchlists/${id}/layout`, { groups, ungrouped }),
+
+  // 公式选股
+  formulaMeta: () => request("GET", "/api/market/formula/meta"),
+  formulaCheck: (formula, universe) => request("POST", "/api/market/formula/check", { formula, universe }),
+  formulaRun: (body) => request("POST", "/api/market/formula/run", body),
+  formulaRuns: (limit = 50) => request("GET", `/api/market/formula/runs${qs({ limit })}`),
+  formulaRecord: (key) => request("GET", `/api/market/formula/runs/${enc(key)}`),
+
+  // 数据源
+  sources: () => request("GET", "/api/market/sources"),
+  testSource: (id) => request("POST", `/api/market/sources/${enc(id)}/test`),
+
+  // 订单流的录制（字段见 docs/tx-market-notes.md 第 5 节）
+  recordings: () => request("GET", "/api/market/recordings"),
+  startRecording: (symbol, book = true, name = "") => request("POST", "/api/market/recordings", { symbol, book, name }),
+  stopRecording: (symbol) => request("POST", `/api/market/recordings/${enc(symbol)}/stop`),
+  deleteRecording: (symbol) => request("DELETE", `/api/market/recordings/${enc(symbol)}`),
+};
+
+/** 个股详情页的地址（原来的行情页）：名字、代码在各处都做成能点过去的链接。 */
+export const stockHref = (symbol) => `#/market/${enc(symbol)}`;
+
+/** 后端给的 ISO 时间（带时区）→ "12-08 19:23"。 */
+export function shortTime(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || "");
+  return m ? `${m[2]}-${m[3]} ${m[4]}:${m[5]}` : "";
+}

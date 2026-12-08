@@ -40,10 +40,25 @@ def test_by_date_merges_sources(fake_net):
     assert [k[0] for k in keys] == sorted(k[0] for k in keys)
     avgo = next(e for e in out["events"] if e["symbol"] == "AVGO.US")
     assert avgo["time"] == "盘后" and "3.45" in avgo["detail"] and avgo["type_label"] == "财报"
+    assert {e["type_label"] for e in out["events"] if e["type"] == "macro"} == {"宏观数据"}      # 样本里都是 FD
     for e in out["events"]:
         no_recommending(e["title"] + e["detail"])
     high = ev.by_date("2026-12-07", 7, types=["macro"], min_importance=3)
     assert all(e["importance"] == 3 for e in high["events"])
+
+
+def test_macro_label_and_pending_time(fake_net):
+    """数据公布（FD）和财经事件（FE）筛选时是一类，每条照实写；时间未定的排在那一天的最后（页面写「待定」）。"""
+    base = {"country": "中国", "importance": 3, "uri": "", "deleted_at": 0}
+    fake_net.add("macrodatas", {"code": 20000, "data": {"items": [
+        dict(base, id=1, title="光伏行业年度大会", calendar_type="FE", public_date=1796788920),         # 12-09 12:02:00
+        dict(base, id=2, title="11月CPI同比", calendar_type="FD", public_date=1796779800),              # 12-09 09:30
+        dict(base, id=3, title="10月出口环比", country="德国", calendar_type="FD", public_date=1796799600),  # 12-09 15:00
+    ]}})
+    out = ev.by_date("2026-12-09", 1, types=["macro"], markets=["MACRO"])
+    assert [(e["time"], e["type_label"], e["title"]) for e in out["events"]] == [
+        ("09:30", "宏观数据", "中国 11月CPI同比"), ("15:00", "宏观数据", "德国 10月出口环比"), ("", "财经事件", "中国 光伏行业年度大会")]
+    assert out["types"]["macro"] == "宏观和财经事件"
 
 
 def test_by_date_reports_failed_source(fake_net):

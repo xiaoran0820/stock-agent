@@ -36,6 +36,9 @@ import { ScreenView } from "./views/screen.js";
 
 export const MODULES = [
   { id: "market", label: "行情", icon: "market", view: MarketView, tab: true, keywords: "hq market 自选 指数" },
+  // 看板（终端版方案 8.7，后端是 server/market）：总览、事件、多个自选表、公式选股、数据源。iPhone 版的后端没有，所以要 "market" 这个功能
+  { id: "board", label: "看板", icon: "board", need: "market", backend: "market", load: () => import("./market2/view.js"), css: ["/css/market2.css"],
+    keywords: "kb board 看板 总览 热力图 涨跌分布 涨跌榜 全球 外盘 加密货币 crypto 事件 日历 财报 解禁 自选表 分组 公式 选股 数据源 订单流 录制" },
   { id: "screen", label: "选股", icon: "screen", need: "screen", view: ScreenView, tab: true, keywords: "xg screen 选股记录" },
   { id: "backtest", label: "回测", icon: "backtest", view: BacktestView, tab: true, keywords: "hc backtest 策略 强化学习 对比 寻优" },
   // 价格行为（终端版方案 4.4）：后端是 server/pa，iPhone 版没有。不进窄屏标签栏（标签栏最多 5 个模块 + 助手）：

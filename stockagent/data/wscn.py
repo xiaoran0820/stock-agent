@@ -4,6 +4,13 @@ GET https://api-one-wscn.awtmt.com/apiv1/finance/macrodatas?start=<unix 秒>&end
 2026-12-08 实测（样本 tests/market2_samples/wscn_macro.json）：{"code": 20000, "message": "OK", "data": {"items": [...]}}，
 每条有 public_date（公布时刻，unix 秒）、country、title、importance（1~3，3 最重要）、actual / forecast / previous / revised、
 unit、uri。不分页，一次给整段。TalyxTerminal 的事件页也用这个接口（它还用 ForexFactory，这里没用）。
+
+2026-12-09 又看了两天的真实数据（75 条），补三点：
+- calendar_type 分两种：FD 是数据公布（有 uri、预期、前值），FE 是财经事件（议息会议、发布会、公司财报、展会，没有 uri），
+  这里记成 kind = "data" / "event"；
+- importance 有 4（美联储议息会议、博通财报这类），不止 1~3；
+- 时间没定的条目（展会、"将于周三提交"、人民银行当月某天公布的 M2 和社融，两天共 17 条）public_date 都是当天
+  北京时间 12:02:00，这里当成时间未定，time 给空字符串（不显示成 12:02）。
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ URL = "https://api-one-wscn.awtmt.com/apiv1/finance/macrodatas"
 SOURCE = "wscn"
 MIN_INTERVAL = 1.0
 MAX_DAYS = 31
+TBD_CLOCK = "12:02:00"        # 时间未定的条目都落在这一刻（见上面的说明）
 
 _lock = threading.Lock()
 _last = 0.0
@@ -70,8 +78,10 @@ def parse(data) -> list[dict]:
         title = _text(it.get("title"))
         if not title:
             continue
-        out.append({"id": it.get("id"), "date": when.date().isoformat(), "time": when.strftime("%H:%M"),
-                    "ts": ts, "country": _text(it.get("country")), "country_id": _text(it.get("country_id")),
+        tbd = when.strftime("%H:%M:%S") == TBD_CLOCK
+        out.append({"id": it.get("id"), "date": when.date().isoformat(), "time": "" if tbd else when.strftime("%H:%M"),
+                    "ts": ts, "kind": "event" if _text(it.get("calendar_type")) == "FE" else "data",
+                    "country": _text(it.get("country")), "country_id": _text(it.get("country_id")),
                     "title": title, "importance": importance, "unit": _text(it.get("unit")),
                     "actual": _text(it.get("actual")), "forecast": _text(it.get("forecast")),
                     "previous": _text(it.get("previous")), "revised": _text(it.get("revised")),

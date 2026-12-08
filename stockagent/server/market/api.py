@@ -232,7 +232,7 @@ def _tools(wl: Watchlists) -> list[dict]:
          "handler": t_sectors},
         {"name": "market_events", "title": "查事件日历",
          "description": "一段日期里的事件：A 股财报预约披露、分红送转、限售解禁（东方财富），美股财报（纳斯达克，预计日期），"
-                        "宏观数据公布（华尔街见闻，importance 1~3）。start 写 YYYY-MM-DD，days 最多 31。",
+                        "宏观数据公布和财经事件（华尔街见闻，importance 1~4）。start 写 YYYY-MM-DD，days 最多 31。",
          "effects": ["read"],
          "input_schema": {"type": "object", "properties": {
              "start": {"type": "string"}, "days": {"type": "integer", "minimum": 1, "maximum": 31},
@@ -342,7 +342,11 @@ def register(deps):
         view = guard(wl.view, list_id)
         if quotes:
             syms = [i["symbol"] for g in view["groups"] for i in g["items"]] + [i["symbol"] for i in view["ungrouped"]]
-            view["quotes"] = {q["symbol"]: q for q in ds.get_quotes(syms)} if syms else {}
+            try:
+                view["quotes"] = {q["symbol"]: q for q in ds.get_quotes(syms)} if syms else {}
+            except DataError as exc:                     # 表是本机存的，行情取不到也照样给表，页面上说一句
+                view["quotes"] = {}
+                view["quote_error"] = str(exc)
         return view
 
     @app.post("/api/market/watchlists/{list_id}/items")

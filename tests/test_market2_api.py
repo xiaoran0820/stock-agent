@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from stockagent.config import Settings
 from stockagent.data import health
+from stockagent.data.http import DataError
 from stockagent.data import service as ds
 from stockagent.server.app import create_app
 from stockagent.server.market import api as market_api
@@ -74,6 +75,20 @@ def test_watchlist_endpoints(client):
     client.post("/api/market/watchlists/0/items", json={"symbols": ["600036.SH"]})
     store = client.app.state.market["watchlists"].store
     assert "600036.SH" in [w["symbol"] for w in store.watchlist()]
+
+
+def test_watchlist_view_survives_quote_failure(client, monkeypatch):
+    """表是本机存的：行情取不到时照样给表，带上 quote_error，页面留着上次的价格并说一句。"""
+    client.post("/api/market/watchlists/0/items", json={"symbols": ["600036.SH"]})
+
+    def broken(symbols):
+        raise DataError("无法连接数据源 qt.gtimg.cn：ReadTimeout")
+    monkeypatch.setattr(ds, "get_quotes", broken)
+    r = client.get("/api/market/watchlists/0", params={"quotes": True})
+    body = r.json()
+    assert r.status_code == 200 and body["quotes"] == {} and "ReadTimeout" in body["quote_error"]
+    assert "600036.SH" in [i["symbol"] for i in body["ungrouped"]] + [i["symbol"] for g in body["groups"] for i in g["items"]]
+    assert "quote_error" not in client.get("/api/market/watchlists/0").json()
 
 
 def test_formula_endpoints(client, monkeypatch):

@@ -46,7 +46,7 @@ Sharadar、Databento）做成可登记的，进度见第 9 节。
 | 全球指数、汇率、期货 | 新浪 `hq.sinajs.cn`（要带 `Referer: https://finance.sina.com.cn/`） | 一次请求能取全部；`b_` 指数、`fx_s` 外汇、`DINIW` 美元指数、`hf_` 外盘期货的字段顺序逐项核对过（写在 `data/sina.py` 开头） |
 | A 股财报预约、分红送转、限售解禁 | 东方财富数据中心 `RPT_PUBLIC_BS_APPOIN`、`RPT_SHAREBONUS_DET`、`RPT_LIFT_STAGE` | 一页 500 条、能按 `SECURITY_CODE in (…)` 筛（实测过）；没有数据回 code 9201，不是故障 |
 | 美股财报 | 纳斯达克 `api/calendar/earnings`、`api/analyst/{代码}/earnings-date` | 不要密钥；周末那天回空 |
-| 宏观数据日历 | 华尔街见闻 `apiv1/finance/macrodatas` | 不分页，一次给整段，带重要性 1~3 |
+| 宏观数据日历 | 华尔街见闻 `apiv1/finance/macrodatas` | 不分页，一次给整段，带重要性 1~4（2026-12-09 见到 4）；分数据公布（FD）和财经事件（FE）两种；时间未定的条目都标在当天北京时间 12:02:00，页面上写「待定」 |
 | 加密货币 | 币安 `data-api.binance.vision` | 见下 |
 
 **加密货币为什么选币安**：OKX（192 毫秒）、币安 data-api（749 毫秒）、Gate、Bybit、Coinbase、Kraken、火币在这台机器上都连得上。
@@ -217,9 +217,32 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 ## 9. 还没做的
 
-- **前端一页都还没有**：看板（总览 / 事件 / 自选表 / 公式选股 / 数据源）、`web/css/market2.css`、`registry.js` 里的那一行。
-  已定的做法、实测到的坑和写了一半的两个文件放在共享笔记目录的 `tx-market-frontend-wip/` 里（没放进仓库：
-  写了一半的页面会引用还不存在的文件，`tests/test_web_assets.py` 会失败）。
-- 所以也还没有在浏览器里按 1440 / 1024 / 390、深浅两套点过，没有截图。
+- 浏览器里按 1440 / 1024 / 390、深浅两套的截图还没做完（第 10 节的"验到哪里"）。
 - 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（Yahoo、贵金属、CoinGecko，要密钥的四家，
   MT5 / IB Gateway / 富途 OpenD）、美股热力图按行业分组还在做。
+
+## 10. 看板页（前端，2026-12-09）
+
+- 文件：`web/js/market2/`（`view.js` 是入口，五栏各一个文件：`overview.js`、`events.js`、`lists.js`、`formula.js`、`sources.js`；
+  `heatmap.js` 方块图、`intraday.js` 分时、`api.js` 接口），样式 `web/css/market2.css`（开头写了断点和颜色的规矩）。
+  `registry.js` 里一行（id `board`，要后端有 `market` 这个功能，所以 iPhone 版不显示），`ui.js` 里一个 `board` 图标。
+- 路由都写进地址，刷新、直接链接都能回到原处：`#/board/<cn|hk|us|global|crypto>`、`#/board/events[/watch/<表>]`、
+  `#/board/lists[/<表>]`、`#/board/formula[/<记录> | /list/<表>]`、`#/board/sources`。原来的行情页（`#/market`）没动，
+  看板里的股票名都链到它。
+- 热力图的颜色：`color-mix(in srgb, var(--up | --down) (12 + 43k)%, var(--card))`，k = |涨跌幅| ÷ 封顶（板块 3%、个股 5%），
+  平盘用 `var(--raised)`；55% 封顶是按对比度定的（深色里最差的绿底白字 5.34:1，再往上到 65% 就掉到 4.25）。
+  方块按 Bruls、Huizing、van Wijk（2000）的 squarified 算法排；方块不进 Tab 顺序，键盘用"列表"那种看法。
+- 分时图用 SVG（横轴按交易分钟、午休不占位），美股指数不画（腾讯只给一个点）；美股看板的热力图按个股画。
+- 页面上的字都过 `tests/test_market2_wording.py`（新加的一段把 `market2/*.js` 里的字符串逐个取出来查，注释不算）。
+- 这一轮顺手改的：
+  - 事件：华尔街见闻把时间未定的条目都标在当天 12:02:00（展会、"将于周三提交"、人民银行当月某天公布的 M2 和社融，
+    2026-12-09 两天 75 条里 17 条），以前会显示成 12:02，现在写「待定」、排在那一天最后；FE（财经事件：议息会议、发布会、
+    公司财报）和 FD（数据公布）分开标；筛选那一类改叫"宏观和财经事件"；标题里和上一行重复的国家名、公司名去掉。
+  - 自选表：腾讯行情超时的时候整张表打不开（表是本机存的）。现在照样列出来，状态栏说"行情这次没取到，一分钟后再取"，
+    留着上一次的价格。
+  - 数据源页：失败那句后面跟的"HTTP 200"其实是最后一次请求（多半是成功那次）的状态码，会让人以为失败时回了 200，去掉了。
+    还有 app.css 给每个 `summary` 画的小箭头在 grid 里占了一格，整行错位，改成第一列留给它。
+- 验到哪里（2026-12-09 凌晨，Claude 桌面应用的浏览器面板，Chromium；面板没显示在屏幕上，截图能出但动画不走）：
+  - 五个市场的总览、事件、自选表、公式选股、数据源都打开过；新建自选表、搜索加股票、批量添加（认不出的那条说了原因）、
+    新建分组、移到分组、公式选股跑一次（沪深300 的 300 只里 113 只符合）、数据源"测一下"都点过。
+  - 当时网络不稳：腾讯的 `qt.gtimg.cn`、`proxy.finance.qq.com` 读超时，东方财富连不上，币安一次 15 秒。页面都给了说明和重试。

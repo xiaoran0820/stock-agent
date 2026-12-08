@@ -149,6 +149,23 @@ def test_wscn_macro_parse_and_range(fake_net):
         wscn.parse({"code": 50000, "message": "busy"})
 
 
+def test_wscn_kind_and_time_pending():
+    """2026-12-09 实测：FE 是财经事件、FD 是数据公布；时间未定的条目都标在北京时间 12:02:00，不当成真的时刻。"""
+    base = {"country": "中国", "importance": 3, "uri": "", "deleted_at": 0}
+    data = {"code": 20000, "data": {"items": [
+        dict(base, id=1, title="2026光伏行业年度大会12月9日至10日在四川宜宾举行", calendar_type="FE", public_date=1796788920),
+        dict(base, id=2, title="11月M2货币供应同比", calendar_type="FD", public_date=1796788920, previous="7.1",
+             uri="https://wallstreetcn.com/calendar/CN191442/overview"),
+        dict(base, id=3, title="美联储FOMC议息会议", country="美国", importance=4, calendar_type="FE", public_date=1796832000),
+        dict(base, id=4, title="11月CPI同比", calendar_type="FD", public_date=1796779800),
+    ]}}
+    items = {i["id"]: i for i in wscn.parse(data)}
+    assert items[1]["time"] == "" and items[1]["kind"] == "event" and items[1]["date"] == "2026-12-09"
+    assert items[2]["time"] == "" and items[2]["kind"] == "data"
+    assert items[3]["time"] == "00:00" and items[3]["date"] == "2026-12-10" and items[3]["importance"] == 4
+    assert items[4]["time"] == "09:30" and items[4]["kind"] == "data"
+
+
 # ------------------------------------------------------------ 币安 ----
 
 def test_binance_tickers_exclude_stable_and_sort():

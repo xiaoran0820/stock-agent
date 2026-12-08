@@ -20,7 +20,7 @@ from ...data import service as ds
 from ...data.http import DataError
 from ...markets import CN_TZ, SymbolError, parse_symbol
 
-TYPES = {"earnings": "财报", "dividend": "分红送转", "lockup": "限售解禁", "macro": "宏观数据",
+TYPES = {"earnings": "财报", "dividend": "分红送转", "lockup": "限售解禁", "macro": "宏观和财经事件",
          "action": "除权除息（已发生）"}
 MARKETS = ("CN", "US", "MACRO")
 MAX_DAYS = 31
@@ -121,8 +121,10 @@ def from_macro(d: dict) -> dict:
     for label, key in (("公布", "actual"), ("预期", "forecast"), ("前值", "previous")):
         if d.get(key):
             parts.append(f"{label} {d[key]}")
-    return _ev(d["date"], "macro", "MACRO", None, d["country"], f"{d['country']} {d['title']}", "，".join(parts),
-               when=d["time"], importance=d["importance"], source="wscn", url=d.get("url") or "")
+    e = _ev(d["date"], "macro", "MACRO", None, d["country"], f"{d['country']} {d['title']}", "，".join(parts),
+            when=d["time"], importance=d["importance"], source="wscn", url=d.get("url") or "")
+    e["type_label"] = "财经事件" if d.get("kind") == "event" else "宏观数据"     # 筛选时是一类（macro），每条照它是数据还是事件写
+    return e
 
 
 def from_action(sym: str, name: str, market: str, d: dict) -> dict:
@@ -192,7 +194,7 @@ def by_date(start: str | None = None, days: int = 7, types: list[str] | None = N
     for e in events:
         counts[e["type"]] = counts.get(e["type"], 0) + 1
     notes += ["财报日期是公司预约或数据商预计的，公司可能改期；以公告为准。",
-              "宏观数据的时间是北京时间。"]
+              "宏观数据和财经事件的时间是北京时间；写着「待定」的是数据源没给具体时刻的。"]
     return {"start": d0.isoformat(), "end": d1.isoformat(), "events": events, "counts": counts,
             "errors": errors, "notes": notes, "types": TYPES}
 
