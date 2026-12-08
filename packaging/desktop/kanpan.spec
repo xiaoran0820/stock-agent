@@ -20,17 +20,42 @@ datas = [
     (str(ROOT / "stockagent" / "web"), "stockagent/web"),                         # 前端页面
     (str(ROOT / "stockagent" / "backtest" / "rl_universe.json"), "stockagent/backtest"),
 ]
+
+
+def own_modules():
+    """stockagent 里每一个 .py 对应的模块名，照文件数，一个不落。
+
+    不用 collect_submodules("stockagent")：它在另一个进程里 import 这个包来数，那个进程的路径里没有项目目录，
+    数出来是空的，也不报错。功能模块（server/pa、market、chart、research、workspace、runtime……）是注册表在运行时
+    按名字加载的，静态分析看不到，只能靠这里列出来——2026-12-09 发现打出来的包里少了它们，注册表把"找不到"当成
+    "还没做"，页面只是少了几个入口，自检还照样通过。下面 Analysis 之后再核对一遍，少一个就不让打。"""
+    names = []
+    for path in sorted((ROOT / "stockagent").rglob("*.py")):
+        parts = path.relative_to(ROOT).with_suffix("").parts
+        if "web" in parts:
+            continue
+        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return names
+
+
 # uvicorn 按字符串名字加载协议和事件循环的实现，静态分析看不到
-hiddenimports = collect_submodules("stockagent") + collect_submodules("uvicorn")
+hiddenimports = own_modules() + collect_submodules("uvicorn")
 
 a = Analysis(
     [str(HERE / "launch.py")],
     pathex=[str(ROOT)],
     datas=datas,
     hiddenimports=hiddenimports,
+    # stockagent 的模块除了编译好的那份，再原样带一份 .py 源码（2 MB 多）：导出到 Colab（server/runtime/colab.py）要把
+    # colab_helper.py 和任务用到的 stockagent 模块的源码放进笔记本，安装包里默认只有编译好的，读不到源码。
+    # 程序自己仍然从编译好的那份加载（PyInstaller 的 pyz+py 模式），源码只是摆在 <安装目录>/stockagent/… 给导出读。
+    module_collection_mode={"stockagent": "pyz+py"},
     excludes=["tkinter", "pytest", "IPython", "matplotlib", "PyInstaller"],
     noarchive=False,
 )
+not_packed = sorted(set(own_modules()) - {entry[0] for entry in a.pure})
+if not_packed:
+    raise SystemExit("这些 stockagent 模块没有被打进包里（多半是它 import 的东西找不到）：" + "、".join(not_packed))
 pyz = PYZ(a.pure)
 
 version_file = None

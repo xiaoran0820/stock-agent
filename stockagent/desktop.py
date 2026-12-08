@@ -86,8 +86,19 @@ def _status(url: str) -> dict:
         return json.load(resp)
 
 
+def _module_problems(url: str) -> list[str]:
+    """登记在注册表里的功能模块，没装上或者起不来的，一个一句。
+
+    功能模块是运行时按名字加载的，打包工具靠静态分析看不到：2026-12-09 打出来的 Mac 包里少了六个模块的 api.py，
+    注册表把"找不到"当成"还没做"，页面只是少了几个入口，那时的自检照样通过。所以自检要看这一项。"""
+    with urllib.request.urlopen(url + "api/modules", timeout=10) as resp:
+        view = json.load(resp)
+    return [f"{m.get('id')}：{m.get('error') or '没有装上'}" for m in view.get("modules", [])
+            if not (m.get("present") and m.get("ok"))]
+
+
 def self_check(server: EmbeddedServer) -> dict:
-    """不开窗口：服务能启动、能回答 /api/status，页面引用的文件都在。"""
+    """不开窗口：服务能启动、能回答 /api/status，页面引用的文件都在，登记的功能模块都装上了。"""
     from .__main__ import missing_web_files
 
     url = server.start()
@@ -95,8 +106,9 @@ def self_check(server: EmbeddedServer) -> dict:
     with urllib.request.urlopen(url, timeout=10) as resp:
         page = resp.read().decode("utf-8")
     missing = missing_web_files()
-    return {"ok": status.get("authenticated") is True and "看盘助手" in page and not missing,
-            "version": status.get("version"), "missing": missing, "data_dir": str(server.data_dir)}
+    modules = _module_problems(url)
+    return {"ok": status.get("authenticated") is True and "看盘助手" in page and not missing and not modules,
+            "version": status.get("version"), "missing": missing, "modules": modules, "data_dir": str(server.data_dir)}
 
 
 def _smoke(window, url: str, result: dict) -> None:

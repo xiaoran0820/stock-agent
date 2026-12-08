@@ -332,3 +332,44 @@ def test_desktop_entry_knows_the_worker_flag():
     assert isinstance(first, ast.If) and "RUNTIME_WORKER_FLAG" in ast.unparse(first.test)
     assert "stockagent.server.runtime.worker" in ast.unparse(first)
     assert "stockagent.desktop" in ast.unparse(main_block.body[1])
+
+
+def test_packaging_lists_every_module_by_file():
+    """安装包的配置照文件数出 stockagent 的每个模块，不靠 collect_submodules("stockagent")（它数出来是空的，还不报错）；
+    功能模块是运行时按名字加载的，漏了的话页面只是少几个入口，没人知道。"""
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "packaging" / "desktop" / "kanpan.spec").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    collected = [n.args[0].value for n in ast.walk(tree)
+                 if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "collect_submodules"]
+    assert collected == ["uvicorn"]
+    assert "own_modules() + collect_submodules" in source and "not_packed" in source and "raise SystemExit" in source
+    assert '"stockagent": "pyz+py"' in source                          # 源码也带一份，导出到 Colab 要读
+
+    func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "own_modules")
+    scope = {"ROOT": root}
+    exec(compile(ast.Module(body=[func], type_ignores=[]), "kanpan.spec", "exec"), scope)
+    names = scope["own_modules"]()
+    assert len(names) == len(set(names)) and "stockagent" in names and "stockagent.server" in names
+    for _, _, package in registry.MODULES:
+        assert package in names and package + ".api" in names, package
+    assert "stockagent.server.runtime.colab_helper" in names and "stockagent.server.runtime.worker" in names
+    assert not [n for n in names if ".web" in n or "__init__" in n or "__pycache__" in n]
+
+
+def test_desktop_self_check_names_modules_that_did_not_load(monkeypatch):
+    """安装包的自检：登记的功能模块没装上（打包时漏了）或者起不来，都要指名道姓，自检不算通过。"""
+    import io
+    import json
+
+    from stockagent import desktop
+
+    view = {"modules": [{"id": "pa", "present": True, "ok": True, "error": ""},
+                        {"id": "chart", "present": False, "ok": False, "error": ""},
+                        {"id": "market", "present": True, "ok": False, "error": "启动出错：RuntimeError: 库打不开"}]}
+    monkeypatch.setattr(desktop.urllib.request, "urlopen",
+                        lambda url, timeout=10: io.BytesIO(json.dumps(view).encode("utf-8")))
+    assert desktop._module_problems("http://127.0.0.1:1/") == ["chart：没有装上", "market：启动出错：RuntimeError: 库打不开"]

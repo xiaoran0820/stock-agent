@@ -437,12 +437,18 @@ POST /mcp                               JSON-RPC 2.0：initialize、ping、tools
 | 会话 | 做什么 | 文件 |
 |---|---|---|
 | 界面会话 terminal-ui | 外壳、令牌、现有各页换装、价格行为页、命令面板、前端模块约定、面板停靠、工作区、模块页、设置分层 | `stockagent/web/**` 里除各功能模块目录以外的全部；`stockagent/server/workspace/**`；`tests/test_workspace*.py`；`docs/terminal-ui-notes.md` |
-| 后端会话 terminal-server | 价格行为（含 8.2~8.4）、证据、工具目录、MCP、调用记录 | `stockagent/server/{pa,features,quant,records,agent_api,rl}/**`、`server/app.py`、`stockagent/store.py`、`stockagent/tools.py`、`stockagent/brain/{prompts,setup}.py`、`tests/` 里自己的文件和 `conftest.py`、`docs/terminal-server-notes.md` |
+| 后端会话 terminal-server | 价格行为（含 8.2~8.4）、证据、工具目录、MCP、调用记录；12-09 起加上研究模块的页面（见表下的说明） | `stockagent/web/js/quant/**`、`web/css/quant.css`（12-09 起）、`stockagent/server/{pa,features,quant,records,agent_api,rl}/**`、`server/app.py`、`stockagent/store.py`、`stockagent/tools.py`、`stockagent/brain/{prompts,setup}.py`、`tests/` 里自己的文件和 `conftest.py`、`docs/terminal-server-notes.md` |
 | tx-market | 行情总览（A / 港 / 美 / 全球）、涨跌家数、板块热力图、涨跌榜、事件日历、多个自选列表和分组、选股公式、数据源页、加密货币、分钟 K 线 | `stockagent/server/market/**`、`stockagent/data/**`、`stockagent/markets.py`、`stockagent/screen.py`、`stockagent/web/js/market2/**`、`web/css/market2.css`、`tests/test_market2_*.py`、`docs/tx-market-notes.md` |
 | tx-chart | 新的图表模块：图表类型、指标库、公式写指标、画线、警报（后端判断 + 记录）、回放、多图联动、对比、截图和导出、撤销、模板、标记、盘口 | `stockagent/server/chart/**`、`stockagent/web/js/chart/**`、`web/css/chart.css`、`tests/test_chart_*.py`、`docs/tx-chart-notes.md` |
-| tx-quant | 本地数据仓、因子（IC、分层、换手）、模型（滚动训练）、资产配置、组合回测和报告、参数扫描热力图、滚动验证、稳健性检查、留出期登记、成果库 | `stockagent/server/research/**`、`stockagent/web/js/quant/**`、`web/css/quant.css`、`tests/test_research_*.py`、`docs/tx-quant-notes.md` |
+| tx-quant | 本地数据仓、因子（IC、分层、换手）、模型（滚动训练）、资产配置、组合回测和报告、参数扫描热力图、滚动验证、稳健性检查、留出期登记、成果库 | `stockagent/server/research/**`、`tests/test_research_*.py`、`docs/tx-quant-notes.md`（页面 12-09 起归后端会话） |
 | tx-agent | 权限档和批准卡片、计划模式、撤销 / 从这里改 / 分叉、附件、用量账本和月度上限、Bot 和定时 / 事件触发 / 群组、个性化、记忆、知识库、联网搜索、通知渠道 | `stockagent/server/agent/**`、`stockagent/chat.py`、`stockagent/brain/{direct,wire,managed}.py`、`stockagent/aiprofile.py`、`stockagent/web/js/agent/**`、`web/css/agent.css`、`tests/test_agent_*.py`、`docs/tx-agent-notes.md` |
-| leader | 注册表、文档、核对、联调 | `stockagent/server/registry.py`、`tests/test_registry.py`、`README.md`、`CLAUDE.md`、`docs/terminal-plan.md`、`docs/REUSE_LOG.md` |
+| leader | 注册表、安装包、文档、核对、联调 | `stockagent/server/registry.py`、`tests/test_registry.py`、`packaging/**`、`stockagent/desktop.py`、`.gitignore`、`README.md`、`CLAUDE.md`、`docs/terminal-plan.md`、`docs/REUSE_LOG.md` |
+
+**12-09 早上改的一处分工**：研究模块的页面（`stockagent/web/js/quant/**`、`web/css/quant.css`）改由后端会话做。原因：tx-quant 的后端
+（数据仓、因子、模型、Python 因子和策略、Colab 导出导回）一夜做下来，页面一行还没写；后端会话自己那一块已经收尾，手上空着。
+接口以 tx-quant 的 `docs/tx-quant-notes.md` 为准，页面要什么接口没有的，发消息给 tx-quant 加，不自己改 `server/research/`。
+运行环境（会话 tx-runtime，8.7 加的第七个会话）的文件是 `stockagent/server/runtime/**`、`stockagent/web/js/runtime/**`、`web/css/runtime.css`、
+`tests/test_runtime_*.py`、`docs/tx-runtime-notes.md`；`packaging/desktop/launch.py` 里认工作进程参数的那几行是它提出、leader 改的。
 
 第 6 节的规矩全部照旧，再加几条：
 
