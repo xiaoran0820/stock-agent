@@ -20,7 +20,7 @@ from . import pycode, qapi
 from .common import ResearchError
 from .library import AUTO_EVERY
 from .service import Research
-from .warehouse import MAX_CUSTOM
+from .warehouse import MAX_CUSTOM, WarehouseReader
 
 
 class DownloadBody(BaseModel):
@@ -108,6 +108,17 @@ def register(deps):
 
     research = Research(deps.settings.data_dir, runtime=runtime)
     app.state.research = research                # 测试里拿得到；别的模块不要直接用它（走 deps.events）
+
+    reader = WarehouseReader(research.warehouse)
+
+    def lend_warehouse(payload: dict) -> None:
+        """别的模块要读数据仓（价格行为的股票池形态统计，方案 5.6）：publish("research.warehouse", {"reply": 收的函数})，
+        收到一个只读的外壳（pools、data_version、symbol_rows、panel）。读面板要读文件，别在请求里等。"""
+        reply = (payload or {}).get("reply")
+        if callable(reply):
+            reply(reader)
+
+    deps.events.subscribe("research.warehouse", lend_warehouse)
 
     def code_gate(request: Request, *found) -> None:
         """规格里有 Python 代码时先过运行环境的门槛（只认本机、核对来源、带口令）。后台任务不再查请求，

@@ -26,7 +26,7 @@ import os
 import shutil
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -350,6 +350,46 @@ def limit_flags(sym: Symbol, raw_open: np.ndarray, raw_close: np.ndarray, factor
 
 
 # ---------------------------------------------------------------- 仓库 ----
+
+def frozen_view(panel: Panel) -> Panel:
+    """同一份面板的只读视图：数组不拷贝、改不了，列表是新的。交给别的模块读，改不坏这边缓存着的那份。"""
+    kw = {}
+    for f in fields(panel):
+        v = getattr(panel, f.name)
+        if isinstance(v, np.ndarray):
+            v = v.view()
+            v.flags.writeable = False
+        elif isinstance(v, list):
+            v = list(v)
+        kw[f.name] = v
+    return Panel(**kw)
+
+
+class WarehouseReader:
+    """别的模块读数据仓用的（经 deps.events 的 "research.warehouse" 话题拿到，见 api.py）：只有这四个读的方法，
+    没有下载、删除、改名单；面板是只读视图。数据包括留出期以后的那段——留出期只管研究模块里的研究。"""
+
+    __slots__ = ("_w",)
+
+    def __init__(self, warehouse: "Warehouse") -> None:
+        self._w = warehouse
+
+    def pools(self) -> list[dict]:
+        """存下的股票池（名单、市场、下载起点……），最近更新的在前。"""
+        return self._w.pools()
+
+    def data_version(self, pool: dict) -> str:
+        """这个池现在的数据版本（哪只什么时候取的、取到哪天）：变了就该重读。"""
+        return self._w.data_version(pool)
+
+    def symbol_rows(self, symbols: list[str]) -> dict[str, dict]:
+        """每只的状态：取到哪天、什么时候取的、有没有存日线、出错的原话。"""
+        return self._w.symbol_rows(list(symbols))
+
+    def panel(self, pool_id: str) -> Panel:
+        """整个池的日线面板（复权价，日期 × 股票），只读。没有这个池时抛 ResearchError。"""
+        return frozen_view(self._w.panel(pool_id))
+
 
 class Warehouse:
     def __init__(self, root: Path, db: ResearchDB, fetch: Callable[[str, date], Bars] = fetch_bars,

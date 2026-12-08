@@ -265,6 +265,20 @@ def test_api_routes(tmp_path):
         csv = client.get("/api/research/export/panel", params={"pool": pid, "field": "close"})
         assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
         assert client.post("/api/research/pools/download", json={"pool": "nope"}).status_code == 400
+        got: list = []                                    # 别的模块经事件拿只读的数据仓（价格行为，方案 5.6）
+        assert deps.events.publish("research.warehouse", {"reply": got.append}) == 1
+        reader = got[0]
+        assert [p["id"] for p in reader.pools()] == [pid] and reader.data_version(reader.pools()[0])
+        assert set(reader.symbol_rows(["600000.SH", "600036.SH"])) == {"600000.SH", "600036.SH"}
+        panel = reader.panel(pid)
+        assert panel.symbols == ["600000.SH", "600036.SH"] and np.isfinite(panel.close).any()
+        with pytest.raises(ValueError):
+            panel.close[0, 0] = 1.0                       # 只读：改不坏研究模块缓存的那份
+        panel.symbols.append("X")
+        assert r.warehouse.panel(pid).symbols == ["600000.SH", "600036.SH"]
+        assert not any(hasattr(reader, k) for k in ("start_download", "delete_pool", "save_pool", "download"))
+        with pytest.raises(ResearchError, match="没有这个股票池"):
+            reader.panel("nope")
         assert client.get("/api/research/jobs/zzz").status_code == 404
         assert client.delete(f"/api/research/pools/{pid}").json()["removed_files"] == 2
 
