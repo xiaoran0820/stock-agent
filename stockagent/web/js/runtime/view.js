@@ -6,6 +6,7 @@
 
 import { emptyState, errorBox, fill, fmtAgo, h, icon, openMenu, openSheet, pageHead, skeleton, tabRow, toast } from "../ui.js";
 import { download, rt } from "./api.js";
+import { colabSection, importColabResult } from "./colab.js";
 import { NotebookEditor } from "./notebook.js";
 
 const TABS = [["notebooks", "笔记本"], ["settings", "设置"]];
@@ -26,7 +27,10 @@ export default class RuntimeView {
     this.el = h("section", { class: "view view-runtime" }, this.head.bar, this.body);
     this.fileInput = h("input", { type: "file", accept: ".ipynb,application/x-ipynb+json,application/json", hidden: true,
       onChange: (e) => this.importFile(e.target) });
-    this.el.append(this.fileInput);
+    this.zipInput = h("input", { type: "file", accept: ".zip,application/zip", hidden: true,
+      onChange: (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) importColabResult(this, f, this.colabSlot); } });
+    this.colabSlot = h("div", { class: "rt-colab-slot" });   // 导回的进度和不收的原因（重画列表时留着）
+    this.el.append(this.fileInput, this.zipInput);
   }
 
   // ---------------------------------------------------------------- 路由 ----
@@ -145,8 +149,9 @@ export default class RuntimeView {
   async renderList(seq) {
     if (!this.notebooks) fill(this.body, skeleton("rows"));
     let data;
+    let exports = [];
     try {
-      data = await rt.notebooks();
+      [data, exports] = await Promise.all([rt.notebooks(), rt.colabList().then((r) => r.exports).catch(() => [])]);
     } catch (e) {
       if (seq !== this.seq) return;
       if (e.code === "off" || e.code === "remote") { this.blocked(); return; }
@@ -161,20 +166,23 @@ export default class RuntimeView {
         text: "笔记本里一格一格地写 Python、跑、看结果；变量留在内核里，下一格接着用。也可以导入别处的 .ipynb。",
         action: { label: "新建笔记本", onClick: (e) => this.create(e.currentTarget) } });
       empty.append(h("button", { class: "btn btn-small", type: "button", onClick: () => this.fileInput.click() }, "导入 .ipynb"));
-      fill(this.body, empty);
+      if (exports.length) empty.append(this.colabImportBtn());
+      fill(this.body, this.colabSlot, empty, colabSection(this, exports));
       return;
     }
     const bar = h("div", { class: "rt-list-bar" },
       h("button", { class: "btn btn-primary btn-small", type: "button", onClick: (e) => this.create(e.currentTarget) }, icon("plus"), "新建笔记本"),
-      h("button", { class: "btn btn-small", type: "button", onClick: () => this.fileInput.click() }, "导入 .ipynb"));
+      h("button", { class: "btn btn-small", type: "button", onClick: () => this.fileInput.click() }, "导入 .ipynb"),
+      exports.length ? this.colabImportBtn() : null);
     const rows = this.notebooks.map((nb) => {
       const k = kernels.get(nb.id);
       const state = k && k.state !== "none" ? k.state : "";
       const more = h("button", { class: "icon-btn", type: "button", "aria-label": `${nb.name}的操作`, "aria-haspopup": "menu",
         onClick: () => openMenu(more, [
-          { label: "改名", onClick: () => this.renameDialog(nb) },
+          { label: "改名…", onClick: () => this.renameDialog(nb) },
           { label: "下载 .ipynb", onClick: () => this.downloadFile(nb) },
-          { label: "删掉", onClick: () => this.confirmDelete(nb) },
+          { separator: true },
+          { label: "删掉…", onClick: () => this.confirmDelete(nb) },                 // 弹框确认
         ], "笔记本的操作") }, icon("more"));
       return h("li", { class: "rt-nb-row" },
         h("a", { class: "rt-nb-link", href: `#/runtime/nb/${nb.id}` },
@@ -184,7 +192,12 @@ export default class RuntimeView {
             h("span", {}, KERNEL_BRIEF[state] || state)) : null),
         more);
     });
-    fill(this.body, bar, h("ul", { class: "rt-nb-list panel" }, ...rows));
+    fill(this.body, this.colabSlot, bar, h("ul", { class: "rt-nb-list panel" }, ...rows), colabSection(this, exports));
+  }
+
+  /** 「导回 Colab 的结果」：导出过任务才有（没有可导回的就不放这个按钮）。 */
+  colabImportBtn() {
+    return h("button", { class: "btn btn-small", type: "button", onClick: () => this.zipInput.click() }, "导回 Colab 的结果");
   }
 
   async create(btn) {

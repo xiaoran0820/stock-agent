@@ -235,3 +235,32 @@ button.rt-var-name { padding: 0; border: 0; background: none; text-align: left; 
   .rt-more { grid-column: 1; grid-row: 2; justify-self: center; }
 }
 @media (pointer: coarse) { @container stage (max-width: 599px) { .rt-cell { grid-template-columns: 44px minmax(0, 1fr); } } }
+
+/* ---- Colab：导出弹框、列表里导出过的任务（js/runtime/colab.js）----
+   都用上面已有的件：弹框里的说明是 .hint、提醒是 .notice-box、勾选是 .check；导出过的任务和笔记本同一种行。 */
+.rt-colab { max-width: 600px; }
+.rt-colab h3 { font-size: var(--fs); font-weight: 600; color: var(--text); }
+.rt-colab-group { display: grid; gap: var(--sp-1); }
+.rt-colab-files { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+.rt-colab-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; padding: var(--sp-1) 0; }
+.rt-colab-check input { margin-top: 3px; }      /* 14 高的框对齐第一行字的中线（--fs 13、行高约 20） */
+.rt-colab-file { margin-right: var(--sp-2); font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.rt-colab-warn p + p { margin-top: var(--sp-1); }
+.rt-colab-steps { display: grid; gap: var(--sp-1h); margin: 0; padding-left: 1.3em; list-style: decimal; font-size: var(--fs); line-height: var(--lead-prose); color: var(--text-2); }   /* 编号同 .setup ol */
+.rt-colab code { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.rt-colab-downloads { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.rt-colab-slot { margin-bottom: var(--sp-3); }
+.rt-colab-slot:empty { display: none; }
+.rt-colab-slot .error-box strong { display: block; font-weight: 600; }
+.rt-colab-slot .error-box p { margin-top: var(--sp-half); color: var(--text-2); overflow-wrap: anywhere; }
+.rt-colab-list { margin-top: var(--sp-5); }
+.rt-colab-title { margin-bottom: var(--sp-2); font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.rt-colab-row { display: flex; align-items: center; gap: var(--sp-1); padding-right: var(--sp-2); border-bottom: 1px solid var(--line); }
+.rt-colab-row:last-child { border-bottom: 0; }
+.rt-colab-main {
+  flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3);
+  min-height: 44px; padding: var(--sp-2h) var(--pad);
+}
+.rt-colab-state { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.rt-colab-state.is-back { color: var(--text-2); }
+.rt-colab-summary { flex-basis: 100%; }

@@ -27,10 +27,13 @@ function token() {
   return tokenPromise;
 }
 
-async function send(method, path, body, { auth = true, signal, raw = false } = {}) {
+async function send(method, path, body, { auth = true, signal, raw = false, blob } = {}) {
   const init = { method, credentials: "same-origin", signal, headers: { "X-Requested-With": "stockagent" } };
   if (auth) init.headers[TOKEN_HEADER] = await token();
-  if (body !== undefined) {
+  if (blob !== undefined) {                               // 请求体就是文件本身（导回 Colab 的结果压缩包）
+    init.headers["Content-Type"] = "application/zip";
+    init.body = blob;
+  } else if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
@@ -91,6 +94,15 @@ export const rt = {
   events: (id, after, epoch, wait, signal) =>
     call("GET", `${nb(id)}/kernel/events?${qs({ after, epoch, wait })}`, undefined, { signal }),
   variable: (id, name) => call("GET", `${nb(id)}/kernel/variables/${encodeURIComponent(name)}`),
+
+  // Colab：导出、导回（后端 server/runtime/colab.py，说明在 docs/tx-runtime-notes.md 9.1）
+  colabPlan: (id) => call("GET", `${nb(id)}/colab`),
+  colabExport: (id, files) => call("POST", `${nb(id)}/colab`, { files }),
+  colabList: () => call("GET", "/api/runtime/colab"),
+  colabFile: (jobId, name) => call("GET", `/api/runtime/colab/${encodeURIComponent(jobId)}/files/${encodeURIComponent(name)}`,
+    undefined, { raw: true }),
+  colabDelete: (jobId) => call("DELETE", `/api/runtime/colab/${encodeURIComponent(jobId)}`),
+  colabImport: (file) => call("POST", "/api/runtime/colab/import", undefined, { blob: file }),
 };
 
 /** 关页面（刷新、关窗口）前最后存一次：页面马上就没了，等不到异步领口令，所以用已经领到的口令、keepalive 发出去。

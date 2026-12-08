@@ -712,7 +712,7 @@ class Colab:
             if info.get("kind") != m["kind"]:
                 problems.append("任务的种类对不上")
             if problems:
-                raise RuntimeProblem("指纹对不上，没有导回：" + "；".join(problems)
+                raise RuntimeProblem("指纹对不上：" + "；".join(problems)
                                      + "。要改代码或参数，在看盘助手里改好再导出一次，到 Colab 上重新跑。")
             listed = info.get("files")
             if not isinstance(listed, dict):
@@ -779,8 +779,8 @@ class Colab:
                 shutil.copyfile(path, target)
             where = f"colab/{imported.job_id}"
             return {"folder": where,
-                    "text": (f"导回了 {len(imported.files)} 个文件，在笔记本的工作目录里的 {where}/ 下面"
-                             if imported.files else "导回了，没有新文件")}
+                    "text": (f"{len(imported.files)} 个文件放在了笔记本工作目录的 {where}/ 下面"   # 页面前面加"导回了："
+                             if imported.files else "没有新文件")}
         handler = self._handlers[record["kind"]]      # import_result 已经查过有人认领
         try:
             out = handler(imported)

@@ -14,6 +14,7 @@
 import { renderMarkdown } from "../md.js";
 import { errorBox, fill, h, icon, openMenu, openSheet, readPref, toast, writePref } from "../ui.js";
 import { download, rt, saveOnUnload } from "./api.js";
+import { openColabExport } from "./colab.js";
 import { renderOutput, renderTable } from "./outputs.js";
 
 const SAVE_IDLE = 2000;
@@ -744,17 +745,20 @@ export class NotebookEditor {
     if (cv.kind === "code" && cv.cell.outputs.length) {
       items.push({ label: "清空输出", onClick: () => { cv.clearOutputs(); this.markDirty("output"); } });
     }
-    items.push({ label: "删掉这一格", onClick: () => this.remove(cv) });
+    items.push({ separator: true }, { label: "删掉这一格", onClick: () => this.remove(cv) });     // 删了能撤销（offerUndo）
     openMenu(anchor, items, "这一格的操作");
   }
 
   moreMenu() {
     openMenu(this.moreBtn, [
       { label: "下载 .ipynb", onClick: () => this.downloadFile() },
+      { label: "导出到 Colab…", onClick: () => openColabExport(this) },
+      { separator: true },
       { label: "清空全部输出", onClick: () => this.clearAll() },
       { label: "停掉内核", onClick: () => this.stopKernel() },
-      { label: "改名", onClick: () => this.renameDialog() },
-      { label: "删掉这个笔记本", onClick: () => this.view.confirmDelete({ id: this.id, name: this.name }) },
+      { label: "改名…", onClick: () => this.renameDialog() },
+      { separator: true },
+      { label: "删掉这个笔记本…", onClick: () => this.view.confirmDelete({ id: this.id, name: this.name }) },   // 弹框确认
     ], "笔记本的操作");
   }
 
