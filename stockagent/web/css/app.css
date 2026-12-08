@@ -620,6 +620,9 @@ details[open]::details-content { block-size: auto; }
 .head-tools:empty, .page-actions:empty { display: none; }
 .page-intro:empty { display: none; }
 .page-intro { margin: calc(-1 * var(--sp-1)) 0 var(--sp-4); }
+/* 页内再分的几页（ui.js 的 tabRow 放进面板头）：标签行是面板头的最后一行，当前项的橙色下划线压在面板头的底线上 */
+.view-head.has-tabs { padding-bottom: 0; row-gap: var(--sp-1); }
+.view-head > .tabs { flex: 1 1 100%; margin: 0 0 -1px calc(-1 * var(--sp-2h)); box-shadow: none; }
 @container stage (max-width: 599px) {
   .head-text { flex-wrap: wrap; row-gap: 0; }
   .page-status { white-space: normal; flex-basis: 100%; }
@@ -968,9 +971,9 @@ table.data tr[aria-selected="true"] td:first-child, table.data tr.is-current td:
 @container stage (min-width: 860px) { .index-strip { margin-left: calc(-1 * var(--sp-6)); margin-right: calc(-1 * var(--sp-6)); padding: 0 var(--sp-6); } }
 .index-group { display: flex; flex: none; padding-right: var(--sp-2); margin-right: var(--sp-2); border-right: 1px solid var(--line); }
 .index-group:last-child { border-right: 0; }
-/* 竖排里拉丁字母默认躺倒，"A股"的 A 就横过来了；upright 让每个字都立着 */
-.index-group .mkt { writing-mode: vertical-rl; text-orientation: upright; font-size: var(--fs-2xs); color: var(--text-2); letter-spacing: .12em; padding: 4px 4px 0 0; line-height: 1.2; }
-.index-group .mkt b { font-weight: 600; color: var(--text); }
+/* 每组最左边一小列：状态点 + 市场名，下面一行是开没开盘。和指数名、价格的前两行对齐（行高 16 + 间隔） */
+.index-group .mkt { display: flex; flex-direction: column; gap: 3px; flex: none; padding: var(--sp-1h) var(--sp-2) 0 0; font-size: var(--fs-xs); line-height: 16px; color: var(--text-2); white-space: nowrap; }
+.index-group .mkt b { display: flex; align-items: center; font-weight: 600; color: var(--text); }
 /* 市场状态点：交易中是实心点，一圈波纹慢慢散开（数据在跳）；休市是空心点（它的状态点：空心表示不活动）。不用红绿和橙 */
 .live { position: relative; display: inline-block; width: 6px; height: 6px; margin-inline-end: 5px; border-radius: 50%; border: 1px solid var(--text-3); }
 .live[data-open="true"] { border-color: var(--text-2); background: var(--text-2); }
@@ -1174,7 +1177,8 @@ table.data tr[aria-selected="true"] td:first-child, table.data tr.is-current td:
 @container stage (min-width: 560px) { .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .metric { min-width: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2h) var(--pad); box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line); }
 .metric .k { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.metric .v { margin: 2px 0; font: 400 var(--fs-num)/1.35 var(--font-num); letter-spacing: var(--track-tight); white-space: nowrap; }
+/* 数字本身不折行；「+19.2% ~ +40.4%」这种区间在格子窄时从空格处折成两行，不伸出格子 */
+.metric .v { margin: 2px 0; font: 400 var(--fs-num)/1.35 var(--font-num); letter-spacing: var(--track-tight); }
 .metric .s { font-size: var(--fs-xs); color: var(--text-2); }
 .metric .s b { font-family: var(--font-num); font-weight: 500; color: var(--text); }
 .notes { display: grid; gap: var(--sp-1h); margin: var(--sp-2h) 0; }
@@ -1517,13 +1521,14 @@ table.data td.sc-err { font-size: var(--fs-xs); color: var(--text-2); font-famil
 .sig-lede { max-width: 52em; font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
 .sig-meta { margin: var(--sp-2) 0 var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
 .sig-meta b { font-weight: 600; color: var(--text); }
-.sig-list { border-top: 1px solid var(--line); }
+/* 状态那一列的宽度：标题和下面两行说明都从它右边起，用同一个像素值（以前一边按 13px 的 em、一边按 11px 的 em，差了 15px） */
+.sig-list { --sig-state-w: 96px; border-top: 1px solid var(--line); }
 .sig-list > li { border-bottom: 1px solid var(--line); }
 .sig-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--sp-3); width: 100%; padding: var(--sp-2h) 0; border: 0; background: none; text-align: left; }
 .sig-main { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
-.sig-main .sig-state { min-width: 7.5em; }
+.sig-main .sig-state { min-width: var(--sig-state-w); }
 .sig-title { min-width: 0; font-size: var(--fs); line-height: 20px; font-weight: 600; }
-.sig-since, .sig-bt { grid-column: 1; padding-left: calc(7.5em + var(--sp-3)); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.sig-since, .sig-bt { grid-column: 1; padding-left: calc(var(--sig-state-w) + var(--sp-3)); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
 .sig-bt b { font-weight: 600; color: var(--text); }
 .sig-go { grid-column: 2; grid-row: 1; display: inline-flex; align-items: center; gap: 2px; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
 .sig-go svg { width: 13px; height: 13px; }
@@ -1617,7 +1622,7 @@ table.data td.sc-err { font-size: var(--fs-xs); color: var(--text-2); font-famil
 .wn-top { padding-top: var(--sp-1); border-top: 1px solid var(--line-2); }
 .wn-top .section-title { margin-top: var(--sp-3); }
 .wn-top ol { display: grid; column-gap: var(--sp-5); }
-.wn-top li { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--line); }
+.wn-top li { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; align-content: start; padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--line); }
 .wn-top-no { font: var(--fs-xs)/22px var(--font-mono); color: var(--text-3); }
 .wn-top h3 { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; }
 .wn-top p { margin-top: var(--sp-1); color: var(--text-2); line-height: var(--lead-prose); }

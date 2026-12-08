@@ -13,6 +13,8 @@ const SIGNAL_PREF = "sa-signal-strategy";      // 自选股信号视图选的策
 const NO_SIGNALS = new Set(["buy_hold", "grid", "custom"]);   // 不出信号的策略（后端 6.4 节：放进 skipped 的那三个）
 const SIGNAL_FRESH = 5 * 60 * 1000;            // 个股信号、自选信号几分钟内不重复算（日 K 收盘后才变）
 const TODAY_FRESH = 10 * 60 * 1000;            // 今日要点隔多久重新取一次
+const PERIOD_NAME = { day: "日 K", week: "周 K", month: "月 K" };
+const TAB_NAME = { tech: "技术指标", signals: "策略信号", news: "新闻", ann: "公告", table: "近期行情表" };
 
 export class MarketView {
   constructor(app) {
@@ -116,8 +118,9 @@ export class MarketView {
     const target = symbol || (wide && this.watch.length ? this.watch[0].symbol : null);
     if (target && target !== this.symbol) this.openDetail(target, tab);
     else if (target && tab && this.selectTab) this.selectTab(tab, true);
-    if (!target) { this.symbol = null; fill(this.detail); sweepCharts(); }
+    if (!target) { this.symbol = null; this.quote = null; fill(this.detail); sweepCharts(); }
     this.renderWatch();
+    this.app.contextChanged();
     this.schedule();
     this.loadToday();
     if (this.revealWatch && !symbol) {             // 从新功能页切到信号视图过来：自选列表滚到看得见的地方
@@ -128,6 +131,25 @@ export class MarketView {
 
   hide() {
     clearTimeout(this.timer);
+  }
+
+  /** 助手输入框上方的小签和发消息时带上的那一段（registry.js 的约定）：看着一只股票时是它、K 线周期、现价和看的哪一栏；
+   *  没打开股票时是自选列表。 */
+  context() {
+    const q = this.quote;
+    const showing = this.symbol && q && q.symbol === this.symbol && (this.el.dataset.detail === "1" || this.app.stageWidth() >= 860);
+    if (showing) {
+      const label = `${q.name} ${q.symbol} · ${PERIOD_NAME[this.period] || "日 K"}`;
+      const price = isNum(q.price) ? `；最新价 ${fmtPrice(q.price)}${isNum(q.change_pct) ? `，${fmtPct(q.change_pct)}` : ""}（${fmtQuoteTime(q.time, q.market)}）` : "";
+      return { label, text: `${label}${price}；正在看「${TAB_NAME[this.detailTab] || "技术指标"}」` };
+    }
+    if (!this.watchLoaded || !this.watch.length) return null;
+    const label = `行情 · 自选 ${this.watch.length} 只`;
+    const items = this.watch.slice(0, 12).map((w) => {
+      const c = w.quote && !w.quote.error && isNum(w.quote.change_pct) ? ` ${fmtPct(w.quote.change_pct)}` : "";
+      return `${w.name} ${w.symbol}${c}`;
+    });
+    return { label, text: `${label}；${items.join("、")}${this.watch.length > 12 ? " 等" : ""}` };
   }
 
   /** 窄屏上列表和详情是一前一后两屏：进详情时从右边推进来、从顶上看起；回列表时退回来，回到刚才滚到的位置
@@ -165,8 +187,8 @@ export class MarketView {
       const ov = await api.overview();
       this.anyOpen = ov.markets.some((m) => m.is_open);
       fill(this.strip, ...ov.markets.map((m) => h("div", { class: "index-group" },
-        h("div", { class: "mkt" }, h("i", { class: "live", "aria-hidden": "true", dataset: { open: String(Boolean(m.is_open)) } }),
-          h("b", {}, m.name), ` ${m.phase}`),
+        h("div", { class: "mkt" }, h("b", {}, h("i", { class: "live", "aria-hidden": "true", dataset: { open: String(Boolean(m.is_open)) } }), m.name),
+          h("span", {}, m.phase)),
         ...m.indexes.map((q) => {
           const dir = dirClass(q.change_pct);
           return h("button", { class: "index-tile", type: "button", onClick: () => this.app.go(`#/market/${encodeURIComponent(q.symbol)}`) },
@@ -186,6 +208,7 @@ export class MarketView {
       this.watch = data.items;
       this.watchLoaded = true;
       this.renderWatch();
+      if (!this.symbol) this.app.contextChanged();
     } catch (e) {
       if (!quiet) fill(this.watchList, errorBox(e.message, () => this.loadWatch()));
     }
@@ -267,10 +290,11 @@ export class MarketView {
       return;
     }
     this.symbol = q.symbol;                  // 归一成统一代码
+    this.period = "day";
     this.quoteBox = h("div", {});
     this.factsBox = h("dl", { class: "facts" });
     this.watchBtn = h("button", { class: "btn btn-line btn-small star-btn", type: "button" });
-    const panel = klinePanel(q.symbol);
+    const panel = klinePanel(q.symbol, { onPeriod: (p) => { this.period = p; this.app.contextChanged(); } });
     const tabBody = h("div", {});
     const tabs = [["tech", "技术指标"]];
     if (this.app.has("signals") && q.kind !== "index") tabs.push(["signals", "策略信号"]);   // 指数不能直接交易，不出信号
@@ -294,6 +318,7 @@ export class MarketView {
       if (key === "news") this.loadNews(q.symbol, tabBody);
       if (key === "ann") this.loadAnnouncements(q.symbol, tabBody);
       if (jump) requestAnimationFrame(() => scrollToSection(tabList));
+      this.app.contextChanged();
     };
     this.selectTab = select;
     const isIndex = q.kind === "index";
@@ -323,6 +348,7 @@ export class MarketView {
   }
 
   renderQuote(q) {
+    this.quote = q;
     const dir = dirClass(q.change_pct);
     fill(this.quoteBox, h("div", { class: "detail-quote" },
       h("span", { class: `price ${dir}${this.tick("detail", q.symbol, q.price)}` }, fmtPrice(q.price)),

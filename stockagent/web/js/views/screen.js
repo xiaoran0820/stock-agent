@@ -5,7 +5,7 @@
 // 给人看的策略文字（说明、规则、逻辑、局限、字段的口径）全部来自后端的 meta，这里不自己编。
 
 import { api } from "../api.js";
-import { defineFieldTerms, moneyUnit, screenResult, trackLine } from "../screening.js";
+import { conclusion, dataTime, defineFieldTerms, moneyUnit, screenResult, trackLine } from "../screening.js";
 import { emptyState, errorBox, fill, fmtAgo, footnotes, h, haptic, icon, isNum, loading, pageHead, reducedMotion, scrollToSection, segmented, swap, toast } from "../ui.js";
 
 const TRACK_FRESH = 5 * 60 * 1000;     // 列表里"之后的涨跌"几分钟内不重复取（每条要取一次这批股票的现价）
@@ -331,8 +331,33 @@ export class ScreenView {
   // ------------------------------------------------------------ 右边：说明 ----
   /** 还没选（或刚换了选择）时，右边是选中的策略的「重点」：一句话、逐条的规则、为什么有人这么选，局限是脚注。
    *  自己搭条件时，列出这个股票池能用的数据和各自的口径。 */
+  /** 助手的上下文（registry.js 的约定）：有结果时是结论、数据时间、记录编号和前几只；还没选时是正在看的策略和规则。 */
+  context() {
+    if (!this.meta) return null;
+    const r = this.shown && this.shown.kind === "result" ? this.data : null;
+    if (r) {
+      const label = `选股 · ${r.preset ? r.preset.title : "自己搭的条件"} · ${r.universe.name}`;
+      const names = (r.items || []).slice(0, 10).map((it) => `${it.name} ${it.symbol}`);
+      return { label, text: [label, conclusion(r), `数据时间 ${dataTime(r)}`, r.id ? `记录编号 ${r.id}` : null,
+        names.length ? `排在前面的：${names.join("、")}` : null].filter(Boolean).join("；") };
+    }
+    const uni = this.uni();
+    if (!uni) return null;
+    if (this.mode === "custom") {
+      const label = `选股 · 自己搭条件 · ${uni.name}`;
+      return { label, text: `${label}；还没选` };
+    }
+    const p = this.presetSpec();
+    if (!p) return null;
+    const label = `选股 · ${p.title} · ${uni.name}`;
+    const rules = (p.plans[uni.market] || {}).rules || [];
+    return { label, text: `${label}；还没选，正在看这个策略的说明${rules.length ? `；规则：${rules.join("，")}` : ""}` };
+  }
+
   renderFeatured() {
     this.shown = { kind: "featured" };
+    this.data = null;
+    this.app.contextChanged();
     if (/^#\/screen\/./.test(location.hash)) history.replaceState(null, "", "#/screen");
     const uni = this.uni();
     if (this.mode === "custom") {
@@ -447,6 +472,8 @@ export class ScreenView {
       onPick: (s) => this.app.go(`#/market/${encodeURIComponent(s)}`) });
     const top = r.id ? this.recordBar(r, !track) : null;
     swap(this.main, top, failed ? errorBox(`之后的涨跌暂时取不到：${track.error}`, () => this.openRun(r.id, true)) : null, view);
+    this.data = r;
+    this.app.contextChanged();
   }
 
   /** 记录的头：什么时候存的；删除要点两下（回不了头的操作）。 */

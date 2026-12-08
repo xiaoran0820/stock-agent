@@ -391,21 +391,57 @@ export function writePref(key, value) {
 // ---------------------------------------------------------------- 面板头 ----
 /** 每页顶上的面板头（样式见 app.css「视图」）：标题 + 一句话的状态，右边是这一页一直要用的工具和主操作。
  *  照 Talyx 的面板头（标题 15~19px、紧凑），不吸顶：顶栏是全局的，面板头和内容一起滚。
- *  tools：一直要用的控件（搜索框、模式切换）；actions：主操作。intro 是面板头下面的一段（开场白），空着不占地方。
- *  返回 { bar, intro, setStatus(...) }。gear 参数是旧版留下的，已经不用（设置在顶栏的齿轮里）。 */
-export function pageHead({ title, tools = [], status = null, actions = [] }) {
+ *  tools：一直要用的控件（搜索框）；actions：主操作；tabs：这一页里再分的几页（tabRow 的 el），排在标题下面一行，
+ *  橙色下划线压在面板头的底线上。intro 是面板头下面的一段（开场白），空着不占地方。返回 { bar, intro, setStatus(...) }。 */
+export function pageHead({ title, tools = [], status = null, actions = [], tabs = null }) {
   const statusEl = h("p", { class: "page-status" });
-  const bar = h("header", { class: "view-head" },
+  const bar = h("header", { class: `view-head${tabs ? " has-tabs" : ""}` },
     h("div", { class: "head-text" }, h("h1", { class: "page-title" }, title), statusEl),
     tools.length ? h("div", { class: "head-tools" }, ...tools) : null,
-    actions.length ? h("div", { class: "page-actions" }, ...actions) : null);
+    actions.length ? h("div", { class: "page-actions" }, ...actions) : null,
+    tabs);
   const intro = h("div", { class: "page-intro" });
-  const setStatus = (...parts) => {
-    fill(statusEl, ...parts);
-    statusEl.hidden = !statusEl.textContent.trim();
-  };
+  const setStatus = (...parts) => { fill(statusEl, ...parts); statusEl.hidden = !statusEl.textContent.trim(); };
   setStatus(status);
   return { bar, intro, setStatus };
+}
+
+/** 一行标签页（Talyx 的面板标签行：36 高，当前项一条橙色下划线，滑过去）：模块里再分的几页、详情里的几栏。
+ *  返回 { el, set(value) }，用法和 segmented 一样（set 只改样子，不调 onChange）。
+ *  键盘照 WAI-ARIA 的标签页：只有当前项在 Tab 键的顺序里，←→ 换到相邻的一项并切过去。 */
+export function tabRow(options, value, onChange, label) {
+  const el = h("div", { class: "tabs", role: "tablist", "aria-label": label || null });
+  const buttons = options.map(([val, text]) => {
+    const b = h("button", { type: "button", role: "tab", "aria-selected": String(val === value), tabindex: val === value ? "0" : "-1",
+      onClick: () => pick(val) }, text);
+    b.dataset.value = val;
+    el.append(b);
+    return b;
+  });
+  const place = slideMark(el, (b) => b.getAttribute("aria-selected") === "true");
+  const current = () => (buttons.find((b) => b.getAttribute("aria-selected") === "true") || {}).dataset?.value;
+  function set(val) {
+    for (const b of buttons) {
+      const on = b.dataset.value === String(val);
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
+    place();
+  }
+  function pick(val) {
+    if (current() === String(val)) return;
+    set(val);
+    onChange(val);
+  }
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const i = buttons.findIndex((b) => b.dataset.value === current());
+    const next = buttons[(i + (e.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
+    e.preventDefault();
+    next.focus();
+    pick(next.dataset.value);
+  });
+  return { el, set };
 }
 
 // ------------------------------------------------------------------ 菜单 ----
@@ -615,16 +651,41 @@ export function emptyState({ title, text, action, primary = true }) {
 }
 
 // ------------------------------------------------------------------ 目录 ----
-/** 把一节滚到顶栏下面（内容区 .stage 是滚动的那个元素，从顶栏底下开始滚），焦点交给这一节，读屏和键盘从这里接着走。 */
+/** 把一节滚到顶栏下面（内容区 .stage 是滚动的那个元素，内容从玻璃顶栏底下滚过），焦点交给这一节，读屏和键盘从这里接着走。
+ *  上面的内容可能还在长（今日要点、图表读完数据）：Chromium 的滚动锚定会打断正在走的平滑滚动，停在半路。
+ *  所以滚动停下来以后（160ms 没有新的滚动）再量一次，差得多就接着滚，最多补 3 次、只看 3 秒；
+ *  用户自己动了滚轮、手指或键盘就不再管。 */
 export function scrollToSection(el) {
   const stage = el.closest(".stage");
   if (!stage) return;
   const bar = document.querySelector(".topbar");
-  const top = el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
-    - (bar && bar.offsetParent ? bar.offsetHeight : 0) - 12;
-  stage.scrollTo({ top: Math.max(0, top), behavior: reducedMotion() ? "auto" : "smooth" });
+  const behavior = reducedMotion() ? "auto" : "smooth";
+  const target = () => Math.max(0, Math.round(el.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
+    - (bar && bar.offsetParent ? bar.offsetHeight : 0) - 12));
+  stage.scrollTo({ top: target(), behavior });
   if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
   el.focus({ preventScroll: true });
+
+  let fixes = 0;
+  let idle = 0;
+  const stop = () => {
+    clearTimeout(idle);
+    stage.removeEventListener("scroll", onScroll);
+    for (const [t, type] of [[stage, "wheel"], [stage, "touchstart"], [window, "keydown"]]) t.removeEventListener(type, stop);
+  };
+  const check = () => {
+    const max = stage.scrollHeight - stage.clientHeight;
+    const want = Math.min(target(), max);
+    if (!el.isConnected || Math.abs(want - stage.scrollTop) <= 4 || fixes >= 3) { stop(); return; }
+    fixes += 1;
+    stage.scrollTo({ top: want, behavior });
+    idle = setTimeout(check, 160);              // 已经在那儿、不会再有滚动事件时也要收尾
+  };
+  const onScroll = () => { clearTimeout(idle); idle = setTimeout(check, 160); };
+  stage.addEventListener("scroll", onScroll, { passive: true });
+  for (const [t, type] of [[stage, "wheel"], [stage, "touchstart"], [window, "keydown"]]) t.addEventListener(type, stop, { passive: true });
+  idle = setTimeout(check, 160);
+  setTimeout(stop, 3000);
 }
 
 /** 目录（样式见 app.css「目录」）：sections 是 [[这一节的元素, 名称]]。点一项平滑滚过去；

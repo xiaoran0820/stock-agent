@@ -64,6 +64,13 @@ export class NewsView {
     clearInterval(this.timer);
   }
 
+  /** 助手的上下文（registry.js 的约定）：筛的什么，最新的几条标题。 */
+  context() {
+    const label = `快讯${this.important ? " · 只看重要" : this.keyword ? ` · ${this.keyword}` : ""}`;
+    const items = (this.items || []).slice(0, 6).map((it) => `${(it.time || "").slice(5, 16)} ${it.title}`);
+    return { label, text: items.length ? `${label}；最新几条：${items.join("；")}` : `${label}；现在没有取到快讯` };
+  }
+
   async load(quiet) {
     const ticket = (this.ticket = (this.ticket || 0) + 1);
     if (!quiet) this.feed.style.opacity = "0.5";
@@ -81,6 +88,8 @@ export class NewsView {
   }
 
   render(data) {
+    this.items = data.items;
+    this.app.contextChanged();
     // 筛选条件没变（自动刷新、回到这一页）时，上次没有的快讯算"新到的"，底色淡出一下；换了条件就不算
     const filter = `${this.keyword}|${this.important}`;
     const before = this.shownFilter === filter ? this.shownKeys : null;

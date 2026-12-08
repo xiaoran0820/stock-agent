@@ -63,8 +63,8 @@ export function quoteRow(q, { onPick, current, action, tick = "" } = {}) {
 // --------------------------------------------------------------- K 线面板 ----
 const MOD_KEY = /Mac|iPhone|iPad|iPod/.test(navigator.platform || "") ? "⌘" : "Ctrl";   // 缩放提示里写哪个键
 
-/** 带图例和十字线读数的 K 线。返回 {el, load(period)}。 */
-export function klinePanel(symbol, { compact = false, period = "day" } = {}) {
+/** 带图例和十字线读数的 K 线。返回 { el, table }（近期行情表，调用方决定放哪）。onPeriod(p)：换了日 / 周 / 月 K 时调。 */
+export function klinePanel(symbol, { compact = false, period = "day", onPeriod = null } = {}) {
   const readout = h("div", { class: "readout", "aria-live": "off" });
   const legend = h("div", { class: "legend" });
   const chartEl = h("div", { class: `chart ${compact ? "small" : ""}`, role: "img", "aria-label": `${symbol} K 线图` });
@@ -111,6 +111,7 @@ export function klinePanel(symbol, { compact = false, period = "day" } = {}) {
   }
 
   async function load(p) {
+    if (p !== period && onPeriod) onPeriod(p);
     period = p;
     chartEl.style.opacity = "0.45";              // 重新取数时保留上一帧、调暗（有过渡），不闪烁
     try {

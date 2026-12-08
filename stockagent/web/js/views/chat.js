@@ -51,7 +51,7 @@ export class ChatView {
     this.pinned = true;
     this.loaded = false;
     this.ctx = null;                 // 当前页面的上下文 { label, text }
-    this.ctxDropped = null;          // 点了 × 去掉的那一段：页面的上下文换了才再出现
+    this.ctxDropped = null;          // 点了 × 去掉的那一段（按小签上的字认，价格刷新不算换了）：换了内容、换了页才再出现
 
     this.title = h("h1", {}, "助手");
     this.inner = h("div", { class: "chat-inner" });
@@ -78,7 +78,7 @@ export class ChatView {
     this.ctxChip = h("div", { class: "ctx-chip", hidden: true },
       icon("link"), this.ctxText,
       h("button", { type: "button", "aria-label": "这条消息不带上当前页面", title: "不带上当前页面",
-        onClick: () => { this.ctxDropped = this.ctx && this.ctx.text; this.syncContext(); this.input.focus(); } }, icon("close", { width: "2" })));
+        onClick: () => { this.ctxDropped = this.ctx && this.ctx.label; this.syncContext(); this.input.focus(); } }, icon("close", { width: "2" })));
     this.el = h("section", { class: "chat" },
       h("header", { class: "chat-head" },
         h("button", { class: "icon-btn", type: "button", "aria-label": "历史对话", title: "历史对话", onClick: () => this.openList() }, icon("list")),
@@ -96,14 +96,14 @@ export class ChatView {
   /** 当前页面的上下文变了（main.js 在换页、页面内容变了时调）。 */
   setContext(ctx) {
     const next = ctx && ctx.text ? { label: ctx.label || ctxLabel(ctx.text), text: String(ctx.text).replace(/\s*\n\s*/g, " ").slice(0, 600) } : null;
-    if (next && this.ctxDropped && next.text !== this.ctxDropped) this.ctxDropped = null;
+    if (this.ctxDropped && (!next || next.label !== this.ctxDropped)) this.ctxDropped = null;
     this.ctx = next;
     this.syncContext();
   }
 
   /** 这次发消息会带上的上下文（被 × 去掉的不算）。 */
   activeContext() {
-    return this.ctx && this.ctx.text !== this.ctxDropped ? this.ctx : null;
+    return this.ctx && this.ctx.label !== this.ctxDropped ? this.ctx : null;
   }
 
   syncContext() {
@@ -358,7 +358,8 @@ export class ChatView {
     if (!text || this.running) return;
     const agent = this.app.status.agent;
     if (!agent || !agent.ready) { toast("还没有接入 AI 模型，请先到设置里填写你的 API"); return; }
-    // 带上当前页面（「再问一次」原样重发的那句已经带着，不再加）
+    // 带上当前页面（「再问一次」原样重发的那句已经带着，不再加）。发之前再取一次：价格这类会变的取发的那一刻的
+    this.setContext(this.app.pageContext());
     const ctx = splitContext(text).context ? null : this.activeContext();
     const body = ctx ? `${text}\n\n${CTX_MARK}${ctx.text}）` : text;
     try {

@@ -2,10 +2,11 @@
 
 import { api } from "../api.js";
 import { backtestView, compareView, optimizeView, rlView, sweepCharts, symbolSearch } from "../cards.js";
-import { emptyState, errorBox, fmtAgo, fill, h, haptic, loading, pageHead, reducedMotion, segmented, swap, toast } from "../ui.js";
+import { emptyState, errorBox, fmtAgo, fmtPct, fill, h, haptic, isNum, loading, pageHead, reducedMotion, swap, tabRow, toast } from "../ui.js";
 
 const RANGES = [["1", "近 1 年"], ["3", "近 3 年"], ["5", "近 5 年"], ["10", "近 10 年"], ["custom", "自定义"]];
 const KIND_NAME = { backtest: "回测", compare: "对比", optimize: "寻优", rl: "强化学习" };
+const MODE_NAME = { single: "单个策略", compare: "策略对比", optimize: "参数寻优", rl: "强化学习" };
 const TEST_SHARE = [["0.8", "最后 20%"], ["0.7", "最后 30%"], ["0.6", "最后 40%"]];
 
 function isoYearsAgo(years) {
@@ -34,10 +35,9 @@ export class BacktestView {
     this.form = h("form", { class: "panel bt-form", onSubmit: (e) => { e.preventDefault(); this.run(); } });
     this.result = h("div", { class: "bt-result" });
     this.recent = h("div", {});
-    const modes = segmented([["single", "单个策略"], ["compare", "策略对比"], ["optimize", "参数寻优"], ["rl", "强化学习"]], this.mode,
-      (m) => { this.mode = m; this.renderForm(); }, "回测方式");
+    const modes = tabRow(Object.entries(MODE_NAME), this.mode, (m) => { this.mode = m; this.renderForm(); this.app.contextChanged(); }, "回测方式");
     this.modeSeg = modes;
-    const head = pageHead({ title: "回测", tools: [modes.el] });
+    const head = pageHead({ title: "回测", tabs: modes.el });
     head.intro.append(h("p", { class: "lede" }, "策略是纪律，不是预测：回测只说明一条规则放在过去的行情里会怎样，不代表以后。"));
     this.el = h("section", { class: "view view-backtest" },
       head.bar, head.intro,
@@ -66,6 +66,45 @@ export class BacktestView {
   }
 
   hide() {}
+
+  /** 助手的上下文（registry.js 的约定）：打开着结果时是这次结果的要点和编号；还没有结果时是表单上选的股票和方式。 */
+  context() {
+    const d = this.data;
+    if (!d) {
+      if (!this.symbol) return null;
+      const spec = this.mode === "rl" ? null : this.spec(this.strategy);
+      const label = `回测 · ${this.symbolName || this.symbol}`;
+      return { label, text: `${label}；还没算，表单上选的是「${MODE_NAME[this.mode]}」${spec ? `、策略「${spec.title}」` : ""}` };
+    }
+    const kind = d.type || d.artifact_kind;
+    const pct = (v) => (isNum(v) ? fmtPct(v) : "--");
+    const who = d.name ? `${d.name} ${d.symbol}` : d.symbol || (d.rows && d.rows[0] ? `${d.rows[0].name || ""} ${d.rows[0].symbol || ""}`.trim() : "");
+    const span = (p) => (p ? `${p.start} 至 ${p.end}` : null);
+    let label;
+    let facts = [];
+    if (kind === "rl") {
+      label = `强化学习 · ${who}${d.preset ? ` · ${d.preset.title}` : ""}`;
+      const te = d.vote && d.vote.test;
+      facts = [span(d.test_period) && `测试期 ${span(d.test_period)}`,
+        te && `测试期收益 ${pct(te.total_return_pct)}（买入持有 ${pct(te.benchmark_return_pct)}）`,
+        d.random && isNum(d.random.beat_pct) && `跑赢 ${d.random.beat_pct}% 的随机猴子`];
+    } else if (kind === "compare") {
+      label = `策略对比 · ${who}`;
+      facts = [span(d.period), ...(d.rows || []).slice(0, 8).map((r) => `${r.label} 总收益 ${pct(r.total_return_pct)}、最大回撤 ${isNum(r.max_drawdown_pct) ? `${r.max_drawdown_pct}%` : "--"}`)];
+    } else if (kind === "optimize") {
+      label = `参数寻优 · ${who}${d.strategy && d.strategy.title ? ` · ${d.strategy.title}` : ""}`;
+      const best = (d.rows || [])[0];
+      facts = [span(d.in_sample_period) && `样本内 ${span(d.in_sample_period)}`, span(d.out_of_sample_period) && `样本外 ${span(d.out_of_sample_period)}`,
+        best && `排第一的参数 ${Object.entries(best.params).map(([k, v]) => `${k}=${v}`).join("，")}：样本内 ${pct(best.in_sample.total_return_pct)}，样本外 ${pct(best.out_of_sample.total_return_pct)}`];
+    } else {
+      const m = d.metrics || {};
+      label = `回测 · ${who}${d.label ? ` · ${d.label}` : ""}`;
+      facts = [span(d.period), `总收益 ${pct(m.total_return_pct)}（买入持有 ${pct(m.benchmark && m.benchmark.total_return_pct)}）`,
+        isNum(m.max_drawdown_pct) && `最大回撤 ${m.max_drawdown_pct}%`, isNum(m.sharpe) && `夏普 ${m.sharpe.toFixed(2)}`,
+        isNum(m.trades) && `交易 ${m.trades} 次`];
+    }
+    return { label, text: [label, ...facts.filter(Boolean), d.id ? `结果编号 ${d.id}` : null].filter(Boolean).join("；") };
+  }
 
   /** 从别处带着股票（和策略）过来：行情详情的「回测这只股票」、「从这里开始」。 */
   prefill(symbol, name, strategy) {
@@ -396,6 +435,8 @@ export class BacktestView {
     if (reveal) view.querySelector(".metrics")?.classList.add("reveal");
     swap(this.result, view);
     sweepCharts();
+    this.data = data;
+    this.app.contextChanged();
   }
 
   /** 还没有结果时：说清这一块会出现什么、是怎么算的（表单就在旁边，不另放按钮）。 */
