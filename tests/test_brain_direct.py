@@ -117,10 +117,15 @@ def test_full_turn_streams_text_and_round_trips_tools(rig, llm):
 
 
 def test_module_tools_are_offered_too(llm, monkeypatch):
-    """电脑版：各功能模块报的工具（tools.set_extra_tools 接上的）也给模型。"""
-    extra = Tool("analyze_price_action", "价格行为分析", "看一只股票的价格行为", {"type": "object", "properties": {}},
-                 lambda args, ctx: ToolResult({}))
-    monkeypatch.setattr(direct.tools, "_extra_provider", lambda: [extra])
+    """电脑版：各功能模块报的只读工具（tools.set_extra_tools 接上的）也给模型；会改东西、跑代码的不经助手模块把关，
+    这条路上不给（方案 8.10）。"""
+    schema = {"type": "object", "properties": {}}
+    extra = Tool("analyze_price_action", "价格行为分析", "看一只股票的价格行为", schema, lambda args, ctx: ToolResult({}),
+                 effects=("read",))
+    risky = [Tool("run_code", "跑代码", "", schema, lambda args, ctx: ToolResult({}), effects=("code",)),
+             Tool("save_alert", "存警报", "", schema, lambda args, ctx: ToolResult({}), effects=("write",)),
+             Tool("unlabeled", "没标", "", schema, lambda args, ctx: ToolResult({}))]
+    monkeypatch.setattr(direct.tools, "_extra_provider", lambda: [extra, *risky])
     rig = Rig(llm, "openai")
     rig.ask("PLAIN 你好")
     names = [t["function"]["name"] for t in llm.bodies[0]["tools"]]

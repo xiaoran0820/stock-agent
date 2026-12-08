@@ -4,6 +4,8 @@
 1. 工具目录（`server/agent_api/catalog.py`，后端会话做的）：共用的 16 个工具（`tools.TOOLS`）加上各模块报给注册表的，
    副作用标签、撤销钩子（模块工具 dict 里的 undo / redo）都以目录为准。改 / 删某一样东西的模块工具可以在 dict 里另带
    `target`（参数里哪一项是那样东西的 id）和 `object_kind`（那样东西是哪一类），这里从注册表里原样取。
+   跑代码的模块工具（effects 带 code）还可以带 `code_for(args) -> str`：这次要跑的代码全文（参数里没有代码的，
+   比如"跑笔记本的某一格"，由它给出那一格的源码），批准卡片上原样给用户看；不给时取参数里的 code / source。
    目录导入不了时（不该发生），退回只用共用的 16 个，只有 `update_watchlist` 算 write。
 2. 助手模块自己的工具（记忆、知识库、技能、通知……），由各部分用 `add_own` 登记进来。
 名字重复时前面的为准。执行和调用记录在 `service.py`（经目录的 `calls.record_run`）。
@@ -43,6 +45,7 @@ class Entry:
     describe: Callable[[dict], str] | None = None
     saves_result: bool = False              # 顺手存一份结果（回测卡片、选股记录），不算改动用户的数据
     extra: dict = field(default_factory=dict)
+    code_for: Callable[[dict], str] | None = None   # 跑代码的工具：这次要跑的代码全文（批准卡片上给人看）
 
     def obj(self, args: dict) -> str | None:
         """这次调用动的是哪一样东西：`类别:id`。参数里没给 id 时为 None。"""
@@ -124,7 +127,8 @@ class Catalog:
             out.append(Entry(e.name, e.title, e.description, e.input_schema, list(e.effects), e.run,
                              source="legacy" if e.source == "shared" else e.source, undo=e.undo, redo=e.redo,
                              target=str(spec.get("target") or ""), object_kind=str(spec.get("object_kind") or ""),
-                             saves_result=bool(e.saves_result)))
+                             saves_result=bool(e.saves_result),
+                             code_for=spec.get("code_for") if callable(spec.get("code_for")) else None))
         return out
 
     def entries(self) -> list[Entry]:

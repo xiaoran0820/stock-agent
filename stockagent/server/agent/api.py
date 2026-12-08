@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
-from fastapi import HTTPException, Query, Response
+from fastapi import HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...brain import oneshot
 from ...brain.direct import DirectBrain
+from .. import auth
 from ..app import dump, opt_list_field
 from . import inputs as inputs_mod
 from . import policy
@@ -91,6 +92,15 @@ def _fail(exc: Exception) -> HTTPException:
     return HTTPException(getattr(exc, "status", 400), str(exc))
 
 
+REMOTE_APPROVE = ("跑代码的批准只能在这台电脑上点，别的设备上只能拒绝。要让别的设备也能批准，"
+                  "请在这台电脑上打开「运行环境 → 设置 → 允许别的设备使用」。")
+
+
+def origin_of(request: Request) -> str:
+    """发起这一轮的请求是不是这台电脑上的（和运行环境的"只认本机"同一个判断：回环地址，Host 是本机地址）。"""
+    return "local" if auth._is_loopback(request) and auth._local_address(request) else "remote"
+
+
 def register(deps) -> dict:
     service = AgentService(deps.settings, deps.store, deps.chat, deps.profiles, deps.registry)
     deps.app.state.agent = service
@@ -100,6 +110,12 @@ def register(deps) -> dict:
         # 设置页里接了接口时这一轮走直连大脑（brain.SwitchBrain），图片由上面的 hooks 带上；否则不收图
         service.allow_images = lambda: deps.profiles.get() is not None
     deps.chat.on_delete.append(service.forget)
+
+    def remote_code_ok() -> bool:                          # 运行环境的"允许别的设备使用"（别的模块用 app.state.runtime）
+        gate = getattr(getattr(deps.app.state, "runtime", None), "gate", None)
+        return getattr(gate, "allow_remote", False) is True
+
+    service.remote_code_ok = remote_code_ok
     approver = service.external_approval
     if api_mcp is not None:
         api_mcp.set_approver(approver)
@@ -167,7 +183,11 @@ def register(deps) -> dict:
         return {"waiting": service.approvals.waiting(conversation_id)}
 
     @app.post("/api/agent/approvals/{aid}")
-    def agent_approval_decide(aid: str, body: DecisionBody):
+    def agent_approval_decide(aid: str, body: DecisionBody, request: Request):
+        row = service.approvals.get(aid[:40])
+        if (row is not None and "code" in row["risks"] and body.decision != "deny" and origin_of(request) != "local"
+                and not service.remote_code_allowed()):
+            raise HTTPException(403, REMOTE_APPROVE)
         try:
             return service.approvals.decide(aid[:40], body.decision, body.reason)
         except ApprovalError as exc:
@@ -188,25 +208,26 @@ def register(deps) -> dict:
             raise _fail(exc) from None
 
     @app.post("/api/agent/conversations/{cid}/edit")
-    def agent_edit(cid: str, body: EditBody):
-        return service.edit(cid[:40], body.message_id, body.text, body.undo_changes)
+    def agent_edit(cid: str, body: EditBody, request: Request):
+        return service.edit(cid[:40], body.message_id, body.text, body.undo_changes, origin_of(request))
 
     @app.post("/api/agent/conversations/{cid}/fork")
     def agent_fork(cid: str, body: ForkBody):
         return service.fork(cid[:40], body.message_id)
 
     @app.post("/api/agent/conversations/{cid}/plan")
-    def agent_plan(cid: str, body: PlanBody):
-        return service.plan_decision(cid[:40], body.accept, body.instruction)
+    def agent_plan(cid: str, body: PlanBody, request: Request):
+        return service.plan_decision(cid[:40], body.accept, body.instruction, origin_of(request))
 
     # ---------------------------------------------------------- 第 4 项：发消息 ----
     @app.post("/api/agent/conversations/{cid}/send")
-    def agent_send(cid: str, body: SendBody):
+    def agent_send(cid: str, body: SendBody, request: Request):
         """页面发消息：/ 命令就地执行（不开始一轮）；否则带上附件和引用开始一轮。"""
         cid = cid[:40]
         refs = [dump(r) for r in (body.refs or [])]
         try:
-            return inputs_mod.send(service, cid, body.text, body.attachments or [], refs, service.allow_images)
+            return inputs_mod.send(service, cid, body.text, body.attachments or [], refs, service.allow_images,
+                                   origin_of(request))
         except ConvError as exc:
             raise HTTPException(400, str(exc)) from None
         except ChangeError as exc:

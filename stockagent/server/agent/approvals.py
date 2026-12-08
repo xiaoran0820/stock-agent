@@ -137,8 +137,9 @@ class Approvals:
         if row is None:
             raise ApprovalError("没有这张批准卡片", 404)
         if decision == "allow_conversation" and not row["rememberable"]:
+            what = "、".join(n for k, n in (("code", "运行代码"), ("delete", "删除")) if k in row["risks"]) or "这一步"
             raise ApprovalError("外部 AI 的请求只能一次一批" if row["external"]
-                                else "删除每次都要单独批准，不能整段对话都允许")
+                                else f"{what}每次都要单独批准，不能整段对话都允许")
         state = "denied" if decision == "deny" else "allowed"
         changed = self.db.run("UPDATE approvals SET state=?, decision=?, reason=?, decided_at=? "
                               "WHERE id=? AND state='waiting'", (state, decision, str(reason or "")[:500], time.time(), aid))

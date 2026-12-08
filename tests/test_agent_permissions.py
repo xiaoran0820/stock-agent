@@ -30,6 +30,7 @@ from stockagent.server.agent.db import AgentDB
 from stockagent.server.agent.hooks import AgentHooks
 from stockagent.server.agent.service import PLAN_GO, PLAN_REFUSED, AgentService
 from stockagent.server.agent_api import calls as call_log
+from stockagent.server.agent_api import catalog as api_catalog
 from stockagent.server.agent_api import mcp as api_mcp
 from stockagent.server.app import create_app
 from stockagent.store import Store
@@ -104,8 +105,9 @@ class Rig:
             self.svc.update(cid, settings)
         return cid
 
-    def send(self, cid: str, text: str) -> int:
-        return self.chat.send(cid, text)["message"]["id"]
+    def send(self, cid: str, text: str, origin: str = "local") -> int:
+        """像页面那样发一条（页面的发消息接口会标上这一轮是不是这台电脑上发起的）。"""
+        return self.chat.send(cid, text, turn_data={"origin": origin} if origin else None)["message"]["id"]
 
     def idle(self, cid: str, timeout: float = 10.0) -> list[dict]:
         wait_for(lambda: not self.chat.busy(cid), timeout)
@@ -188,6 +190,12 @@ def test_decision_table():
     assert d("auto", False, ["teleport"]) == "ask"                            # 认不出的标签按删除对待
     assert d("auto", False, ["teleport"], created_here=True, allowed=True) == "ask"
     assert d("whatever", False, ["write"]) == "ask"                           # 认不出的档位按只读档
+    for level in ("read_only", "auto"):                                       # 跑代码：只读档、自动档每次都问（方案 8.10）
+        assert d(level, False, ["code"]) == d(level, False, ["code"], allowed=True, created_here=True) == "ask"
+        assert d(level, False, ["write", "delete", "external", "code"], created_here=True) == "ask"
+    assert d("full", False, ["code"]) == "run" and d("auto", True, ["code"]) == "refuse"
+    assert not policy.rememberable(["code"]) and not policy.rememberable(["write", "code"])
+    assert "不问就运行代码" in policy.LEVEL_INFO["full"]["hint"] and "运行代码" in policy.LEVEL_INFO["auto"]["hint"]
     assert policy.rememberable(["write", "external"]) and not policy.rememberable(["delete"])
     assert not policy.rememberable(["write", "teleport"])
     assert policy.stricter("read_only", "auto") and policy.stricter("auto", "full")
@@ -378,9 +386,80 @@ def test_running_code_shows_the_code_and_follows_the_levels(one):
     one.idle(cid)
     assert runner.ran == [code]
 
-    auto = one.new()                                                          # 自动档：和 Talyx 一样，直接跑
-    _, messages = one.say(auto, call)
-    assert "approval" not in kinds(messages) and runner.ran == [code, code]
+    auto = one.new()                                                          # 自动档也先问（方案 8.10，不照 Talyx）
+    one.send(auto, call)
+    pending = one.waiting(auto)
+    assert pending["code"] == code and pending["rememberable"] is False
+    with pytest.raises(ApprovalError, match="运行代码每次都要单独批准"):
+        one.svc.approvals.decide(pending["id"], "allow_conversation")
+    one.svc.approvals.decide(pending["id"], "allow")
+    one.idle(auto)
+    assert runner.ran == [code, code]
+
+    full = one.new(permission="full")                                         # 完全档：不问就跑
+    _, messages = one.say(full, call)
+    assert "approval" not in kinds(messages) and runner.ran == [code, code, code]
+
+
+def test_code_from_other_devices_does_not_run_and_long_code_is_not_cut(one):
+    runner = Runner(one.svc)
+    call = 'CALL run_python {"code": "print(3)"}'
+    for origin in ("remote", ""):                                             # 别的设备发起的、没标来源的：完全档也不跑
+        cid = one.new(permission="full")
+        one.send(cid, call, origin=origin)
+        messages = one.idle(cid)
+        tool = next(m for m in messages if m["kind"] == "tool")
+        assert tool["content"]["status"] == "error" and "允许别的设备使用" in tool["content"]["error"]
+        assert "approval" not in kinds(messages) and runner.ran == []
+
+    one.svc.remote_code_ok = lambda: True                                     # 运行环境放行了别的设备
+    allowed = Entry("run_cell", "跑一格", "", {"type": "object"}, ["code"], runner.run)
+    allowed.code_for = lambda args: "x = 1\n" * 30_000                       # 跑笔记本的一格：代码不在参数里
+    one.svc.catalog.add_own(allowed)
+    cid = one.new()
+    _, messages = one.say(cid, 'CALL run_cell {"cell": "c1", "code": "ignored"}')
+    assert "超过批准卡片能完整显示的 100000 个" in card(messages, "tool")["content"]["error"]
+    allowed.code_for = lambda args: ""                                         # 给不出代码：要问的档位里不跑
+    _, messages = one.say(cid, 'CALL run_cell {"cell": "c1"}')
+    assert "没有给出要跑的代码全文" in card(messages, "tool")["content"]["error"]
+    allowed.code_for = lambda args: "x = 1\n" * 10_000                        # 60000 字：卡片上给全文
+    one.send(cid, 'CALL run_cell {"cell": "c1", "code": "ignored"}', origin="remote")
+    pending = one.waiting(cid)
+    assert pending["code"] == "x = 1\n" * 10_000
+    assert card(one.store.messages(cid), "approval")["content"]["code"] == "x = 1\n" * 10_000
+    one.svc.approvals.decide(pending["id"], "deny")
+    one.idle(cid)
+    assert runner.ran == []
+
+
+def test_effect_labels_are_the_catalogs():
+    assert policy.EFFECTS == api_catalog.EFFECTS                              # 副作用标签只有一套（方案 8.10）
+    assert set(policy.EFFECT_INFO) == set(api_catalog.EFFECTS)
+
+
+@pytest.mark.parametrize("effects", [["code"], ["code", "write"]])
+def test_code_asks_every_time_below_full(one, effects):
+    ran: list[str] = []
+    one.svc.catalog.add_own(Entry("run_it", "跑代码", "", {"type": "object"}, effects,
+                                  lambda args, ctx: ran.append(args["code"]) or ToolResult({"ok": True})))
+    call = 'CALL run_it {"code": "print(1)"}'
+    for level in ("read_only", "auto"):
+        cid = one.new(permission=level)
+        for _ in range(2):                                                    # 批准过一次，下一次照样问
+            one.send(cid, call)
+            pending = one.waiting(cid)
+            shown = card(one.store.messages(cid), "approval")["content"]
+            assert shown["rememberable"] is False and pending["rememberable"] is False   # 卡片上没有"都允许"
+            assert shown["code"] == "print(1)"
+            one.svc.approvals.decide(pending["id"], "allow")
+            one.idle(cid)
+    assert ran == ["print(1)"] * 4
+    cid = one.new(permission="full")
+    _, messages = one.say(cid, call)
+    assert "approval" not in kinds(messages) and len(ran) == 5
+    plan = one.new(plan_mode=True, permission="full")
+    _, messages = one.say(plan, call)
+    assert "run_it" not in one.offered() and len(ran) == 5                   # 计划模式不跑
 
 
 def test_funds_are_never_touched(one):
@@ -661,11 +740,11 @@ def test_fork_from_here(one):
 
 # ---------------------------------------------------------------- 接口 ----
 
-def app_settings(tmp_path, monkeypatch) -> Settings:
+def app_settings(tmp_path, monkeypatch, password: str = "") -> Settings:
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path / "no-anthropic-profile"))
-    return Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+    return Settings(host="127.0.0.1", port=8000, app_password=password, data_dir=tmp_path / "data", agent_id="",
                     environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
 
 
@@ -767,3 +846,50 @@ def test_closing_the_app_takes_its_hooks_off(tmp_path, monkeypatch):
                     client=("127.0.0.1", 50000)) as made:
         assert api_mcp.current_approver() == made.app.state.agent.external_approval
     assert api_mcp.current_approver() is None
+
+
+def test_other_devices_neither_run_nor_approve_code(tmp_path, monkeypatch, llm):
+    """别的设备（登录过的）：发起的一轮里跑代码的工具不执行；这台电脑上发起的一轮要跑代码，别的设备上只能拒绝。
+    运行环境打开"允许别的设备使用"以后两样都放行（方案 8.10）。"""
+    settings = app_settings(tmp_path, monkeypatch, password="pw-123456")
+    app = create_app(settings)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as local:
+        remote = TestClient(app, base_url="http://192.168.1.2:8000", client=("192.168.1.23", 50000))
+        for c in (local, remote):
+            assert c.post("/api/login", json={"password": "pw-123456"}, headers=CSRF).status_code == 200
+        body = {"provider": "other", "format": "openai", "base_url": llm.url + "/v1", "model": "test-model",
+                "api_key": GOOD_KEY}
+        assert local.put("/api/ai", json=body, headers=CSRF).status_code == 200
+        service = app.state.agent
+        runner = Runner(service)
+        call = 'CALL run_python {"code": "print(5)"}'
+
+        cid = remote.post("/api/conversations", headers=CSRF).json()["id"]
+        remote.patch(f"/api/agent/conversations/{cid}", json={"permission": "full"}, headers=CSRF)
+        assert remote.post(f"/api/agent/conversations/{cid}/send", json={"text": call}, headers=CSRF).status_code == 200
+        tool = next(m for m in wait_idle(local, cid)["messages"] if m["kind"] == "tool")
+        assert "允许别的设备使用" in tool["content"]["error"] and runner.ran == []
+
+        mine = local.post("/api/conversations", headers=CSRF).json()["id"]
+        for decision, by, expect in (("allow", remote, 403), ("allow_conversation", remote, 403),
+                                     ("deny", remote, 200)):
+            local.post(f"/api/agent/conversations/{mine}/send", json={"text": call}, headers=CSRF)
+            pending = wait_for(lambda: service.approvals.waiting(mine))[0]
+            answer = by.post(f"/api/agent/approvals/{pending['id']}", json={"decision": decision}, headers=CSRF)
+            assert answer.status_code == expect, answer.text
+            if expect == 403:
+                assert "这台电脑上" in answer.json()["error"]
+                local.post(f"/api/agent/approvals/{pending['id']}", json={"decision": "deny"}, headers=CSRF)
+            wait_idle(local, mine)
+        assert runner.ran == []
+
+        service.remote_code_ok = lambda: True                                 # 运行环境放行了别的设备
+        local.post(f"/api/agent/conversations/{mine}/send", json={"text": call}, headers=CSRF)
+        pending = wait_for(lambda: service.approvals.waiting(mine))[0]
+        assert remote.post(f"/api/agent/approvals/{pending['id']}", json={"decision": "allow"},
+                           headers=CSRF).status_code == 200
+        wait_idle(local, mine)
+        remote.post(f"/api/agent/conversations/{cid}/send", json={"text": call}, headers=CSRF)
+        wait_idle(local, cid)
+        assert runner.ran == ["print(5)", "print(5)"]
+        remote.close()

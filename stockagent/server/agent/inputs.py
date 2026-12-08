@@ -479,13 +479,16 @@ def run_command(service: Any, cid: str, name: str, arg: str) -> dict:
 
 
 def send(service: Any, cid: str, text: str, attachment_ids: list | None = None, refs: list | None = None,
-         allow_images: Callable[[], bool] = lambda: False) -> dict:
-    """页面发消息：/ 命令就地执行；否则整理附件和引用后交给 ChatService.send 开始一轮。"""
+         allow_images: Callable[[], bool] = lambda: False, origin: str = "") -> dict:
+    """页面发消息：/ 命令就地执行；否则整理附件和引用后交给 ChatService.send 开始一轮。
+    origin：这一轮是谁发起的（local / remote，见 service.turn_origin），跑代码的工具据此决定能不能用。"""
     command = parse_command(text) if not attachment_ids and not refs else None
     if command is not None:
         service._conversation(cid)
         return run_command(service, cid, *command)
     shown, extra, model_text, turn_data, ids = service.inputs.prepare(cid, text, attachment_ids, refs, allow_images())
+    if origin:
+        turn_data = {**(turn_data or {}), "origin": origin}
     sent = service.chat.send(cid, shown, extra=extra, model_text=model_text, turn_data=turn_data)
     service.inputs.mark_sent(ids)
     return {"command": None, "sent": sent}

@@ -46,26 +46,24 @@ if oneshot.available(deps.settings, deps.profiles):          # 页面上"AI 模�
 `chat.py` 加了 `_Sink.card` / `update_card`（卡片和别的消息一样落库、推给正在看的设备）、这一轮的 `turn_id`
 （用户那条消息的 id，交给大脑的 conversation dict 里带着）、`on_delete`、`busy`。都是新加的，原有函数的对外行为没变。
 
-- **权限档**（每段对话一个；新对话取全局默认，出厂是"自动"，和以前一样改自选股不用先问）：判定顺序见第 3 节，
-  和 Talyx 的 `decision()` 一样：只读档在改动、删除、运行代码、向外发送之前都问；自动档只有删除要问（这段对话自己建的
-  除外），**运行代码、向外发送都直接做**；完全档什么都不问。多出来的一条：带 `funds`（动用资金）的哪一档都不做、
-  也不给模型看（这个项目没有任何交易能力，目录里只留着这个标签的定义）。
+- **权限档**（每段对话一个；新对话取全局默认，出厂是"自动"，和以前一样改自选股不用先问）：判定顺序在 `policy.py` 开头，
+  参考 Talyx 的 `decision()`：只读档在改动、删除、运行代码、向外发送之前都问；自动档删除要问（这段对话自己建的除外）、
+  **运行代码每次都问**（这一条不照 Talyx，见 2.1），向外发送直接做；完全档什么都不问，包括不问就跑代码。
+  多出来的一条：带 `funds`（动用资金）的哪一档都不做、也不给模型看（这个项目没有任何交易能力，目录里只留着这个标签的定义）。
 - **工具和标签**：取工具目录（`server/agent_api/catalog.py` 的 `entries(registry)`：共用的 16 个 + 各模块报的，
   标签由目录清洗过，没写的按 write、认不出的加一个 delete），再加上助手自己的工具。执行经目录的
   `calls.record_run(origin="assistant", …)`，每次调用记一条调用记录；没执行的（计划模式、拒绝、超时、被停止、动用资金）
   也记一条，摘要写明原因。
-- **跑代码**：运行环境（tx-runtime）的 `runtime_run_python` 等工具在目录里，助手按标签判定。要问的时候批准卡片上原样
-  给出要跑的代码（参数里的 `code` / `source`，最多 2 万字），并写明"这段代码会以你的用户身份和权限在这台电脑上运行，
-  没有沙箱"（`service.CODE_NOTE`，`GET /api/agent/meta` 的 `code_note` 给页面用）。运行环境没打开时工具自己回原因。
+- **跑代码**：见 2.1。
 - **外部 AI（MCP）的请求**：模块启动时把 `AgentService.external_approval` 装到 `mcp.set_approver` 上（关应用时撤掉）。
   外部 AI 要调会改东西的工具时，在 `approvals` 里记一张 conversation_id 为 `external` 的卡片，等用户在页面上点
   （10 分钟没人点算过期）；只能批准或拒绝这一次，没有"都允许"；带 `funds` 的直接拒绝。
 - **批准卡片**：kind 为 `approval` 的消息，内容有 approval_id、tool_id（对应哪一条工具消息）、tool、title、risks、
-  risk_text、args（参数预览，最多 600 字）、state（waiting / allowed / denied / expired / interrupted）、decision、
-  rememberable、timeout。按钮 → `POST /api/agent/approvals/{id}`，decision 是 allow / deny / allow_conversation。
+  risk_text、args（参数预览，最多 600 字）、跑代码的另有 code（要跑的代码全文，不截断）和 code_note、
+  state（waiting / allowed / denied / expired / interrupted）、decision、rememberable、timeout。按钮 → `POST /api/agent/approvals/{id}`，decision 是 allow / deny / allow_conversation。
   等的时候那一轮的线程停着；10 分钟没人点算过期（Bot 在后台跑时 30 分钟）；点停止算被打断；服务重启时还在等的记成过期。
   等批准花的时间不算进一轮 600 秒的时限。结果（批准后执行的 / 用户拒绝 / 超时 / 被停止，没有执行）写进工具结果交给模型。
-- **这次对话都允许**：按 (对话, 工具, 风险集合) 记；删除和认不出的标签不能记（接口回 400）；权限调严时作废；
+- **这次对话都允许**：按 (对话, 工具, 风险集合) 记；删除、跑代码和认不出的标签不能记（接口回 400）；权限调严时作废；
   `DELETE /api/agent/conversations/{cid}/allowances/{id}` 收回。
 - **删除**：自动档里删除要问，这段对话自己建的（建它的那条改动还在、没被撤销）除外。"是不是自己建的"靠工具带的
   `target`（参数里哪一项是那样东西的 id）和 `object_kind`（和建它的工具在 `_change.objects` 里写的前缀一致）。
@@ -107,7 +105,43 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
 没做 / 没验证的：
 - 页面还没做（等界面会话交接 `web/js/views/chat.js`），还没在浏览器里走过。
 - Managed Agents 那条路（`brain/managed.py`）不经过这些钩子：只有"接入自己的 API"时才有权限档、批准、计划、撤销。
+  **结论（12-09，leader 让确认的）：这次不把 Managed 接到 `run_tool` 上。** 它在 `managed.py` 里直接调
+  `tools.execute`，能调到的只有 `tools.find_tool` 找得到的：共用的 16 个（只有 `update_watchlist` 会改东西，一直是不问就改，
+  没变）和各模块只读的工具（terminal-server 把这条路收成只给 `["read"]` 的）；它的工具定义是 `setup export` 导出的那 16 个。
+  所以这条路上没有跑代码、删除、往外发的工具，不需要批准。以后要给 Managed 用改动类的工具，就得接上 `run_tool`：
+  在 `agent.custom_tool_use` 那里按对话的权限档判定、等批准时那个会话的事件流停着——Managed Agents 等一个 custom tool
+  结果能等多久没查过文档，要先查再接。
 - 只对本地模拟的模型服务验证过，没连过真实的模型服务。
+
+### 2.1 跑代码怎么把关（方案 8.10，12-09 照 leader 定的改）
+
+- **哪一档问**：带 `code` 的工具在只读档、自动档**每次都问**，不能"这次对话都允许"（`policy.ASKED_EVERY_TIME` 有 code），
+  "这段对话自己建的"那条例外不适用；完全档不问就跑（档位说明里写着"包括不问就运行代码"）；计划模式不给、硬调也拒。
+  头一版照 Talyx 写的是自动档直接跑、能"都允许"，12-09 改掉：助手会读快讯、网页、文件，默认档里不问就跑，
+  等于外来的一段文字就能以用户的身份在这台电脑上跑任意代码。
+- **卡片上给全文**：要跑的代码原样放在卡片的 `code` 里，不截断，并写明没有沙箱（`service.CODE_NOTE`，
+  `GET /api/agent/meta` 的 `code_note`）。代码从哪来：模块工具可以在注册表的工具 dict 里带 `code_for(args) -> str`
+  （参数里没有代码的工具要靠它，比如"跑笔记本的某一格"），没带就取参数里的 `code` / `source`。要问的档位里，
+  代码超过 10 万字的不问也不跑（`CODE_TOO_LONG`，请模型拆小）；工具给不出代码的也不问不跑（`CODE_NOT_SHOWN`）——
+  用户不能批准自己看不到的代码。外部 AI（MCP）的请求同样处理。
+- **谁发起的这一轮**：助手页面的三个接口（发消息 `…/send`、从这里改 `…/edit`、计划的同意 / 修改 `…/plan`）按请求标上
+  `local` / `remote`（和运行环境的"只认本机"同一个判断：回环地址、Host 是本机地址，`api.origin_of`），放在这一轮的
+  `turn_data.origin` 里。**不是 local 的一轮（别的设备，或者没标来源的：旧的 `/api/conversations/{cid}/messages`、
+  直接调 `ChatService.send`）里，带 `code` 的工具哪一档都不执行、也不问**（`REMOTE_CODE`），除非运行环境开了
+  "允许别的设备使用"（`app.state.runtime.gate.allow_remote`，`api.register` 里接到 `service.remote_code_ok`）。
+  **批准跑代码的卡片也只能在这台电脑上点**，别的设备上只能拒绝（`POST /api/agent/approvals/{id}` 回 403，`REMOTE_APPROVE`），
+  同样是开了"允许别的设备使用"才放开。现在的聊天页还走旧接口，所以在页面交接、改用 `…/send` 之前，从聊天页发起的对话里
+  跑代码的工具不执行——宁可不跑。
+- **Bot 和定时任务**（第 6 项照这个做）：Bot 只往外发通知，不收消息，所以没有"从 Bot 那头批准"这回事；定时任务、事件触发
+  在本机跑，那一轮标 `local`、`background`，跑代码照样要问，没人批准就等到 30 分钟超时、不执行。
+- **向外发送的工具只发往用户自己配好的去处**：12-09 核对，目录里带 `external` 的只有运行环境的两个跑代码的工具
+  （`runtime_run_python`、`runtime_notebook_run`，标 external 是因为代码什么都可能做，按上面跑代码的规矩把关）；
+  没有哪个工具让模型给地址往外发东西。第 9 项的发通知工具只收渠道的编号（用户在设置里配好的），不收地址和密钥。
+- 测试：`tests/test_agent_permissions.py` 的判定表、`test_code_asks_every_time_below_full`（`["code"]`、`["code","write"]`
+  两种，在只读档、自动档都问、卡片上没有"都允许"、批准过一次下一次照样问；完全档不问；计划模式不给）、
+  `test_running_code_shows_the_code_and_follows_the_levels`、`test_code_from_other_devices_does_not_run_and_long_code_is_not_cut`、
+  `test_other_devices_neither_run_nor_approve_code`（设了访问口令、用两个客户端分别当本机和局域网里的设备走 HTTP），
+  `test_effect_labels_are_the_catalogs`（副作用标签和工具目录的 `EFFECTS` 一样）。
 
 ## 3. 第 4 项：附件、@ 引用、/ 命令（后端；页面等 `chat.js` 交接后做）
 
@@ -202,9 +236,11 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
      没带的，助手在卡片上标"这一步做不到撤销"。`update_watchlist` 助手自己会处理（执行前后比对自选股）。
   权限判定、批准卡片、计划模式都在助手这边做，目录只需要如实给出副作用标签。
   12-08 晚后端会话提交了（63f67ce）：助手现在用目录的 `entries(registry)` 和 `calls.record_run`，见第 2 节。
-- tx-runtime：`runtime_run_python`、`runtime_notebook_run` 现在标的是 `write`、`delete`、`external`，不是 leader 说的 `code`。
-  按现在的标签，自动档里跑代码**每次都问**（带 delete），也不能"这次对话都允许"；标成 `code` 就和 Talyx 一样自动档直接跑。
-  助手这边按标签判定，两种都能用；标哪个由 tx-runtime / leader 定。
+- （已定）tx-runtime 的跑代码工具标哪个：leader 12-09 定了，加标 `code`，助手这边在只读档、自动档都每次问（见 2.1）。
+  12-09 核对，`runtime_run_python`、`runtime_notebook_run` 现在是 `write`、`delete`、`code`、`external`。
+- tx-runtime（12-09 发了）：`runtime_notebook_run` 的参数里没有代码（只有笔记本和格子的编号），批准卡片给不出全文，
+  按 2.1 在只读档、自动档里**不问也不跑**。请在它的工具 dict 里加 `code_for(args) -> str`，返回那一格保存下来的源码；
+  以后别的跑代码的工具（装包、装模块、Python 指标 / 策略 / 因子）参数里没有 `code` 的，也照这样给。
 - 后端会话：`Store` 加一个公开的 `delete_messages_from(cid, message_id) -> int`（删掉一段对话里从某条消息起的全部消息），
   "从这里改"要用；加了以后 `service.delete_messages_from` 自动改用它。
 - `tests/test_server.py::test_signals_for_one_stock_and_the_watchlist` 断言 `features == ["screen", "signals"]`，

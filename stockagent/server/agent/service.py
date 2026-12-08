@@ -44,17 +44,47 @@ PLAN_RULES = """
 
 
 CODE_NOTE = "这段代码会以你的用户身份和权限在这台电脑上运行，没有沙箱：它能做的事和你自己在终端里运行一样多。"
-MAX_CODE_CHARS = 20_000
+MAX_CODE_CHARS = 100_000        # 批准卡片要给人看全文（方案 8.10），更长的不问也不跑，请模型拆小
+CODE_TOO_LONG = "要跑的代码有 {n} 个字符，超过批准卡片能完整显示的 {limit} 个，没有运行。请拆成小段再跑。"
+CODE_NOT_SHOWN = ("这个工具没有给出要跑的代码全文，批准卡片没法给用户看，所以没有运行（要先问用户的档位里，"
+                  "跑代码必须让用户看到全文）。")
+REMOTE_CODE = ("这一轮不是在这台电脑上发起的（别的设备，或者不经助手页面），跑代码的工具不执行，也不在这里问。"
+               "要让别的设备也能用，请在这台电脑上打开「运行环境 → 设置 → 允许别的设备使用」。")
+ORIGINS = ("local", "remote")   # 这一轮是谁发起的：本机的页面 / 本机的定时任务算 local；别的设备算 remote
 
 
 def code_of(args: Any) -> str:
-    """要跑的代码（批准卡片上原样给人看）：工具参数里的 code 或 source。"""
+    """要跑的代码（批准卡片上原样给人看，不截断）：工具参数里的 code 或 source。"""
     if not isinstance(args, dict):
         return ""
     for key in ("code", "source"):
         if isinstance(args.get(key), str) and args[key].strip():
-            return args[key][:MAX_CODE_CHARS]
+            return args[key]
     return ""
+
+
+def code_for(entry: Entry, args: Any) -> str:
+    """这次要跑的代码全文：工具自己给的（code_for，比如笔记本的一格）优先，否则取参数里的。"""
+    if entry.code_for is not None:
+        try:
+            text = entry.code_for(args if isinstance(args, dict) else {})
+        except Exception:                                      # noqa: BLE001 —— 取不出来就照参数里的给
+            log.exception("工具 %s 的 code_for 出错", entry.name)
+        else:
+            if isinstance(text, str) and text.strip():
+                return text
+    return code_of(args)
+
+
+def with_origin(turn_data: dict | None, origin: str) -> dict | None:
+    """给这一轮的 turn_data 标上是谁发起的（见 turn_origin）。"""
+    return {**(turn_data or {}), "origin": origin} if origin in ORIGINS else turn_data
+
+
+def turn_origin(conversation: dict) -> str:
+    """这一轮是谁发起的。没标的（旧的对话接口、测试里直接调 ChatService）按别的设备算：宁可不跑。"""
+    origin = (conversation.get("turn_data") or {}).get("origin")
+    return origin if origin in ORIGINS else "remote"
 
 
 def _preview(args: Any, limit: int = 600) -> str:
@@ -79,9 +109,18 @@ class AgentService:
         self.usage = Usage(self.db)
         self.catalog.add_own(self.inputs.tool())
         self.allow_images = lambda: False      # 这一轮会不会走直连接口（能带图），api.register 里换成真的判断
+        # 运行环境开没开"允许别的设备使用"（app.state.runtime.gate.allow_remote）；api.register 里接上，没接按没开
+        self.remote_code_ok: Any = lambda: False
         self.changes.register("watchlist", *watchlist_handlers(store))
         self.changes.use_module_hooks(self._module_hooks)
         self.prompt_parts: list = []          # 其余各部分（个性化、记忆、技能……）往系统提示词里加的段落：fn(info) -> str
+
+    def remote_code_allowed(self) -> bool:
+        """不在这台电脑上发起的一轮能不能跑代码、能不能在别的设备上批准跑代码（方案 8.10）。查不出来按不能。"""
+        try:
+            return self.remote_code_ok() is True
+        except Exception:                                      # noqa: BLE001
+            return False
 
     def close(self) -> None:
         self.db.close()
@@ -113,6 +152,14 @@ class AgentService:
         if verdict == "refuse":
             text = policy.FUNDS_REFUSED if "funds" in risk else PLAN_REFUSED
             return self._not_run(entry, args, ToolResult({"error": text}, is_error=True))
+        if "code" in risk:                                     # 跑代码的两道门槛（方案 8.10）
+            if turn_origin(conv) != "local" and not self.remote_code_allowed():
+                return self._not_run(entry, args, ToolResult({"error": REMOTE_CODE}, is_error=True))
+            code = code_for(entry, args)
+            shown = "" if verdict != "ask" else (CODE_TOO_LONG.format(n=len(code), limit=MAX_CODE_CHARS)
+                                                 if len(code) > MAX_CODE_CHARS else "" if code.strip() else CODE_NOT_SHOWN)
+            if shown:                                          # 要问用户，就得让用户看到全文
+                return self._not_run(entry, args, ToolResult({"error": shown}, is_error=True))
         approved = False
         if verdict == "ask":
             state = self.ask(info, tool_id, entry, args, risk)
@@ -152,13 +199,13 @@ class AgentService:
         conv = info.conversation
         cid, turn_id = str(conv["id"]), str(conv.get("turn_id") or "")
         title = entry.title_for(args)
-        record = self.approvals.request(cid, turn_id, entry.name, title, args, risk, code_of(args))
+        code = code_for(entry, args) if "code" in risk else code_of(args)
+        record = self.approvals.request(cid, turn_id, entry.name, title, args, risk, code)
         timeout = BACKGROUND_WAIT_SECONDS if conv.get("background") else WAIT_SECONDS
         card = {"approval_id": record["id"], "tool_id": tool_id, "tool": entry.name, "title": title, "risks": risk,
                 "risk_text": policy.describe_risks(risk), "args": _preview(args), "state": "waiting",
                 "rememberable": record["rememberable"], "timeout": timeout}
-        code = code_of(args)
-        if code:                                               # 要跑的代码原样给人看，并写明没有沙箱
+        if code:                                               # 要跑的代码原样给人看（全文），并写明没有沙箱
             card["code"], card["code_note"] = code, CODE_NOTE
         message = self._card(info.sink, "approval", card)
         if message is not None:
@@ -219,8 +266,13 @@ class AgentService:
             return {"allowed": False, "reason": policy.FUNDS_REFUSED}
         args = request.get("args") if isinstance(request.get("args"), dict) else {}
         client = " ".join(str(request.get("client") or "").split())[:60] or "外部 AI"
+        entry = self.catalog.get(tool)
+        code = code_for(entry, args) if entry is not None else code_of(args)
+        if "code" in risk and (len(code) > MAX_CODE_CHARS or not code.strip()):
+            return {"allowed": False, "reason": CODE_TOO_LONG.format(n=len(code), limit=MAX_CODE_CHARS)
+                    if code.strip() else CODE_NOT_SHOWN}
         record = self.approvals.request(EXTERNAL, "", tool, f"{client}：{request.get('title') or tool}"[:200], args,
-                                        risk, code_of(args))
+                                        risk, code)
         state = self.approvals.wait(record["id"], None, WAIT_SECONDS)
         return {"allowed": state == "allowed", "reason": STATE_TEXT.get(state, "没有批准")}
 
@@ -309,7 +361,7 @@ class AgentService:
         carry = str(state.get("carry") or "")
         self.store.set_brain_state(cid, {**state, "carry": (carry + "\n" if carry else "") + text})
 
-    def edit(self, cid: str, message_id: int, text: str, undo_changes: bool = True) -> dict:
+    def edit(self, cid: str, message_id: int, text: str, undo_changes: bool = True, origin: str = "") -> dict:
         """从这里改：把那条用户消息换成新的文字重新问。它和它后面的消息都去掉；undo_changes 时先撤掉那些轮的改动。"""
         self._conversation(cid)
         self._idle(cid)
@@ -325,7 +377,7 @@ class AgentService:
         report = self.changes.undo_after(cid, turns) if undo_changes else None
         delete_messages_from(self.store, cid, target["id"])
         self.store.set_brain_state(cid, {})                    # 原始历史对不上了：下一轮按页面上留下的记录重建
-        sent = self.chat.send(cid, shown, extra=extra, model_text=model_text, turn_data=turn_data)
+        sent = self.chat.send(cid, shown, extra=extra, model_text=model_text, turn_data=with_origin(turn_data, origin))
         return {"undo": report, "sent": sent}
 
     def fork(self, cid: str, message_id: int) -> dict:
@@ -342,7 +394,7 @@ class AgentService:
         self.convs.copy(cid, new["id"])
         return {k: new[k] for k in ("id", "title", "created_at", "updated_at")}
 
-    def plan_decision(self, cid: str, accept: bool, instruction: str = "") -> dict:
+    def plan_decision(self, cid: str, accept: bool, instruction: str = "", origin: str = "") -> dict:
         self._conversation(cid)
         self._idle(cid)
         card = next((m for m in reversed(self.store.messages(cid))
@@ -353,10 +405,10 @@ class AgentService:
         if accept:
             self.store.update_message(card["id"], {**card["content"], "state": "accepted"})
             self.convs.update(cid, {"plan_mode": False})
-            return {"state": "accepted", "sent": self.chat.send(cid, PLAN_GO)}
+            return {"state": "accepted", "sent": self.chat.send(cid, PLAN_GO, turn_data=with_origin(None, origin))}
         if instruction:
             self.store.update_message(card["id"], {**card["content"], "state": "revised"})
-            return {"state": "revised", "sent": self.chat.send(cid, instruction)}
+            return {"state": "revised", "sent": self.chat.send(cid, instruction, turn_data=with_origin(None, origin))}
         self.store.update_message(card["id"], {**card["content"], "state": "dismissed"})
         return {"state": "dismissed", "sent": None}
 
