@@ -35,6 +35,21 @@
 
 `/api/status` 的 `features` 报 `"research"`。`register` 还登记了每天一次的成果库自动更新（只在真正启动服务时跑，只更新打开了自动更新的项）。
 
+**给助手的工具**（`tools.py`，方案 8.10 的标签；`register` 报给注册表）：
+
+| 工具 | 标签 | 做什么 |
+|---|---|---|
+| `research_pools`、`research_runs`、`research_run`、`research_library` | `read` | 股票池（含留出期从哪天起）、运行记录、一次运行的精简版、成果库 |
+| `research_factor`、`research_model`、`research_backtest` | `read`，另记 `saves_result` | 按公式 / 模型算的因子评估、模型评估、组合回测：走和页面一样的后台任务，做完记成一次运行，tries 照样数；最多等 90 秒，没算完先回"还在算"和编号 |
+| `research_code` | `code`、`write`、`delete`、`external` | 跑 Python 代码写的因子或策略（和运行环境的「跑一段 Python」同样的标签）：助手每次都先问，批准卡片上是参数里的代码全文 |
+
+给模型的回答是精简版（关键的数、逐年、成本、危机时段、说明前 10 条、提醒），不超过工具回答的字数上限（2 万字符）。
+公式的工具不收代码、不收深度学习模板。**不给助手的**：留出期验证（每看一次都记下来，该用户自己决定）、下载数据、存进 / 删掉
+成果库、删运行记录、设留出期、导出到 Colab。**没做到的**：外部 AI（MCP）调只读的那三个算的工具时，运行照样记下——模块工具的
+`handler(args)` 拿不到是谁在调（共用工具靠 `ReadOnlyStore` 不存），要做到"外部调用不存"得改 `tools.module_tool` 把调用方传进来，
+那不是这个模块的文件。测试：`tests/test_research_tools.py`；真实应用里"没有把关的路只有只读的"、工具目录逐字检查在
+`tests/test_agent_api.py`（新工具自动在里面）。
+
 ## 2. 口径
 
 ### 2.1 数据仓（`warehouse.py`）

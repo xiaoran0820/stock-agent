@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from ..app import opt_list_field
 from . import pycode, qapi
 from .colab_jobs import ColabJobs
+from .tools import make_tools
 from .common import ResearchError
 from .library import AUTO_EVERY
 from .service import Research
@@ -348,4 +349,4 @@ def register(deps):
     def job_cancel(job_id: str):
         return {"cancelled": research.jobs.cancel(job_id[:20])}
 
-    return {"features": ["research"], "close": research.close}
+    return {"features": ["research"], "tools": make_tools(research), "close": research.close}
