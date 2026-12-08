@@ -11,10 +11,12 @@ from . import factor as factor_mod
 from . import formula as formula_mod
 from . import model as model_mod
 from . import specs
+from . import strategy as strategy_mod
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, parse_day
 from .db import ResearchDB
 from .holdout import Holdouts, cut_before
 from .jobs import Job, JobRunner
+from .tries import Tries
 from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
 
 
@@ -37,6 +39,7 @@ class Research:
             kw["retry_waits"] = retry_waits
         self.warehouse = Warehouse(self.root, self.db, **kw)
         self.holdouts = Holdouts(self.db)
+        self.tries = Tries(self.db)
         self.jobs = JobRunner(lanes)
 
     def close(self) -> None:
@@ -151,6 +154,35 @@ class Research:
                                lambda job: self.run_allocation(job, spec), params={"pool": spec["pool"]})
         return {"job": job.public()}
 
+    # ---- 组合回测 ----
+    def run_backtest(self, job: Job | None, spec: dict) -> dict:
+        panel, notes = self.sample(spec["pool"], spec["end"])
+        score, first, fit = self.signal_scores(spec["signal"], panel, job)
+        out = strategy_mod.run(panel, score, first, spec, fit, job)
+        out["notes"] = notes + out["notes"]
+        skey = specs.strategy_key(spec)
+        self.tries.record(skey, specs.spec_key(spec), out["summary"]["strategy"]["sharpe"])
+        out["tries"] = self.tries.count(skey)
+        out["holdout"] = self.holdouts.counts(spec["pool"], specs.spec_key(spec))
+        out["spec"] = spec
+        return out
+
+    def start_backtest(self, body: dict) -> dict:
+        spec = specs.backtest_spec(body or {})
+        self.warehouse.panel(spec["pool"])
+        sig = spec["signal"]
+        what = sig["formula"] if sig["kind"] == "factor" else f"{len(sig['features'])} 个特征的模型"
+        job = self.jobs.submit("backtest", f"组合回测：{what[:40]}，持有 {spec['hold']} 只",
+                               lambda job: self.run_backtest(job, spec), params={"pool": spec["pool"]})
+        return {"job": job.public()}
+
+    def export_job(self, job_id: str, part: str) -> tuple[str, str]:
+        """把一个做完的任务结果里的一部分导出成 CSV：(文本, 文件名)。"""
+        job = self.jobs.get(job_id)
+        if job is None or job.state != "done" or not isinstance(job.result, dict):
+            raise ResearchError("这个任务没有做完，或者服务重启过（结果不再保留）")
+        return export_part(job.result, part), f"{job.kind}-{job.id}-{part}.csv"
+
     # ---- 说明 ----
     def meta(self) -> dict:
         return {
@@ -162,6 +194,57 @@ class Research:
             "factor_checks": factor_mod.FACTOR_CHECKS,
             "models": model_mod.KIND_NAMES,
             "allocation_methods": allocation_mod.METHODS,
+            "benchmarks": strategy_mod.BENCH_NAMES,
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }
+
+
+EXPORT_PARTS = ("equity", "orders", "trades", "instruments", "monthly", "ic", "groups")
+
+
+def _table(cols: dict) -> str:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    keys = list(cols)
+    w.writerow(keys)
+    for row in zip(*(cols[k] for k in keys)):
+        w.writerow(["" if v is None else v for v in row])
+    return buf.getvalue()
+
+
+def export_part(result: dict, part: str) -> str:
+    """结果 → CSV。回测有 equity / orders / trades / instruments / monthly，因子和模型有 ic / groups。"""
+    if part not in EXPORT_PARTS:
+        raise ResearchError("能导出的部分：" + " / ".join(EXPORT_PARTS))
+    if part == "equity" and "equity" in result:
+        eq = result["equity"]
+        keys = [k for k in ("strategy", "buy_hold", "equal_weight") if k in eq]
+        return _table({"date": eq["dates"], **{k: eq[k] for k in keys}})
+    if part in ("orders", "trades") and part in result:
+        full = result.get("_full") or {}
+        return _table(full.get(part) or result[part]["rows"])
+    if part == "instruments" and "instruments" in result:
+        rows = result["instruments"]
+        keys = list(rows[0]) if rows else ["symbol"]
+        return _table({k: [r.get(k) for r in rows] for k in keys})
+    if part == "monthly" and "periods" in result:
+        rows = result["periods"]["monthly"]
+        cols = {"year": [r["year"] for r in rows]}
+        for m in range(12):
+            cols[f"{m + 1:02d}"] = [r["months"][m] for r in rows]
+        cols["year_return"] = [r["year_return"] for r in rows]
+        return _table(cols)
+    if part == "ic" and "ic" in result:
+        return _table({"date": result["ic"]["dates"], "ic": result["ic"]["values"], "cumulative": result["ic"]["cumulative"]})
+    if part == "groups" and "groups" in result:
+        g = result["groups"]
+        cols = {"date": g["dates"]}
+        for k, series in enumerate(g["equity"]):
+            cols[f"group_{k + 1}"] = series
+        cols["long_short"] = g["long_short"]
+        cols["long_short_net"] = g["long_short_net"]
+        return _table(cols)
+    raise ResearchError("这个结果里没有这一部分")

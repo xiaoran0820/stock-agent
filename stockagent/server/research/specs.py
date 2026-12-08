@@ -164,6 +164,51 @@ def signal_spec(body: dict) -> dict:
     raise ResearchError("打分只能来自因子（factor）或模型（model）")
 
 
+EXECUTIONS = ("next_open", "close")
+
+
+def backtest_spec(body: dict) -> dict:
+    """组合回测：打分（因子或模型）+ 挑几只、留几名、多久调一次、怎么分权重 + 撮合设置。"""
+    pool = _text(body.get("pool"), "股票池", 60)
+    sig = body.get("signal")
+    if not isinstance(sig, dict):
+        raise ResearchError("要给打分：因子公式（kind=factor）或模型（kind=model）")
+    signal = signal_spec(dict(sig, pool=pool))
+    for k in ("groups", "cost_bps", "start", "end"):          # 只在单独评估打分时有用
+        signal.pop(k, None)
+    if signal["kind"] == "factor":
+        signal.pop("horizon", None)
+        signal.pop("execution", None)
+    hold = _int(body.get("hold"), "持有只数", 1, 200, 20)
+    spec = {
+        "kind": "backtest", "pool": pool, "signal": signal, "hold": hold,
+        "keep": _int(body.get("keep"), "留下的名次", hold, 1000, hold),
+        "rebalance": _int(body.get("rebalance"), "多少天调仓一次", 1, 250, 20),
+        "weighting": _choice(body.get("weighting"), "权重办法", tuple(METHODS), "equal"),
+        "lookback": _int(body.get("lookback"), "回看天数", 20, 750, 120),
+        "max_weight": _float(body.get("max_weight"), "单只上限", 0.01, 1, 1.0),
+        "risk_aversion": _float(body.get("risk_aversion"), "风险厌恶系数", 0.1, 100, 5.0),
+        "execution": _choice(body.get("execution"), "成交方式", EXECUTIONS, "next_open"),
+        "capital": _float(body.get("capital"), "初始资金", 1e4, 1e10, 1e6),
+        "slippage_bps": _float(body.get("slippage_bps"), "滑点（基点）", 0, 200, 5.0),
+        "cost_multiple": _float(body.get("cost_multiple"), "成本倍数", 0, 10, 1.0),
+        "min_trade": _float(body.get("min_trade"), "最小调整比例", 0, 0.05, 0.001),
+        "start": _day(body.get("start"), "开始日期"),
+        "end": _day(body.get("end"), "结束日期"),
+    }
+    if spec["start"] and spec["end"] and spec["start"] >= spec["end"]:
+        raise ResearchError("开始日期要早于结束日期")
+    return spec
+
+
+def strategy_key(spec: dict) -> str:
+    """策略本身（不含可调的数）：同一个 strategy_key 下换参数算"多试了一组"。"""
+    sig = spec["signal"]
+    core = {"pool": spec["pool"], "weighting": spec["weighting"], "execution": spec["execution"],
+            "signal": {k: sig.get(k) for k in ("kind", "formula", "features", "model", "window")}}
+    return digest(core)
+
+
 def spec_key(spec: dict) -> str:
     """整份规格的摘要（区间不算在内：同一个规格换个区间看，仍然是同一个东西）。"""
     return digest({k: v for k, v in spec.items() if k not in ("start", "end")})

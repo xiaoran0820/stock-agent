@@ -98,6 +98,10 @@ def register(deps):
     def allocation_evaluate(body: SpecBody):
         return _guard(research.start_allocation, body.spec)
 
+    @app.post("/api/research/backtest/run")
+    def backtest_run(body: SpecBody):
+        return _guard(research.start_backtest, body.spec)
+
     @app.post("/api/research/snapshot")
     def signal_snapshot(body: SpecBody):
         return _guard(research.snapshot, body.spec, body.date)
@@ -113,6 +117,11 @@ def register(deps):
         if job is None:
             raise HTTPException(404, "没有这个任务（服务重启以后，之前的任务不再保留）")
         return job.public(with_result=True)
+
+    @app.get("/api/research/jobs/{job_id}/export")
+    def job_export(job_id: str, part: str = Query(..., max_length=20)):
+        text, name = _guard(research.export_job, job_id[:20], part)
+        return _csv(text, name)
 
     @app.post("/api/research/jobs/{job_id}/cancel")
     def job_cancel(job_id: str):

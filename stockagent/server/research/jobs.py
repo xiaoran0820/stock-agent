@@ -15,7 +15,7 @@ from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
-from .common import ResearchError, now_iso
+from .common import ResearchError, jsonable, now_iso
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +79,10 @@ class Job:
                    "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
                    "elapsed_s": round(time.monotonic() - self._t0, 1), "error": self.error, "params": self.params}
         if with_result:
-            out["result"] = self.result
+            res = self.result
+            if isinstance(res, dict):                 # "_" 开头的是整张大表，只给导出用，不随结果发给页面
+                res = {k: v for k, v in res.items() if not str(k).startswith("_")}
+            out["result"] = res
         return out
 
 
@@ -115,7 +118,7 @@ class JobRunner:
                 raise Cancelled()
             with job._lock:
                 job.state, job.started_at = "running", now_iso()
-            result = fn(job)
+            result = jsonable(fn(job))                               # numpy 的数换成 JSON 认得的，接口直接能回
             with job._lock:
                 job.result, job.state = result, "done"
         except Cancelled:
