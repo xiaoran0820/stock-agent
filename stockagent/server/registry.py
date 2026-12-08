@@ -19,6 +19,10 @@
        `close`     应用关闭时调用的函数。
 3. 包里还没有 `api.py` 的模块算"还没做"，不算故障。
 
+运行当中装上、卸下一个模块（用户从文件安装的模块，`server/runtime` 用）：`deps.registry.add(deps, id, 名字, 包路径)`
+和 `deps.registry.remove(id)`。`add` 会把新路由挪到应用的兜底路由前面（不然会被"接口不存在"挡住），
+`remove` 把这个模块挂的路由摘掉并调用它的 `close`。自带的模块（`MODULES` 里的）不能 `remove`。
+
 模块之间不互相 import，要打招呼走这里的两样东西：
 - `deps.events`：`publish(topic, payload)` / `subscribe(topic, fn)`。同步调用，处理函数出错只记日志，不影响发布的一方。
   话题名用 `<模块 id>.<事件>`，比如 `chart.alert_fired`。
@@ -46,6 +50,7 @@ MODULES: list[tuple[str, str, str]] = [
     ("research", "量化研究", "stockagent.server.research"),
     ("agent", "助手", "stockagent.server.agent"),
     ("workspace", "工作区", "stockagent.server.workspace"),
+    ("runtime", "运行环境", "stockagent.server.runtime"),      # 笔记本、跑 Python 的工作进程、从文件装模块
 ]
 
 
@@ -159,15 +164,18 @@ class ModuleState:
     features: list[str] = field(default_factory=list)
     tools: list[dict] = field(default_factory=list)
     close: Callable[[], Any] | None = None
+    builtin: bool = True        # MODULES 里的；用户装的是 False
+    routes: list = field(default_factory=list)      # 这个模块挂上去的路由，卸下时摘掉
 
     def public(self) -> dict:
-        return {"id": self.id, "name": self.name, "present": self.present, "ok": self.ok,
+        return {"id": self.id, "name": self.name, "present": self.present, "ok": self.ok, "builtin": self.builtin,
                 "error": self.error, "features": list(self.features), "tools": [t.get("name") for t in self.tools]}
 
 
 class Registry:
     def __init__(self, states: list[ModuleState]) -> None:
         self.states = states
+        self._lock = threading.RLock()
 
     def features(self) -> list[str]:
         out: list[str] = []
@@ -188,11 +196,63 @@ class Registry:
 
     def close(self) -> None:
         for s in self.states:
-            if s.close is not None:
-                try:
-                    s.close()
-                except Exception:                               # noqa: BLE001
-                    log.exception("模块 %s 关闭时出错", s.id)
+            _close(s)
+
+    def add(self, deps: "Deps", module_id: str, name: str, package: str) -> ModuleState:
+        """运行当中装上一个模块。id 重复、或者起不来，都不抛异常：看返回的 state.ok / state.error。"""
+        with self._lock:
+            if self.get(module_id) is not None:
+                state = ModuleState(module_id, name, package, present=True, builtin=False)
+                state.error = f"已经有一个叫 {module_id} 的模块"
+                return state
+            state = ModuleState(module_id, name, package, builtin=False)
+            _load(state, deps)
+            if state.ok:
+                _before_fallback(deps.app, state.routes)
+            else:
+                _drop_routes(deps.app, state.routes)            # 起到一半失败的，别留半截路由
+                state.routes = []
+            self.states.append(state)
+            return state
+
+    def remove(self, deps: "Deps", module_id: str) -> bool:
+        """卸下一个运行当中装上的模块：摘路由、调 close。自带的模块不让卸。"""
+        with self._lock:
+            state = self.get(module_id)
+            if state is None or state.builtin:
+                return False
+            _drop_routes(deps.app, state.routes)
+            _close(state)
+            self.states.remove(state)
+            return True
+
+
+def _close(state: ModuleState) -> None:
+    if state.close is not None:
+        try:
+            state.close()
+        except Exception:                                       # noqa: BLE001
+            log.exception("模块 %s 关闭时出错", state.id)
+
+
+FALLBACK_PATH = "/api/{rest:path}"          # server/app.py 里"接口不存在"的兜底路由
+
+
+def _drop_routes(app: Any, routes: list) -> None:
+    gone = {id(r) for r in routes}
+    app.router.routes[:] = [r for r in app.router.routes if id(r) not in gone]
+
+
+def _before_fallback(app: Any, routes: list) -> None:
+    """把这些路由挪到兜底路由前面。兜底路由还没挂（应用启动当中）时不用动。"""
+    all_routes = app.router.routes
+    at = next((i for i, r in enumerate(all_routes) if getattr(r, "path", None) == FALLBACK_PATH), None)
+    if at is None or not routes:
+        return
+    moving = {id(r) for r in routes}
+    kept = [r for r in all_routes if id(r) not in moving]
+    at = next(i for i, r in enumerate(kept) if getattr(r, "path", None) == FALLBACK_PATH)
+    all_routes[:] = kept[:at] + list(routes) + kept[at:]
 
 
 def _load(state: ModuleState, deps: Deps) -> None:
@@ -214,13 +274,16 @@ def _load(state: ModuleState, deps: Deps) -> None:
     if not callable(register):
         state.error = "api.py 里没有 register(deps)"
         return
+    before = {id(r) for r in deps.app.router.routes}
     try:
         result = register(deps) or {}
+        state.routes = [r for r in deps.app.router.routes if id(r) not in before]
         state.features = [str(f) for f in result.get("features", [])]
         state.tools = [dict(t) for t in result.get("tools", [])]
         state.close = result.get("close")
         state.ok = True
     except Exception as exc:                                    # noqa: BLE001
+        state.routes = [r for r in deps.app.router.routes if id(r) not in before]
         state.error = f"启动出错：{type(exc).__name__}: {exc}"[:300]
         log.exception("模块 %s 启动失败", state.id)
 

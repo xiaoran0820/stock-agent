@@ -50,10 +50,10 @@ def test_one_bad_module_does_not_break_the_rest(monkeypatch):
     reg = registry.register_all(deps, [("good", "好的", "fake_good"), ("boom", "坏的", "fake_boom"),
                                        ("todo", "没做的", "fake_todo"), ("noreg", "没写 register", "fake_noreg")])
     by_id = {m["id"]: m for m in reg.public()}
-    assert by_id["good"] == {"id": "good", "name": "好的", "present": True, "ok": True, "error": "",
+    assert by_id["good"] == {"id": "good", "name": "好的", "present": True, "ok": True, "builtin": True, "error": "",
                              "features": ["good"], "tools": ["good_ping"]}
     assert by_id["boom"]["present"] and not by_id["boom"]["ok"] and "库打不开" in by_id["boom"]["error"]
-    assert by_id["todo"] == {"id": "todo", "name": "没做的", "present": False, "ok": False, "error": "",
+    assert by_id["todo"] == {"id": "todo", "name": "没做的", "present": False, "ok": False, "builtin": True, "error": "",
                              "features": [], "tools": []}
     assert not by_id["noreg"]["ok"] and "register" in by_id["noreg"]["error"]
     assert reg.features() == ["good"]
@@ -144,3 +144,50 @@ def test_every_registered_module_starts(tmp_path):
             for feature in m["features"]:
                 assert feature in status["features"]
         assert client.get("/api/does-not-exist").status_code == 404
+
+
+def test_modules_can_be_added_and_removed_while_running(monkeypatch, tmp_path):
+    """用户从文件装的模块：运行当中装上，接口马上能用（排在兜底路由前面）；卸下以后接口没了，收尾函数被调用。"""
+    _package(monkeypatch, "fake_ext", """
+closed = []
+def register(deps):
+    @deps.app.get("/api/ext/hello")
+    def hello():
+        return {"hello": "ext"}
+    return {"features": ["ext"], "close": lambda: closed.append(1)}
+""")
+    _package(monkeypatch, "fake_half", """
+def register(deps):
+    @deps.app.get("/api/half/x")
+    def x():
+        return {}
+    raise RuntimeError("起到一半挂了")
+""")
+    settings = Settings(host="127.0.0.1", port=8000, app_password="", data_dir=tmp_path / "data", agent_id="",
+                        environment_id="", session_budget_usd=2.0, workspace="default", fake_brain=False)
+    app = create_app(settings)
+    reg = app.state.modules
+    deps = registry.Deps(app=app, settings=settings, store=None, ctx=None, profiles=None, brain=None, chat=None, registry=reg)
+    with TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)) as client:
+        assert client.get("/api/ext/hello").status_code == 404
+
+        state = reg.add(deps, "ext", "外来的", "fake_ext")
+        assert state.ok and not state.builtin
+        assert client.get("/api/ext/hello").json() == {"hello": "ext"}
+        assert "ext" in client.get("/api/status").json()["features"]
+        assert client.get("/api/modules").json()["modules"][-1]["builtin"] is False
+        assert client.get("/api/does-not-exist").status_code == 404           # 兜底路由还在最后
+
+        again = reg.add(deps, "ext", "重名的", "fake_ext")
+        assert not again.ok and "已经有" in again.error
+
+        half = reg.add(deps, "half", "起不来的", "fake_half")
+        assert not half.ok and "起到一半" in half.error
+        assert client.get("/api/half/x").status_code == 404                  # 没留半截路由
+
+        assert reg.remove(deps, "ext") is True
+        assert client.get("/api/ext/hello").status_code == 404
+        assert sys.modules["fake_ext.api"].closed == [1]
+        assert "ext" not in client.get("/api/status").json()["features"]
+        assert reg.remove(deps, "ext") is False
+        assert reg.remove(deps, registry.MODULES[0][0]) is False              # 自带的不让卸
