@@ -36,9 +36,10 @@ PY_DOC = ("用 Python 写指标：代码里有两个现成的变量——bars（
           "'dash' / 'dots' / 'step' / 'hist' / 'hidden'}、colors = {线名: 'c1'~'c6' 或 '#rrggbb'}。"
           "代码在运行环境的工作进程里跑（要先在「设置 → 运行环境」里打开），一次最多 30 秒。"
           "代码以你的用户身份和权限运行，没有沙箱：它能读写你能读写的文件、能联网。只运行你信任的代码。")
+# 示例画在单独一栏里：几条线要差不多大小（中线这种价格级的数和离均差放一栏，柱子会被压平）
 PY_EXAMPLE = ("n = int(params.get('n', 20))\n"
-              "mid = bars.close.rolling(n).mean()\n"
-              "result = {'中线': mid, '离均差': bars.close - mid}\n"
+              "diff = bars.close - bars.close.rolling(n).mean()\n"
+              "result = {'离均差': diff, '5 根均线': diff.rolling(5).mean()}\n"
               "style = {'离均差': 'hist'}\n")
 
 DISCLAIMER = ("图表里的指标、画线、警报和条件扫描都是按写明的规则算的，只是看盘和提醒的工具，"

@@ -109,6 +109,9 @@ export const chartApi = {
 
   layout: () => request("GET", "/api/chart/layout"),
   saveLayout: (layout) => request("PUT", "/api/chart/layout", layout),
+  /** 关页面时存布局：keepalive 让请求在页面关掉以后也发得出去，不等回应（布局只有几 KB，在 64 KB 的限制以内）。 */
+  saveLayoutNow: (layout) => fetch("/api/chart/layout", { method: "PUT", credentials: "same-origin", keepalive: true,
+    headers: { "X-Requested-With": "stockagent", "Content-Type": "application/json" }, body: JSON.stringify(layout) }).catch(() => null),
 
   compare: (body) => request("POST", "/api/chart/compare", body),
   markers: (params) => request("GET", `/api/chart/markers?${qs(params)}`),

@@ -400,7 +400,7 @@ export class ChartCell {
     this.bars = data.bars;
     this.loadedAt = Date.now();
     if (prev && (prev.symbol !== data.symbol || prev.period !== data.period)) this.fpStep = null;
-    if (same) this.updateData();
+    if (same) { this.relink(prev); this.updateData(); }
     else this.build();
     const n = this.bars.t.length;
     const ts = this.chart.timeScale();
@@ -410,6 +410,21 @@ export class ChartCell {
     this.paintNotes();
     this.showReadout(null);
     requestAnimationFrame(() => { this.placeLegends(); this.onRange(); });
+  }
+
+  /** 同样的指标重新取了一次（定时刷新、回放走一步、改了对比）：图上的线不重建，但要对到新取的数上，
+   *  窗格号也带过去（图例按它分到各个窗格）。不然线停在旧的数上，图例也没了。 */
+  relink(prev) {
+    const fresh = new Map((this.data.indicators || []).map((r) => [r.uid, r]));
+    for (const r of prev.indicators || []) {
+      const n = fresh.get(r.uid);
+      if (n && r.pane !== undefined) n.pane = r.pane;
+    }
+    this.outputs = this.outputs.map((o) => {
+      const res = fresh.get(o.res.uid);
+      const out = res && (res.outputs || []).find((x) => x.key === o.out.key);
+      return res && out ? { series: o.series, res, out } : o;
+    });
   }
 
   destroyChart() {

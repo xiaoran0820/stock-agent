@@ -76,7 +76,11 @@ export default class ChartView {
     this.replayPick = null;
     this.playing = false;
     this.speed = 1;
-    this.saveLayout = debounce(() => this.persist(), 800);
+    // 布局改了 0.8 秒后存；还没存就关页面、换到别的页时马上存（不然刚改完就关窗口，这次改动就丢了）
+    this.layoutDirty = false;
+    const later = debounce(() => { if (this.layoutDirty) this.persist(); }, 800);
+    this.saveLayout = () => { this.layoutDirty = true; later(); };
+    window.addEventListener("pagehide", () => { if (this.layoutDirty) this.persist(true); });
 
     this.alertBtn = h("button", { class: "btn btn-small", type: "button", onClick: () => this.openAlerts() },
       cicon("bell"), h("span", {}, "警报"), h("span", { class: "ct-count", hidden: true }));
@@ -141,6 +145,7 @@ export default class ChartView {
     this.visible = false;
     this.stopTimers();
     this.pause();
+    if (this.layoutDirty) this.persist();
   }
 
   async init() {
@@ -243,9 +248,11 @@ export default class ChartView {
     for (const c of this.cells) c.el.toggleAttribute("data-active", c === this.active && this.cells.length > 1);
   }
 
-  persist() {
+  persist(closing = false) {
+    this.layoutDirty = false;
     const state = { v: 1, n: this.layoutN, link: this.link, active: this.cells.indexOf(this.active),
                     cells: this.cells.map((c) => ({ ...c.spec })) };
+    if (closing) { chartApi.saveLayoutNow(state); return; }
     chartApi.saveLayout(state).catch(() => { /* 存不上下次打开就是默认的，不打扰 */ });
   }
 
