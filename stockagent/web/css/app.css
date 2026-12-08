@@ -713,6 +713,8 @@ details[open]::details-content { block-size: auto; }
 }
 @media (hover: hover) { .seg button:hover { color: var(--text); } }
 .seg button[aria-pressed="true"] { color: var(--text); background: var(--chosen); }
+/* 现在不能选的项（比如没接模型时价格行为页的「AI」）：第三级文字色，鼠标放上去说为什么（ui.js 的 segmented） */
+.seg button[aria-disabled="true"], .seg button[aria-disabled="true"]:hover { color: var(--text-3); cursor: default; }
 /* 滑块就位之前（还没排版）由选中的按钮自己的底色顶着 */
 .sel-mark { position: absolute; left: 0; width: var(--mark-w, 0px); transform: translateX(var(--mark-x, 0px)); opacity: 0; pointer-events: none; }
 [data-marked] > .sel-mark { opacity: 1; transition: transform var(--thumb) var(--ease), width var(--thumb) var(--ease); }
@@ -729,6 +731,8 @@ details[open]::details-content { block-size: auto; }
 .chip[aria-pressed="true"] { color: var(--ember-text); background: var(--ember-14); border-color: var(--ember-40); }
 
 .tag { display: inline-block; padding: 0 var(--sp-1h); border: 1px solid var(--line-2); border-radius: var(--r-xs); font-size: var(--fs-2xs); line-height: 16px; color: var(--text-2); white-space: nowrap; }
+.tag.tag-ok { border-color: var(--line-3); color: var(--text); }              /* 达标、对外开放：中性色加深一档 */
+.tag.tag-watch { border-color: var(--watch-line); color: var(--watch-text); } /* 没达标、会改数据：琥珀 = 留意 */
 .pct {
   display: inline-block; min-width: 70px; padding: 2px var(--sp-1h); border-radius: var(--r-xs); text-align: right;
   font: 500 var(--fs)/1.35 var(--font-num); font-variant-numeric: tabular-nums; letter-spacing: var(--track-tight);
@@ -770,7 +774,7 @@ details[open]::details-content { block-size: auto; }
 /* 脚注（ui.js 的 footnotes）：区块末尾一条细线，下面是编号的说明；正文里的 [1] 是等宽小字，点了滚过去 */
 .footnotes { display: grid; gap: var(--sp-1h); margin-top: var(--sp-6); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
 .footnotes li { display: grid; grid-template-columns: 28px minmax(0, 1fr); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
-.fn-no { justify-self: start; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
+.fn-no { justify-self: start; align-self: start; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
 button.fn-no { padding: 0; border: 0; background: none; line-height: inherit; color: var(--text-2); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
 @media (hover: hover) { button.fn-no:hover { color: var(--text); } }
 .fn-refs { white-space: nowrap; }
@@ -1373,6 +1377,46 @@ a.set-row.set-link { color: var(--text); }
 .set-link .dot { position: static; }
 .set-link > svg { width: var(--icon-sm); height: var(--icon-sm); color: var(--text-3); }
 .about { font-size: var(--fs); color: var(--text-2); line-height: var(--lead-prose); display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--pad); }
+
+/* 设置 → 外部 AI：可复制的地址和命令（等宽字、整段一点就全选）、最近的调用、工具目录 */
+.set-tools { display: grid; gap: var(--sp-3); }
+.set-row-stack { align-items: flex-start; }
+.set-copy { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; }
+.set-copy code { min-width: 0; padding: 5px var(--sp-2); border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--w-025);
+  font: var(--fs-sm)/18px var(--font-num); color: var(--text); overflow-wrap: anywhere; user-select: all; }
+.set-cmd { flex: 1 1 100%; }
+.set-cmd code { flex: 1 1 auto; }
+.set-notes { display: grid; gap: 2px; padding: var(--sp-2h) var(--pad) var(--sp-3); border-top: 1px solid var(--line); }
+.set-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.set-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+.set-empty { padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--text-2); }
+.call-list { border-top: 1px solid var(--line); }
+.call-list li { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1.5fr) 36px 64px; grid-template-areas: "when who tool ok ms" ". sum sum sum sum";
+  gap: 2px var(--sp-3); align-items: baseline; padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.call-list li:last-child { border-bottom: 0; }
+.call-list li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-when { grid-area: when; font-size: var(--fs-xs); color: var(--text-2); }
+.call-who { grid-area: who; color: var(--text-2); }
+.call-tool { grid-area: tool; }
+.call-tool b { font-weight: 500; }
+.call-tool code, .tool-top code { margin-left: var(--sp-1h); font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+.call-ok { grid-area: ok; font-size: var(--fs-xs); color: var(--text-2); }
+.call-list li.is-fail .call-ok { color: var(--watch-text); }
+.call-ms { grid-area: ms; text-align: right; font-size: var(--fs-xs); color: var(--text-2); }
+.call-sum { grid-area: sum; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); overflow-wrap: anywhere; }
+@container stage (max-width: 599px) {
+  .call-list li { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "tool tool ok" "who when ms" "sum sum sum"; }
+}
+.set-catalog > summary { border-bottom: 0; }
+.set-catalog > summary::before { order: 2; }
+.set-catalog[open] > summary { border-bottom: 1px solid var(--line); }
+.tool-list li { padding: var(--sp-2h) var(--pad); border-bottom: 1px solid var(--line); }
+.tool-list li:last-child { border-bottom: 0; }
+.tool-top { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+.tool-top b { font-size: var(--fs-sm); font-weight: 600; }
+.tool-top code { margin-left: 0; }
+.tool-list p { margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* 接入自己的 API */
 .ai-form { display: grid; gap: var(--sp-3); max-width: 600px; padding: var(--sp-3) var(--pad) var(--pad); }

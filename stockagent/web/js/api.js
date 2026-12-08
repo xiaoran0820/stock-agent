@@ -87,6 +87,10 @@ export const api = {
   signalsWatchlist: (strategy, params) =>
     request("GET", "/api/signals/watchlist?" + qs({ strategy, params: params ? JSON.stringify(params) : undefined })),
 
+  // 工具目录和调用记录（设置 → 外部 AI；后端 server/agent_api，iPhone 版没有）
+  tools: () => request("GET", "/api/tools"),
+  calls: (limit = 20) => request("GET", "/api/calls?" + qs({ limit })),
+
   conversations: () => request("GET", "/api/conversations"),
   createConversation: () => request("POST", "/api/conversations"),
   conversation: (id) => request("GET", "/api/conversations/" + encodeURIComponent(id)),

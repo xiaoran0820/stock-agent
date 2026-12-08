@@ -63,19 +63,11 @@ export function quoteRow(q, { onPick, current, action, tick = "" } = {}) {
 // --------------------------------------------------------------- K 线面板 ----
 const MOD_KEY = /Mac|iPhone|iPad|iPod/.test(navigator.platform || "") ? "⌘" : "Ctrl";   // 缩放提示里写哪个键
 
-/** 带图例和十字线读数的 K 线。返回 { el, table }（近期行情表，调用方决定放哪）。onPeriod(p)：换了日 / 周 / 月 K 时调。 */
-export function klinePanel(symbol, { compact = false, period = "day", onPeriod = null } = {}) {
-  const readout = h("div", { class: "readout", "aria-live": "off" });
-  const legend = h("div", { class: "legend" });
-  const chartEl = h("div", { class: `chart ${compact ? "small" : ""}`, role: "img", "aria-label": `${symbol} K 线图` });
-  const note = h("p", { class: "chart-note" });
-  const tableHolder = h("div", { hidden: true });
+/** K 线的缩放按钮：只在有鼠标的设备上出现（触屏用双指捏合，见 app.css 的 .zoom-ctl）。缩不动的那头变灰，
+ *  鼠标放上去说为什么；用 aria-disabled 而不是 disabled，好让它还能聚焦、还能显示提示。
+ *  返回 { el, bind(handle) }：画好一张图（klineChart 的返回值）就 bind 上去；bind(null) 表示没有图可缩。 */
+export function zoomControls() {
   let handle = null;
-  let bars = [];
-  const seg = segmented([["day", "日K"], ["week", "周K"], ["month", "月K"]], period, (p) => load(p), "K 线周期");
-
-  // 缩放按钮：只在有鼠标的设备上出现（触屏用双指捏合，见 app.css 的 .zoom-ctl）。缩不动的那头变灰，
-  // 鼠标放上去说为什么；用 aria-disabled 而不是 disabled，好让它还能聚焦、还能显示提示
   const zoomButton = (dir) => {
     const b = h("button", { class: "icon-btn", type: "button", "aria-label": dir > 0 ? "放大 K 线" : "缩小 K 线",
       "aria-disabled": "true", onClick: () => { if (b.getAttribute("aria-disabled") !== "true") handle?.zoom.step(dir); } },
@@ -91,24 +83,48 @@ export function klinePanel(symbol, { compact = false, period = "day", onPeriod =
     setZoom(zoomOut, canOut, canOut ? `缩小（${MOD_KEY} + 滚轮）`
       : allVisible ? "已经能看到全部 K 线" : "已经缩到最小：再小 K 线就挤在一起了");
   };
+  const el = h("div", { class: "zoom-ctl", role: "group", "aria-label": "缩放 K 线" }, zoomOut, zoomIn);
+  return {
+    el,
+    bind(next) {
+      handle = next;
+      if (next) next.zoom.onChange(syncZoom);
+      else for (const b of [zoomIn, zoomOut]) setZoom(b, false, "");
+    },
+  };
+}
+
+/** 十字线读数（日期、开高低收、涨跌、量）和均线图例：K 线面板、价格行为页共用。 */
+export function renderReadout(readout, legend, info) {
+  const dir = dirClass(info.changePct);
+  const p = (v) => fmtPrice(v, info.digits);
+  fill(readout,
+    h("span", {}, info.date),
+    h("span", {}, "开", h("b", {}, p(info.open))), h("span", {}, "高", h("b", {}, p(info.high))),
+    h("span", {}, "低", h("b", {}, p(info.low))), h("span", {}, "收", h("b", { class: dir }, p(info.close))),
+    info.changePct === null ? null : h("span", {}, "涨跌", h("b", { class: dir }, fmtPct(info.changePct))),
+    h("span", {}, "量", h("b", {}, fmtBig(info.volume))));
+  if (legend) fill(legend, ...MA_SPEC.map((m) => h("span", {},
+    h("i", { class: m.dash ? "dash" : "", style: { borderTopColor: m.dash ? "var(--text-3)" : (m.n === 5 ? "var(--series-1)" : "var(--text-2)") } }),
+    m.label, h("b", {}, isNum(info.ma[m.key]) ? p(info.ma[m.key]) : "--"))));
+}
+
+/** 带图例和十字线读数的 K 线。返回 { el, table }（近期行情表，调用方决定放哪）。onPeriod(p)：换了日 / 周 / 月 K 时调。 */
+export function klinePanel(symbol, { compact = false, period = "day", onPeriod = null } = {}) {
+  const readout = h("div", { class: "readout", "aria-live": "off" });
+  const legend = h("div", { class: "legend" });
+  const chartEl = h("div", { class: `chart ${compact ? "small" : ""}`, role: "img", "aria-label": `${symbol} K 线图` });
+  const note = h("p", { class: "chart-note" });
+  const tableHolder = h("div", { hidden: true });
+  let handle = null;
+  let bars = [];
+  const seg = segmented([["day", "日K"], ["week", "周K"], ["month", "月K"]], period, (p) => load(p), "K 线周期");
+  const zoom = zoomControls();
   const el = h("div", { class: compact ? "" : "panel chart-panel" },
-    compact ? null : h("div", { class: "chart-top" }, h("div", { class: "chart-tools" }, seg.el, legend),
-      h("div", { class: "zoom-ctl", role: "group", "aria-label": "缩放 K 线" }, zoomOut, zoomIn)),
+    compact ? null : h("div", { class: "chart-top" }, h("div", { class: "chart-tools" }, seg.el, legend), zoom.el),
     readout, chartEl, compact ? legend : null, note);      // 数据表由调用方决定放在哪里（见返回值的 table）
 
-  function renderReadout(info) {
-    const dir = dirClass(info.changePct);
-    const p = (v) => fmtPrice(v, info.digits);
-    fill(readout, 
-      h("span", {}, info.date),
-      h("span", {}, "开", h("b", {}, p(info.open))), h("span", {}, "高", h("b", {}, p(info.high))),
-      h("span", {}, "低", h("b", {}, p(info.low))), h("span", {}, "收", h("b", { class: dir }, p(info.close))),
-      info.changePct === null ? null : h("span", {}, "涨跌", h("b", { class: dir }, fmtPct(info.changePct))),
-      h("span", {}, "量", h("b", {}, fmtBig(info.volume))));
-    fill(legend, ...MA_SPEC.map((m) => h("span", {},
-      h("i", { class: m.dash ? "dash" : "", style: { borderTopColor: m.dash ? "var(--text-3)" : (m.n === 5 ? "var(--series-1)" : "var(--text-2)") } }),
-      m.label, h("b", {}, isNum(info.ma[m.key]) ? p(info.ma[m.key]) : "--"))));
-  }
+  const onReadout = (info) => renderReadout(readout, legend, info);
 
   async function load(p) {
     if (p !== period && onPeriod) onPeriod(p);
@@ -121,15 +137,15 @@ export function klinePanel(symbol, { compact = false, period = "day", onPeriod =
       if (handle) { handle.destroy(); live.forEach((x) => { if (x.handle === handle) live.delete(x); }); }
       fill(chartEl, );
       handle = track(chartEl, klineChart(chartEl, { bars, visible: compact ? 60 : (window.innerWidth < 700 ? 70 : 120),
-                                                    onReadout: renderReadout }), reload ? 0.45 : 0);
-      if (!compact) handle.zoom.onChange(syncZoom);
+                                                    onReadout }), reload ? 0.45 : 0);
+      if (!compact) zoom.bind(handle);
       const adj = data.quality === "total_return" ? "价格为涨跌幅复权价（分红、拆股已折算，最新价不变）。"
         : data.kind === "index" ? "" : (data.note || "当前为未复权价格。");
       note.textContent = adj + (compact ? "" : " 阳线空心、阴线实心。");
       if (!compact) renderTable();
     } catch (e) {
       fill(chartEl, errorBox(e.message, () => load(period)));
-      for (const b of [zoomIn, zoomOut]) setZoom(b, false, "");     // 没有图可缩
+      zoom.bind(null);                                               // 没有图可缩
     } finally {
       chartEl.style.opacity = "";
     }

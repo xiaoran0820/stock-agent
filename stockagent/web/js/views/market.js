@@ -331,6 +331,8 @@ export class MarketView {
       this.quoteBox, this.factsBox, panel.el,
       isIndex ? null : h("div", { class: "quick" },
         h("button", { class: "btn btn-line", type: "button", onClick: () => this.app.backtestSymbol(q.symbol, q.name) }, icon("backtest"), "回测这只股票"),
+        this.app.has("pa") ? h("button", { class: "btn btn-line", type: "button",
+          onClick: () => this.app.go(`#/pa/${encodeURIComponent(q.symbol)}`) }, icon("pa"), "价格行为分析") : null,
         h("button", { class: "btn btn-line", type: "button",
           onClick: () => this.app.ask(`分析一下${q.name}（${q.symbol}）：最近的走势、技术面状态和值得注意的新闻`) }, icon("chat"), "问助手")),
       tabList, tabBody, panel.table);

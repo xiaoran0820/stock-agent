@@ -10,7 +10,10 @@ export function h(tag, attrs, ...children) {
     if (k === "class") el.className = v;
     else if (k === "dataset") Object.assign(el.dataset, v);
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") {
+      // 自定义属性（--i 这种）要用 setProperty，直接赋值不生效
+      for (const [p, x] of Object.entries(v)) { if (p.startsWith("--")) el.style.setProperty(p, x); else el.style[p] = x; }
+    }
     else if (v === true) el.setAttribute(k, "");
     else el.setAttribute(k, String(v));
   }
@@ -345,11 +348,15 @@ export function errorBox(message, onRetry) {
     onRetry ? h("div", {}, h("button", { class: "btn btn-line btn-small", onClick: onRetry }, "重试")) : null);
 }
 
-/** 分段选择：返回 {el, set(value)}。选中的白底是一块滑块，换选项时滑过去。 */
+/** 分段选择：返回 {el, set(value)}。选中的白底是一块滑块，换选项时滑过去。
+ *  options 的每项是 [值, 文字]，或者 [值, 文字, { disabled: true, why: "为什么不能选" }]：不能选的项变灰（aria-disabled，
+ *  还能聚焦），鼠标放上去说为什么，点了也只出那句话（触屏没有悬停）。 */
 export function segmented(options, value, onChange, label) {
   const el = h("div", { class: "seg", role: "group", "aria-label": label || null });
-  const buttons = options.map(([val, text]) => {
-    const b = h("button", { type: "button", "aria-pressed": String(val === value), onClick: () => {
+  const buttons = options.map(([val, text, opt = {}]) => {
+    const b = h("button", { type: "button", "aria-pressed": String(val === value), "aria-disabled": opt.disabled ? "true" : null,
+      title: opt.disabled && opt.why ? opt.why : null, onClick: () => {
+      if (opt.disabled) { if (opt.why) toast(opt.why); return; }
       if (b.getAttribute("aria-pressed") === "true") return;
       set(val);
       onChange(val);

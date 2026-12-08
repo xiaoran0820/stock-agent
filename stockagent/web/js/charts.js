@@ -91,8 +91,10 @@ export const MA_SPEC = [
   { n: 60, key: "ma60", label: "MA60", color: (t) => t.n2, dash: true },
 ];
 
-/** K 线图。bars: [[date, open, high, low, close, volume], ...]；onReadout(info) 在十字线移动时回调。 */
-export function klineChart(container, { bars, visible = 100, onReadout, volume = true }) {
+/** K 线图。bars: [[date, open, high, low, close, volume], ...]；onReadout(info) 在十字线移动时回调。
+ *  include：() => [价格]，纵轴自动缩放时把这些价格也放进来（价格行为页的入场、止损、止盈线离现价远时也看得到）。
+ *  返回 { destroy, chart, zoom, candles, digits }：candles 是 K 线那个系列，画价位线（levelLines）用。 */
+export function klineChart(container, { bars, visible = 100, onReadout, volume = true, include = null }) {
   const lc = L();
   const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t));
@@ -104,6 +106,12 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
     upColor: t.surface, downColor: t.down, borderVisible: true,
     borderUpColor: t.up, borderDownColor: t.down, wickUpColor: t.up, wickDownColor: t.down,
     priceLineVisible: false, priceFormat,
+    autoscaleInfoProvider: include ? (base) => {
+      const r = base();
+      const extra = include().filter((p) => Number.isFinite(p) && p > 0);
+      if (!r || !extra.length) return r;
+      return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...extra), maxValue: Math.max(r.priceRange.maxValue, ...extra) } };
+    } : undefined,
   });
   candles.setData(bars.map((b) => ({ time: b[0], open: b[1], high: b[2], low: b[3], close: b[4] })));
 
@@ -149,7 +157,86 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
       onReadout(info(i === undefined ? n - 1 : i), i !== undefined);
     });
   }
-  return { destroy: () => { zoom.dispose(); chart.remove(); }, chart, zoom };
+  return { destroy: () => { zoom.dispose(); chart.remove(); }, chart, zoom, candles, digits };
+}
+
+// ------------------------------------------------------------- 价位线 ----
+// 价格行为页（js/pa/）在 K 线上画两种横线：
+// · 关键位（前高、前低、整数关口、均线）：第三级文字色的细虚线，名字写在图的左边（标签用 --chart-legend 的半透明底，
+//   压在早先的 K 线上也读得出）。几条挨得近时，标签上下推开、不叠在一起（间隔至少 LABEL_GAP），线还在原来的价位。
+//   不在纵轴上放价格标签：关键位常有十几条，纵轴上的标签会叠成一摞；价格在页面右边的关键位表里。
+// · 计划线（入场、止损、止盈）：Talyx 的挂单线颜色 --chart-order-1 / 2 / 4（蓝、紫、黄），不和涨跌的红绿撞；
+//   纵轴上标价格和名字（图表库的 price line）。成立的计划画实线，草案（没成立，只有「极度激进」给）画虚线。
+// 标签的位置跟着图走：拖动、缩放（可见范围变了）、图的大小变了、纵轴重新缩放以后，下一帧按新的坐标重排。
+const LABEL_GAP = 15;           // 两个标签的最小间隔：标签高 14（11px 字 + 上下各 1.5）再留 1
+
+/** 在 K 线图上画价位线。handle：klineChart 的返回值；levels：[{ price, label }]；plan：[{ price, kind: "entry" | "stop" | "target",
+ *  label, draft }]。返回 { dispose() }。 */
+export function levelLines(handle, container, { levels = [], plan = [] }) {
+  const lc = L();
+  const t = tokens(container);
+  const { chart, candles } = handle;
+  const color = { entry: t.order[0], stop: t.order[1], target: t.order[3] };
+  const lines = [
+    ...levels.map((lv) => candles.createPriceLine({ price: lv.price, color: t.ink3, lineWidth: 1, lineStyle: lc.LineStyle.Dashed,
+                                                   axisLabelVisible: false, title: "" })),
+    ...plan.map((p) => candles.createPriceLine({ price: p.price, color: color[p.kind], lineWidth: p.draft ? 1 : 2,
+                                                lineStyle: p.draft ? lc.LineStyle.Dashed : lc.LineStyle.Solid,
+                                                axisLabelVisible: true, title: p.label })),
+  ];
+
+  const layer = document.createElement("div");
+  layer.className = "level-labels";
+  layer.setAttribute("aria-hidden", "true");       // 同样的内容在关键位表里，读屏念那张表
+  const tags = levels.map((lv) => {
+    const tag = document.createElement("span");
+    tag.textContent = lv.label;
+    layer.append(tag);
+    return tag;
+  });
+  container.style.position = "relative";
+  container.append(layer);
+
+  let raf = 0;
+  let disposed = false;
+  const place = () => {
+    raf = 0;
+    if (disposed) return;
+    const paneH = chart.panes()[0] ? chart.panes()[0].getHeight() : container.clientHeight;
+    const items = levels.map((lv, i) => ({ i, y: candles.priceToCoordinate(lv.price) }))
+      .filter((it) => it.y !== null && it.y >= 0 && it.y <= paneH)
+      .sort((a, b) => a.y - b.y);
+    tags.forEach((tag) => { tag.hidden = true; });
+    // 从上往下排：每个标签的中线放在自己的价位上，和上一个挨得太近就往下推；推出了窗格的不放（线还在）
+    let prev = -Infinity;
+    for (const it of items) {
+      const y = Math.max(it.y, prev + LABEL_GAP);
+      if (y > paneH - LABEL_GAP / 2) continue;
+      prev = y;
+      const tag = tags[it.i];
+      tag.hidden = false;
+      tag.style.transform = `translateY(${Math.round(y - LABEL_GAP / 2)}px)`;
+    }
+  };
+  const schedule = () => { if (!raf && !disposed) raf = requestAnimationFrame(() => requestAnimationFrame(place)); };   // 等图表库这一帧排完版
+  chart.timeScale().subscribeVisibleLogicalRangeChange(schedule);
+  chart.timeScale().subscribeSizeChange(schedule);
+  const ro = "ResizeObserver" in window ? new ResizeObserver(schedule) : null;
+  if (ro) ro.observe(container);
+  schedule();
+  return {
+    dispose() {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      if (ro) ro.disconnect();
+      try {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule);
+        chart.timeScale().unsubscribeSizeChange(schedule);
+        for (const l of lines) candles.removePriceLine(l);
+      } catch (e) { /* 图已经拆了 */ }
+      layer.remove();
+    },
+  };
 }
 
 // --------------------------------------------------------------- K 线缩放 ----

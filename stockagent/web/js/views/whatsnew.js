@@ -37,13 +37,7 @@ export class WhatsNewView {
     fill(this.el,
       head.bar, head.intro,
       h("div", { class: "wn-open" },
-        h("p", { class: "lede" }, "策略是纪律，不是预测。",
-          this.app.has("screen") || this.app.has("signals")
-            ? `这一期加了${[this.app.has("screen") ? "按规则选股" : null,
-              this.app.has("signals") ? "个股和自选股的策略信号、三个新的买卖策略" : null].filter(Boolean).join("、")}，`
-              + "换了一套更清楚的版式，加了上手引导、名词解释和脚注；"
-            : "这一期换了一套更清楚的版式，加了上手引导、名词解释和脚注；",
-          "每一条都能直接点过去试。")),
+        h("p", { class: "lede" }, "策略是纪律，不是预测。", this.lede(), "每一条都能直接点过去试。")),
       top.length ? h("section", { class: "wn-top", "aria-labelledby": "wn-top" },
         h("h2", { id: "wn-top", class: "section-title" }, "先看这几条"),
         h("ol", {}, ...top.map((it, i) => h("li", {},
@@ -56,6 +50,12 @@ export class WhatsNewView {
 
   hide() {}
 
+  /** 开场那句话：这一期加了什么（EDITION.lede 里后端已经有的功能），外加换了外壳和命令面板。 */
+  lede() {
+    const added = (EDITION.lede || []).filter(([need]) => this.app.has(need)).map(([, text]) => text);
+    return `这一期${added.length ? `加了${added.join("、")}，` : ""}界面换成了终端式的外壳，加了命令面板；`;
+  }
+
   /** 「去试试」：带到那个功能（go），或者做一个动作（run）。没有地方可去的条目不放按钮。 */
   tryButton(it, kind) {
     if (!it.action || (!it.go && !it.run)) return null;
@@ -66,6 +66,7 @@ export class WhatsNewView {
       if (it.run === "screen-runs") { this.app.openScreen({ runs: true }); return; }
       if (it.run === "watch-signals") { this.app.openWatchSignals(); return; }
       if (it.run === "strategies") { this.app.backtestStrategy("chandelier", { symbol: "600519.SH", name: "贵州茅台" }); return; }
+      if (it.run === "palette") { this.app.openPalette(); return; }
       this.app.go(it.go);
     };
     return h("button", { class: `btn btn-small ${kind}`, type: "button", onClick: run }, it.action, icon("forward"));

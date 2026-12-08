@@ -38,8 +38,29 @@ export const MODULES = [
   { id: "market", label: "行情", icon: "market", view: MarketView, tab: true, keywords: "hq market 自选 指数" },
   { id: "screen", label: "选股", icon: "screen", need: "screen", view: ScreenView, tab: true, keywords: "xg screen 选股记录" },
   { id: "backtest", label: "回测", icon: "backtest", view: BacktestView, tab: true, keywords: "hc backtest 策略 强化学习 对比 寻优" },
+  // 价格行为（终端版方案 4.4）：后端是 server/pa，iPhone 版没有。不进窄屏标签栏（标签栏最多 5 个模块 + 助手）：
+  // 窄屏从顶上的「更多」、命令面板、行情详情的按钮进来
+  { id: "pa", label: "价格行为", icon: "pa", need: "pa", backend: "pa", load: () => import("./pa/view.js"), css: ["/css/pa.css"],
+    keywords: "jgxw pa price action 价格行为 计划 证据 预测 关键位 交易倾向", actions: paActions },
   { id: "news", label: "快讯", icon: "news", view: NewsView, tab: true, keywords: "kx news 新闻 7x24" },
 ];
+
+/** 价格行为在命令面板里的操作：行情页正在看一只股票时「价格行为分析：<名字>」；价格行为页有结果时「带去问助手」。 */
+function paActions(app) {
+  const out = [];
+  const market = app.view("market");
+  const q = market && market.symbol && market.quote;
+  if (q && q.kind !== "index") {
+    out.push({ label: `价格行为分析：${q.name}`, hint: q.symbol, icon: "pa", keywords: `jgxw pa ${q.symbol} ${q.name}`,
+      run: () => app.go(`#/pa/${encodeURIComponent(q.symbol)}`) });
+  }
+  const pa = app.view("pa");
+  if (pa && pa.result && pa.tab === "analyze") {
+    out.push({ label: "把这次价格行为分析带去问助手", hint: pa.result.name, icon: "chat", keywords: "wzs ask 助手 价格行为",
+      run: () => pa.askAssistant() });
+  }
+  return out;
+}
 
 // ---------------------------------------------------------------- 状态 ----
 /** 一个模块现在的状态：
