@@ -267,8 +267,10 @@ Reproducibility 一节（PyTorch 的文档里没有这一条，以前误写成 P
     以后要导也只导 A 股上的 `dev`，`check` 不导；它还要东方财富的财报和估值数据。
   - 强化学习页的单次实验不加"放到 Colab 上跑"，仍在本机跑：表格 Q-learning，几秒钟的事，不算 8.9 说的"要跑一阵的"。
     **`POST /api/research/colab/export` 不收 `what: "rl"`，也没有 `rl` 这种运行**，那一页不放这个按钮。界面会话 12-09 08:30
-    提过接口的做法（导出收和 `POST /api/backtest/rl` 一样的请求体，导回记成研究模块的一次运行，`GET /api/research/runs?kind=rl`
-    列出来），用户要是改主意，照那个做法、照 `colab_rl` 的格式加。
+    提过做法（看到 leader 的决定后撤回了）：导出收和 `POST /api/backtest/rl` 一样的请求体；导回不用另开列表——强化学习页本来就有
+    记录（`/api/backtest/rl` 跑完存成 kind `"rl"` 的 artifact，`server/app.py` 的 `store.save_artifact("rl", …)`，回测页「记录」里列着），
+    照同样的 payload 存一条，加上在 Colab 上跑的标记和任务号。以前这里写过"强化学习页没有运行记录"，不对。
+    用户要是改主意，照这个做法、照 `colab_rl` 的格式加。
 
 ## 6. 参考了 Talyx 的什么
 
