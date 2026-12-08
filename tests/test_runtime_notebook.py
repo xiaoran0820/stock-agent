@@ -396,5 +396,12 @@ def test_assistant_tools_for_notebooks(client):
     cells = tools["runtime_notebook_read"]["handler"]({"notebook": nb_id})["cells"]
     assert [c["source"] for c in cells] == ["n = 5\nprint(n * 'ab')", "n + 1"]
     assert "没有这一格" in tools["runtime_notebook_run"]["handler"]({"notebook": nb_id, "cell": "nope"})["error"]
+    # 给用户看过（批准卡片上）以后这一格又被改了：助手把看过的那份放在 _shown_code 里传回来，对不上就不跑
+    shown = code_for({"notebook": nb_id, "cell": added})
+    tools["runtime_notebook_edit"]["handler"]({"notebook": nb_id, "cell": added, "source": "n * 100"})
+    out = tools["runtime_notebook_run"]["handler"]({"notebook": nb_id, "cell": added, "_shown_code": shown})
+    assert "改过了" in out["error"] and "outputs" not in out
+    out = tools["runtime_notebook_run"]["handler"]({"notebook": nb_id, "cell": added, "_shown_code": "n * 100"})
+    assert out["outputs"] == ["500"]
     client.post("/api/runtime/settings", json={"enabled": False})
     assert "没有打开" in tools["runtime_notebooks"]["handler"]({})["error"]

@@ -510,8 +510,11 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
         cell = next((c for c in nb["cells"] if c["id"] == cell_id), None)
         if cell is None or cell["cell_type"] != "code":
             raise RuntimeProblem("没有这一格代码")
+        shown = args.get("_shown_code")                 # 批准卡片上给用户看的那份（助手执行时传回来，见 nb_code）
+        if isinstance(shown, str) and shown != cell["source"]:
+            raise RuntimeProblem("这一格在给用户看过以后又改过了，没有跑。要跑的话重新调用，让用户看到改过的代码再批准")
         kernel = kernels.get(nb_id)
-        started = kernel.execute(cell_id, cell["source"])
+        started = kernel.execute(cell_id, cell["source"])          # 跑的就是上面核对过的这一份
         if not kernel.wait(started["run"], AI_WAIT):
             return {"status": "running", "note": f"超过 {AI_WAIT:.0f} 秒还在跑，结果在笔记本页里看；要停就让用户点中断"}
         info = kernel.result(cell_id) or {}
@@ -609,7 +612,8 @@ def _tools(service: RuntimeService, notebooks: Notebooks, kernels: KernelManager
                 "required": ["notebook", "cell"]},
             "handler": guard(nb_run),
             # 参数里没有代码：批准卡片用它取出要跑的源码（docs/tx-agent-notes.md 第 6 节）。
-            # 批准和真的跑之间用户又改了这一格的话，跑的是改过的（跑的时候才读文件）。
+            # 给用户看过以后这一格又被改了（页面上、别的对话、外部 AI）怎么办：执行时参数里带 `_shown_code`（看过的那份），
+            # 对不上就不跑；没带的照跑的时候读到的跑。见 docs/tx-runtime-notes.md 9.4。
             "code_for": nb_code,
         },
         {
