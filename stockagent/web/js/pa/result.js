@@ -181,29 +181,62 @@ export function evidenceCard(r, meta, fn, noteCount) {
   const refs = Array.from({ length: noteCount }, (_, i) => fn.ref(i + 1)).filter(Boolean);
   return card(h("span", {}, term("证据", "pa:evidence"), refs.length ? h("span", { class: "fn-refs" }, ...refs) : null),
     { label: "证据", aside: items.length ? h("span", {}, term("达标", "pa:qualified"), ` ${ok} / ${items.length}`) : null },
-    items.length ? h("ul", { class: "pa-ev" }, ...items.map((e) => evidenceItem(e, meta)))
+    items.length ? h("ul", { class: "pa-ev" }, ...items.map((e) => evidenceItem(e, meta, r.symbol)))
       : h("p", { class: "hint" }, "这次没有可用的证据。"));
 }
 
-function evidenceItem(e, meta) {
+/** 一条证据。形态统计（方案 5.6，12-08 改）：五个数按不重叠的笔数算（detail.counting = "independent"），
+ *  逐日的数在 detail.daily，另起一行写明它不是独立样本；股票池的那条（symbol_scope 是 sector / market）
+ *  另写名单多大、样本分布在多少只多少周、样本最多的几只，和它自己的局限（detail.notes）。 */
+function evidenceItem(e, meta, symbol) {
   const c = e.context || {};
+  const d = e.detail || {};
+  const pool = e.symbol_scope && e.symbol_scope !== "single" ? d.pool || {} : null;
   const why = (e.fail_reason || "").replace(/^ev_\S+\s*/, "");
+  const scope = `${e.out_of_sample ? "样本外" : "样本内"}${d.counting === "independent" ? "不重叠的" : ""}`;
   const nums = [
-    h("span", {}, e.out_of_sample ? "样本外 " : "样本内 ", h("b", { class: "num" }, String(e.sample_size)), " 笔"),
+    h("span", {}, `${scope} `, h("b", { class: "num" }, String(e.sample_size)), " 笔"),
     h("span", {}, "胜率 ", h("b", { class: "num" }, rate(e.win_rate))),
     h("span", {}, "平均每笔 ", h("b", { class: pctCls(e.avg_return_pct) }, fmtPct(e.avg_return_pct))),
     isNum(c.baseline_avg_return_pct) ? h("span", {}, term("对照", "pa:baseline_avg_return_pct"), " ", h("b", { class: pctCls(c.baseline_avg_return_pct) }, fmtPct(c.baseline_avg_return_pct))) : null,
-    isNum(c.buy_hold_pct) ? h("span", {}, term("买入持有", "pa:buy_hold_pct"), " ", h("b", { class: pctCls(c.buy_hold_pct) }, fmtPct(c.buy_hold_pct))) : null,
+    isNum(c.buy_hold_pct) ? h("span", {}, term("买入持有", "pa:buy_hold_pct"), pool ? "（各只平均）" : " ", h("b", { class: pctCls(c.buy_hold_pct) }, fmtPct(c.buy_hold_pct))) : null,
     isNum(c.holding_days) ? h("span", {}, term("持有", "pa:holding_days"), " 约 ", h("b", { class: "num" }, String(c.holding_days)), " 根") : null,
-    isNum(e.max_drawdown_pct) ? h("span", {}, "最大回撤 ", h("b", { class: "num" }, fmtPct(e.max_drawdown_pct))) : null,
+    isNum(e.max_drawdown_pct) ? h("span", {}, pool ? "最大回撤（各只平均）" : "最大回撤 ", h("b", { class: "num" }, fmtPct(e.max_drawdown_pct))) : null,
   ];
-  const ind = e.detail && e.detail.independent;
+  const daily = d.daily;
   return h("li", { class: e.qualified ? "is-ok" : "is-fail" },
     h("div", { class: "pa-ev-top" }, h("b", {}, e.label || lab(meta, "evidence_kind", e.kind)),
       h("span", { class: `tag ${e.qualified ? "tag-ok" : "tag-watch"}` }, e.qualified ? "达标" : "没达标")),
     h("p", { class: "pa-ev-nums" }, ...nums.filter(Boolean)),
-    ind && isNum(ind.sample_size) ? h("p", { class: "pa-ev-sub" }, `不重叠的 ${ind.sample_size} 笔：胜率 ${rate(ind.win_rate)}，平均每笔 ${fmtPct(ind.avg_return_pct)}`) : null,
-    !e.qualified && why ? h("p", { class: "pa-ev-why" }, why) : null);
+    daily && isNum(daily.sample_size) ? h("p", { class: "pa-ev-sub" },
+      `逐日的 ${daily.sample_size} 笔：胜率 ${rate(daily.win_rate)}，平均每笔 ${fmtPct(daily.avg_return_pct)}（相邻几天常是同一段行情，不是独立样本）`) : null,
+    !e.qualified && why ? h("p", { class: "pa-ev-why" }, why) : null,
+    pool ? poolFacts(e, d, pool, symbol) : null);
+}
+
+/** 股票池那条证据另给的：名单多大、实际用到几只、样本分布在几只几周（同一天的样本会一起涨跌，周数比笔数更说明独立性），
+ *  样本最多的几只（看是不是集中在少数几只上；点了分析那一只，正在看的这只标"这只"、不做成链接），和这条统计自己的局限。 */
+function poolFacts(e, d, pool, symbol) {
+  const st = d.stocks || {};
+  const spread = [
+    isNum(pool.members) ? `名单 ${pool.members} 只` : null,
+    isNum(st.used) ? `用到 ${st.used} 只` : null,
+    isNum(st.with_samples) ? `有样本的 ${st.with_samples} 只` : null,
+  ].filter(Boolean).join("，");
+  const weeks = isNum(d.distinct_weeks) ? `样本落在 ${d.distinct_weeks} 个不同的周` : "";
+  const top = (d.top_stocks || []).filter((x) => x && x.symbol && isNum(x.sample_size));
+  const topSum = top.reduce((s, x) => s + x.sample_size, 0);
+  const share = top.length && e.sample_size > 0 ? `（这 ${top.length} 只占 ${Math.round((topSum / e.sample_size) * 100)}%）` : "";
+  const notes = (d.notes || []).filter(Boolean);
+  const same = (s) => Boolean(symbol) && String(s).toUpperCase() === String(symbol).toUpperCase();
+  return [
+    spread || weeks ? h("p", { class: "pa-ev-sub" }, [spread, weeks].filter(Boolean).join("；")) : null,
+    top.length ? h("p", { class: "pa-ev-sub pa-ev-top5" }, "样本最多的：",
+      ...top.flatMap((x, i) => [i ? "、" : "",
+        ...(same(x.symbol) ? [`${x.symbol}（这只）${x.sample_size} 笔`]
+          : [h("a", { href: `#/pa/${encodeURIComponent(x.symbol)}`, title: `分析 ${x.symbol}` }, x.symbol), ` ${x.sample_size} 笔`])]), share) : null,
+    notes.length ? h("ul", { class: "pa-ev-notes", "aria-label": "这条统计的局限" }, ...notes.map((t) => h("li", {}, t))) : null,
+  ];
 }
 
 // ---------------------------------------------------------- 和上一次比 ----

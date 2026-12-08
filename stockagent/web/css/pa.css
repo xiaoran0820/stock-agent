@@ -166,9 +166,9 @@
 
 /* 证据：每条一块，没达标的原因用琥珀 */
 .pa-ev { display: grid; }
-.pa-ev li { padding: var(--sp-2h) 0; border-bottom: 1px solid var(--line); }
-.pa-ev li:first-child { padding-top: 0; }
-.pa-ev li:last-child { padding-bottom: 0; border-bottom: 0; }
+.pa-ev > li { padding: var(--sp-2h) 0; border-bottom: 1px solid var(--line); }
+.pa-ev > li:first-child { padding-top: 0; }
+.pa-ev > li:last-child { padding-bottom: 0; border-bottom: 0; }
 .pa-ev-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
 .pa-ev-top b { font-size: var(--fs-sm); font-weight: 600; line-height: var(--lead-note); }
 .pa-ev-top .tag { margin-top: 2px; }
@@ -177,6 +177,10 @@
 .pa-ev-nums b:not(.up):not(.down) { color: var(--text); }
 .pa-ev-sub, .pa-ev-why { margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
 .pa-ev-why { color: var(--watch-text); }
+/* 股票池那条自己的局限：和 .pa-list 同一种圆点，字号跟着这一块的小号 */
+.pa-ev-notes { display: grid; gap: 2px; margin-top: var(--sp-1); }
+.pa-ev-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.pa-ev-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
 
 .pa-prev { font-size: var(--fs-sm); line-height: var(--lead-note); }
 
