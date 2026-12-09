@@ -53,6 +53,9 @@ export const MODULES = [
     keywords: "yj lh quant research 研究 量化 数据仓 股票池 因子 IC 分层 模型 资产配置 组合回测 参数扫描 热力图 滚动验证 稳健性 留出期 成果库 运行记录 colab" },
   { id: "news", label: "快讯", icon: "news", view: NewsView, tab: true, keywords: "kx news 新闻 7x24" },
   { id: "runtime", label: "运行环境", icon: "panel", need: "runtime", backend: "runtime", load: () => import("./runtime/view.js"), css: ["/css/runtime.css"], keywords: "yxhj bjb python notebook jupyter ipynb 笔记本 代码 colab" },
+  // 助手的设置（tx-agent，后端是 server/agent）：默认权限档、Bot、定时任务、通知、个性化和记忆、知识库、技能、联网搜索、用量。
+  // 不进导航：从设置页、命令面板、对话输入框下面的权限菜单进来；样式 agent.css 在 index.html 里一开始就载入了（助手面板也用）
+  { id: "agent", label: "助手设置", icon: "chat", need: "agent", backend: "agent", load: () => import("./agent/view.js"), nav: false, keywords: "zssz zhushou agent bot 群组 定时任务 通知 渠道 telegram 飞书 discord pushplus 记忆 个性化 知识库 技能 skill 联网搜索 exa tavily 用量 预算 价格 权限" },
 ];
 
 /** 价格行为在命令面板里的操作：行情页正在看一只股票时「价格行为分析：<名字>」；价格行为页有结果时「带去问助手」。 */
