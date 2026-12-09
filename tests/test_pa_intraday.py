@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from .pa_helpers import frame, minute_bars_for, minute_frame
+from .pa_helpers import bars_for, frame, minute_bars_for, minute_frame
 from .test_tools_screen_signals import _no_recommending
 from stockagent.data import service as ds
 from stockagent.markets import MARKET_TZ, default_rules, parse_symbol
@@ -115,8 +115,20 @@ def test_analysis_on_5_minute_bars():
     assert any(lv["label"].startswith("5 分钟级别") for lv in r["levels"])
     core = [e for e in r["evidence"] if e["kind"] != "pattern_stat"]
     assert core and all("日 K" in e["data_source"] for e in core)          # 三个自有策略照旧用日 K
+    info = r["intraday"]                                                    # 页面画分钟 K 线图、写说明用的几样
+    assert info["period"] == 5 and info["last"] == as_of and info["bars"] == 576 and len(info["first"]) == 16
+    assert info["approx"] is False and info["cut_from"] is None and info["dropped_bars"] == 0
+    assert info["pool_note"] == texts.INTRADAY_POOL_NOTE
     _no_recommending(json.dumps(r, ensure_ascii=False))
     _no_recommending(json.dumps(pa_api.brief(r), ensure_ascii=False))
+
+
+def test_daily_results_have_no_intraday_block():
+    r = pl.analyze("600519", timeframe="1d", bars=bars_for(frame()), save=False)
+    assert r["intraday"] is None
+    asked: list = []
+    ev = pl.evidence_for("600519", timeframe="5m", bars=bars_of("600519"), pool_lookup=lambda **kw: asked.append(kw))
+    assert ev["intraday"]["period"] == 5 and texts.INTRADAY_POOL_NOTE in ev["notes"] and asked == []   # 分钟周期不去问股票池
 
 
 @pytest.mark.parametrize("code", ["00700.HK", "AAPL"])
@@ -211,6 +223,25 @@ def test_minute_predictions_are_recorded_and_checked(tmp_path):
     ps = pl.prediction_stats(store, "600519.SH", "5m")
     assert ps["recorded"] == 4 and ps["next_bar"]["resolved"] == 1 and ps["next_phase"]["resolved"] == 1
     assert pl.prediction_stats(store, "600519.SH", "1d")["recorded"] == 0    # 各周期分开记
+    store.close()
+
+
+def test_minute_predictions_that_scrolled_out_cannot_be_checked(tmp_path):
+    """分析的那根滚出能取到的那一段以后，那几条预测再也对不了答案：数出来写明，不说"再分析一次会补上"。"""
+    store = PaStore(tmp_path / "pa.db")
+    m = minute_frame(days=10)
+    early = minute_bars_for(m.iloc[:120], "600519", "5m")
+    r = pl.analyze("600519", timeframe="5m", bars=early, store=store, stance="extreme")
+    later = KlineFeatures(m.iloc[200:].reset_index(drop=True), "5 分钟")      # 现在取得到的那一段从第 200 根起
+    assert later.dates[0] > r["as_of"]
+    pl.resolve_predictions(store, "600519.SH", "5m", later)
+    assert pl.unresolvable_predictions(store, "600519.SH", "5m", later) == 2      # 下一根、下一段各一条
+    ps = pl.prediction_stats(store, "600519.SH", "5m", unresolvable=2)
+    assert ps["unresolvable"] == 2 and ps["next_bar"]["resolved"] == 0
+    assert any(n.startswith("2 条分钟周期的预测核对不了") for n in ps["notes"])
+    assert any("滚出去以后就核对不了" in n for n in ps["notes"])
+    assert pl.unresolvable_predictions(store, "600519.SH", "1d", later) == 0     # 日线找不到不算这一种
+    assert pl.prediction_stats(store)["unresolvable"] is None                     # 不带 symbol 查时没数
     store.close()
 
 

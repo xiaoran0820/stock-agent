@@ -117,14 +117,16 @@ def register(deps) -> dict:
     @app.get("/api/pa/predictions/stats")
     def pa_prediction_stats(symbol: str | None = Query(None, max_length=40), timeframe: str | None = Query(None, max_length=8)):
         tf = _run(pipeline.normalize_timeframe, timeframe) if timeframe else None
-        sym = None
+        sym, lost = None, None
         if symbol:
-            sym = pipeline.ds.resolve(symbol).canonical
+            sym, lost = pipeline.ds.resolve(symbol).canonical, 0
             for t in ([tf] if tf else pipeline.TIMEFRAME_IDS):
                 if store.pending_predictions(sym, t):
                     bars = _run(pipeline.load_bars, sym, t)
-                    pipeline.resolve_predictions(store, sym, t, pipeline.KlineFeatures(bars.df, bars.unit))
-        return pipeline.prediction_stats(store, sym, tf)
+                    feats = pipeline.KlineFeatures(bars.df, bars.unit)
+                    pipeline.resolve_predictions(store, sym, t, feats)
+                    lost += pipeline.unresolvable_predictions(store, sym, t, feats)    # 分钟周期滚出去的，核对不了
+        return pipeline.prediction_stats(store, sym, tf, unresolvable=lost)
 
     @app.get("/api/evidence")
     def evidence(symbol: str = Query(..., min_length=1, max_length=40), stance: str | None = Query(None, max_length=20),

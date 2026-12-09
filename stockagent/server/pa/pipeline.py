@@ -415,6 +415,15 @@ def resolve_predictions(store: PaStore, symbol: str, timeframe: str, feats: Klin
             base_brier=stats.brier(base, actual))
 
 
+def unresolvable_predictions(store: PaStore, symbol: str, timeframe: str, feats: KlineFeatures) -> int:
+    """分钟周期：分析的那根已经滚出能取到的那一段（比现在取得到的第一根还早），这些预测再也对不了答案，一直算没对过的。
+    日线、周线、月线不算：那里找不到多半是停牌或者数据源改了，不是取不到。"""
+    if timeframe not in INTRADAY or not feats.n:
+        return 0
+    first = feats.dates[0]
+    return sum(1 for p in store.pending_predictions(symbol, timeframe) if str(p["as_of"]) < first)
+
+
 def _hit_stats(rows: list[dict]) -> dict:
     out = {}
     for kind in ("next_bar", "next_phase"):
@@ -433,8 +442,10 @@ def _hit_stats(rows: list[dict]) -> dict:
     return out
 
 
-def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None) -> dict:
-    """预测的命中率。按历史数的（history）放在最外层；AI 模式下模型给的（ai）单独算一份放在 `ai` 里，不混在一起。"""
+def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None,
+                     unresolvable: int | None = None) -> dict:
+    """预测的命中率。按历史数的（history）放在最外层；AI 模式下模型给的（ai）单独算一份放在 `ai` 里，不混在一起。
+    unresolvable：分钟周期里核对不了的条数（`unresolvable_predictions`，带 symbol 查的时候才数得出来，没数就是 None）。"""
     rows = store.resolved_predictions(symbol, timeframe)
     hist = [r for r in rows if r.get("method", "history") == "history"]
     by_ai = [r for r in rows if r.get("method") == "ai"]
@@ -443,11 +454,15 @@ def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str |
     notes = [texts.PREDICTION_NOTE,
              "只算已经对过答案的：下一根要等它定下来，下一段要等 10 根以后。"
              "再分析一次这只股票、或者带 symbol 查这里，会补上还没对的。"]
+    if timeframe in INTRADAY:
+        notes.append("分钟周期的预测要趁分析的那根还在能取到的那一段里对答案（分钟 K 只取得到最近一段），滚出去以后就核对不了")
+    if unresolvable:
+        notes.append(f"{unresolvable} 条分钟周期的预测核对不了：分析的那根已经滚出能取到的那一段，一直算没对过答案的，不进命中率")
     if total and not hist:
         notes.append("记下的预测还都没到对答案的时候")
     if total_ai:
         notes.append("AI 模式下模型给的预测单独算（ai），和按历史数的分开对照")
-    return {"symbol": symbol, "timeframe": timeframe, "recorded": total, **_hit_stats(hist), "notes": notes,
+    return {"symbol": symbol, "timeframe": timeframe, "recorded": total, "unresolvable": unresolvable, **_hit_stats(hist), "notes": notes,
             "ai": {"recorded": total_ai, **_hit_stats(by_ai)} if total_ai else None}
 
 
@@ -826,6 +841,7 @@ def analyze(symbol: str, *, timeframe: str = "1d", risk_pct: float | None = None
         "previous": _previous_public(prev, decision["action"], decision["direction"], store, bars),
         "next_bar": next_bar, "next_phase": next_phase, "usage": None,
         "features": {**snapshot_dict(snap), "tick": bars.tick, "lot": bars.lot},
+        "intraday": intraday_info(bars),
         "disclaimer": texts.DISCLAIMER,
     }
     result = plain(result)
@@ -855,6 +871,18 @@ def intraday_notes(bars: Bars) -> list[str]:
     if bars.rules.t_plus_1:
         out.append("A 股当天买的当天不能卖：分钟线上按交易日算，成交那天剩下的几根都不能出场")
     return out
+
+
+def intraday_info(bars: Bars) -> dict | None:
+    """分钟周期的几样，给页面画图、写说明用（日线、周线、月线是 None）：这一段从哪根到哪根（时刻标签和 as_of 同一套）、几根、
+    来源、开高低是不是近似的（港股）、从哪天起用的（这一段里有除权除息时）、去掉了几根还没定下来的、复权数据没取到（认不出除权），
+    以及股票池的形态统计为什么没有。"""
+    if not bars.intraday:
+        return None
+    first, last = labels_of(bars)
+    return {"period": INTRADAY.get(bars.timeframe), "first": first, "last": last, "bars": int(len(bars.df)),
+            "source": bars.source, "approx": bool(bars.approx), "cut_from": bars.cut_from,
+            "dropped_bars": int(bars.dropped_bars), "degraded": bool(bars.degraded), "pool_note": texts.INTRADAY_POOL_NOTE}
 
 
 def labels_of(bars: Bars) -> list[str]:
@@ -913,7 +941,7 @@ def evidence_for(symbol: str, *, timeframe: str = "1d", stance: str | None = Non
     if bars.sym.market == "CN":
         notes.append("A 股普通账户不能做空，只算做多方向")
     return plain({"symbol": bars.sym.canonical, "name": bars.name, "timeframe": tf, "as_of": as_of, "stance": st.public(),
-                  "evidence": evidence, "notes": notes, "disclaimer": texts.DISCLAIMER})
+                  "evidence": evidence, "notes": notes, "intraday": intraday_info(bars), "disclaimer": texts.DISCLAIMER})
 
 
 def track_run(store: PaStore, rid: str, now: datetime | None = None) -> dict | None:
