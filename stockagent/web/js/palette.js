@@ -10,6 +10,8 @@ import { debounce, fill, h, icon, leave } from "./ui.js";
 
 const MAX_STOCKS = 8;
 const CODE_LIKE = /^[A-Za-z0-9.]{2,12}$/;
+/** 一项的身份：组 + 名字 + 代码（命令每次 render 都重新生成，不能按对象比）。 */
+const itemKey = (it) => `${it.group}|${it.label}|${it.code || ""}`;
 
 /** commands()：每次打开、每次输入时调用，返回 [{ group: "去哪儿" | "操作", label, hint, icon, keywords, run }]。
  *  openStock(result)：选了一只股票。 */
@@ -30,10 +32,11 @@ export class Palette {
     this.opener = document.activeElement;
     this.stocks = [];
     this.active = 0;
+    this.moved = false;
     this.input = h("input", { type: "text", role: "combobox", "aria-expanded": "true", "aria-controls": "palette-list",
       "aria-autocomplete": "list", "aria-label": "搜索股票、功能和操作", placeholder: "搜索股票、功能和操作",
       autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", enterkeyhint: "go",
-      onInput: () => { this.active = 0; this.render(); this.searchSoon(); },
+      onInput: () => { this.active = 0; this.moved = false; this.render(); this.searchSoon(); },
       onKeydown: (e) => this.onKey(e) });
     this.input.value = text;
     this.list = h("div", { class: "palette-list", id: "palette-list", role: "listbox", "aria-label": "结果" });
@@ -97,7 +100,15 @@ export class Palette {
 
   render() {
     if (!this.overlay) return;
+    // 用方向键或鼠标挪过选中项以后，选中的跟着那一项走，不跟着下标：搜股票的结果晚到、插在最前面时（输入「mcp」会先列命令，
+    // 再插进一只名字里带 MCP 的 ETF 和「打开代码 MCP」），只认下标的话，按 ↓ 选好的命令会悄悄换成上面那一项，回车跑的是别的。
+    // 没挪过的照旧停在第一项（最先匹配的）
+    const was = this.moved && this.shown ? this.shown[this.active] : null;
     this.shown = this.items();
+    if (was) {
+      const i = this.shown.findIndex((it) => itemKey(it) === itemKey(was));
+      if (i >= 0) this.active = i;
+    }
     if (this.active >= this.shown.length) this.active = Math.max(0, this.shown.length - 1);
     const rows = [];
     let group = null;
@@ -108,7 +119,7 @@ export class Palette {
       }
       rows.push(h("button", { class: "palette-item", type: "button", role: "option", id: `palette-opt-${i}`, tabindex: "-1",
         "aria-selected": String(i === this.active),
-        onPointermove: () => { if (this.active !== i) { this.active = i; this.mark(); } },
+        onPointermove: () => { if (this.active !== i) { this.active = i; this.moved = true; this.mark(); } },
         onClick: () => this.run(i) },
         icon(it.icon || "forward"),
         h("span", { class: "pi-label" }, it.label),
@@ -138,8 +149,8 @@ export class Palette {
   onKey(e) {
     if (e.isComposing || e.keyCode === 229) return;        // 输入法还在组字
     const n = this.shown ? this.shown.length : 0;
-    if (e.key === "ArrowDown") { e.preventDefault(); if (n) { this.active = (this.active + 1) % n; this.mark(); } }
-    else if (e.key === "ArrowUp") { e.preventDefault(); if (n) { this.active = (this.active - 1 + n) % n; this.mark(); } }
+    if (e.key === "ArrowDown") { e.preventDefault(); if (n) { this.active = (this.active + 1) % n; this.moved = true; this.mark(); } }
+    else if (e.key === "ArrowUp") { e.preventDefault(); if (n) { this.active = (this.active - 1 + n) % n; this.moved = true; this.mark(); } }
     else if (e.key === "Enter") { e.preventDefault(); this.run(this.active); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); this.close(); }
     else if (e.key === "Tab") e.preventDefault();          // 焦点留在输入框里（面板是模态的）
