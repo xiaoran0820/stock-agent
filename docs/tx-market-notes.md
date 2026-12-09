@@ -218,8 +218,8 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 ## 9. 还没做的
 
 - 浏览器里按 1440 / 1024 / 390、深浅两套的截图还没做完（第 10 节的"验到哪里"）。
-- 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（Yahoo、贵金属、CoinGecko，要密钥的四家，
-  MT5 / IB Gateway / 富途 OpenD）、美股热力图按行业分组还在做。
+- 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（第 11 节）做了不要密钥的三家和要密钥的四家，
+  MT5 / IB Gateway / 富途 OpenD、看板里用上这些数据源、美股热力图按行业分组还在做。
 
 ## 10. 看板页（前端，2026-12-09）
 
@@ -246,3 +246,63 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
   - 五个市场的总览、事件、自选表、公式选股、数据源都打开过；新建自选表、搜索加股票、批量添加（认不出的那条说了原因）、
     新建分组、移到分组、公式选股跑一次（沪深300 的 300 只里 113 只符合）、数据源"测一下"都点过。
   - 当时网络不稳：腾讯的 `qt.gtimg.cn`、`proxy.finance.qq.com` 读超时，东方财富连不上，币安一次 15 秒。页面都给了说明和重试。
+
+## 11. 可以登记的数据源（方案 8.7，2026-12-09）
+
+数据源页最底下一栏「可以登记的数据源」：每家写明给哪些市场、哪些数据、要不要密钥，可以打开 / 关掉、填设置和密钥、测试、
+「试一下」取 K 线和报价。原来的那些固定来源（腾讯、东方财富……）不在这里，照旧在上面几栏。
+
+### 11.1 怎么搭的
+
+- 文件：`stockagent/data/providers/`（`base.py` 是共用的规矩，每家一个文件，要密钥的四家在 `keyed.py`，登记在 `__init__.py` 的
+  `CLASSES`）；`server/market/providers.py` 管启用、设置、密钥、缓存和状态；接口在 `server/market/api.py`；
+  页面是 `web/js/market2/providers.js`。
+- 接口：`GET /api/market/providers`、`PUT /api/market/providers/{id}`（`enabled`、`settings`、`secrets`、`clear`）、
+  `POST /api/market/providers/{id}/test`、`GET /api/market/providers/{id}/quote?symbols=`、
+  `GET /api/market/providers/{id}/bars?symbol=&interval=&count=`，CoinGecko 另有 `…/coingecko/top`、`…/coingecko/series`。
+- 存在数据目录的 `market_sources.json`（权限 600，先写临时文件再换名，和 AI 设置一样）。给页面的内容里没有密钥，
+  只有"填没填"（`secrets_set`）；密钥框留空表示不改，`clear` 才清掉。改了设置或密钥，上次的测试结果作废、缓存清掉。
+- 默认全部关着。取数据要三样都满足：打开了、必填的填全了、这台电脑上能用。「测试」不用先打开，但要填全：
+  没填全回 400，也不记一条"测试没通过"，页面上按钮先灰掉、说缺哪几项。
+- 发请求的规矩（`base.Provider.request`），每家都一样：
+  - 每家自己一个 `requests.Session`，`trust_env=False`，不用环境变量里的代理和凭据；
+  - 只去这家登记的主机，只用 https（测试用的本机地址除外）；
+  - 不跟随跳转，3xx 当错误；
+  - 密钥只放请求头、请求体或 Basic 认证，不进网址，测试逐家核对网址里没有密钥；
+  - 按设置里的「每分钟最多请求几次」排队。
+- 缓存：报价 30 秒；K 线按周期 30 秒（1 分）到 10 分钟（日）。
+- 助手多两个只读工具：`market_provider_bars`、`market_provider_quote`（副作用是 read）。按量计费的 Databento 不给助手
+  （`providers.NO_ASSISTANT`），只能在页面上自己点。
+
+### 11.2 各家和实测
+
+| 数据源 | 给什么 | 验到哪里 |
+|---|---|---|
+| Yahoo Finance（v8 chart） | 美股、港股、A 股（北交所没有）和几个指数的 K 线、延时报价；分钟 K 线最多 7~60 天；港股没有 1 小时 | 这台电脑 12-08、12-09 都回 429，解析只用按格式造的样例测过 |
+| 贵金属现货 | 历史用 Dukascopy 的分钟文件（bi5，LZMA 压缩），报价用 Swissquote 的公开报价 | Swissquote 取到了（12-09 黄金 买 3753.35 / 卖 3753.99）；Dukascopy 12-08 连不上、12-09 回 503，解码只用造的数据测过 |
+| CoinGecko | 报价、市值前 250、每天的历史（没有 K 线）；可以填 Demo key（放请求头） | 12-09 取到了（比特币 47,251 美元） |
+| Tushare Pro | A 股个股不复权日线（daily），成交量按 1 手 = 100 股换成股 | 没有用真实密钥验证过 |
+| Alpaca | 美股 1、5、15 分钟和日线（2016 年起） | 没有用真实密钥验证过 |
+| Sharadar（Nasdaq Data Link） | 美股日线（SHARADAR/SEP，含退市股，按拆股调整） | 没有用真实密钥验证过 |
+| Databento | 美股 1 分钟和日线，按量计费 | 没有用真实密钥验证过 |
+
+要密钥的四家只对本机的模拟服务测过（`tests/test_market2_providers_keyed.py`）。接口的依据，2026-12-09 查：
+
+- Alpaca：官方文档 `docs.alpaca.markets/reference/stockbars`。
+- Tushare：官方文档 `tushare.pro/document/1?doc_id=130`（HTTP 接口说明）和 `document/2?doc_id=27`（daily）。
+- Databento：官方客户端 databento-python 的源码。认证是 Basic，密钥当用户名、密码空着；取数和问价都是 POST 表单。
+  文档页上没读到 HTTP 的 `encoding=json`、`pretty_px`、`pretty_ts` 三个参数，这三个照 Talyx。
+- Nasdaq Data Link：文档页 12-09 跳转到了别的地址，没读到原文，表接口的写法照官方 Python 客户端 nasdaq-data-link 的源码。
+- 各家的实测结论（免费账号的限制、错误码）照 Talyx 写明的。
+
+### 11.3 自己定的
+
+- Nasdaq Data Link 的密钥放请求头 `x-api-token`，这是官方 Python 客户端的做法；Talyx 放在网址参数 `api_key` 里，
+  这里不照它，免得密钥出现在网址里。
+- Alpaca 不给 1 小时 K 线：它按 UTC 整点切，不按开盘时间（Talyx 实测）。免费账号最近 15 分钟的 SIP 数据取不到，
+  结束时间截到 15 分钟前，结果里写明。
+- Tushare 只做个股日线，指数、ETF 要别的接口和更多积分。限流和积分不够都可能回 40203，先按文字认出限流。
+- Databento 每次取之前先问价（问价不收费），超过「每次最多花多少美元」（默认 0.5）就不取；「测试」只调不收费的
+  `metadata.list_datasets`。
+- 时间段超过一家一次能取的天数时截短，结果里写明"一次最多取 N 天，从哪天起"。
+- 数据源页的「试一下」是为了让人在打开之前就看到这家给的数据长什么样，结果只显示、不存。

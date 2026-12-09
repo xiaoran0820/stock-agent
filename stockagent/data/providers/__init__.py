@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from .base import INTERVALS, Config, Field, NotConfigured, Provider, ProviderError
 from .coingecko import CoinGecko
+from .keyed import Alpaca, Databento, Sharadar, Tushare
 from .precious import PreciousSpot
 from .yahoo import Yahoo
 
-CLASSES: tuple[type[Provider], ...] = (Yahoo, PreciousSpot, CoinGecko)
+CLASSES: tuple[type[Provider], ...] = (Yahoo, PreciousSpot, CoinGecko, Tushare, Alpaca, Sharadar, Databento)
 
 KINDS = {"public": "不要密钥", "key": "要自己的密钥", "local": "本机程序"}
 

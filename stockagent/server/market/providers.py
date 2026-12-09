@@ -24,7 +24,9 @@ _CACHE_MAX = 200
 
 
 # 助手的工具不替用户取这几家（按量收费的，取一次花一次钱；页面上用户自己点才取）
-NO_ASSISTANT: dict[str, str] = {}
+NO_ASSISTANT: dict[str, str] = {
+    "databento": "Databento 按量收费，取一次花一次钱：助手不替你取，要看的话在看板「数据源」页自己点「试一下」",
+}
 
 
 class ProviderInputError(ValueError):
@@ -120,7 +122,10 @@ class Hub:
                 f = fields.get(key)
                 if f is None or f.kind == "secret":
                     raise ProviderInputError(f"{sp(p.name)}没有「{str(key)[:30]}」这项设置")
-                e["settings"][key] = f.clean(value)
+                try:
+                    e["settings"][key] = f.clean(value)
+                except ValueError as exc:
+                    raise ProviderInputError(str(exc)) from None
                 changed = True
             for key, value in (secrets or {}).items():
                 f = fields.get(key)
@@ -156,6 +161,9 @@ class Hub:
         reason = p.unavailable()
         if reason:
             raise ProviderInputError(f"{sp(p.name)}在这台电脑上用不了：{reason}")
+        missing = self.view(pid)["missing"]
+        if missing:                                        # 没填全就不发请求，也不记一条"测试没通过"
+            raise ProviderInputError(f"{sp(p.name)}还缺「{'」「'.join(missing)}」：先填好、保存，再测试")
         cfg = self.config(pid)
         t0 = time.time()
         try:

@@ -142,8 +142,10 @@ export class ProvidersBox {
       "aria-disabled": busy || (!p.enabled && p.unavailable) ? "true" : null,
       title: !p.enabled && p.unavailable ? `用不了：${p.unavailable}` : null,
       onClick: () => this.setEnabled(p, !p.enabled) }, p.enabled ? "关掉" : "打开");
-    const test = h("button", { class: "btn btn-small", type: "button", "aria-disabled": busy || p.unavailable ? "true" : null,
-      title: p.unavailable ? `用不了：${p.unavailable}` : "发一个最小的请求，看通不通（不用先打开）",
+    const lacking = p.missing.length ? `先填「${p.missing.join("」「")}」并保存，再测试` : null;
+    const test = h("button", { class: "btn btn-small", type: "button",
+      "aria-disabled": busy || p.unavailable || lacking ? "true" : null,
+      title: p.unavailable ? `用不了：${p.unavailable}` : lacking || "发一个最小的请求，看通不通（不用先打开）",
       onClick: () => this.test(p) }, busy ? h("span", { class: "spinner" }) : null, busy ? "正在测" : "测试");
     const why = !p.enabled ? "先打开它才会去取" : p.missing.length ? `还缺「${p.missing.join("」「")}」` : p.unavailable;
     const tryBtn = h("button", { class: "btn btn-small btn-quiet", type: "button", "aria-disabled": p.ready ? null : "true",
@@ -254,6 +256,7 @@ export class ProvidersBox {
 
   async test(p) {
     if (this.busy.has(p.id) || p.unavailable) return;
+    if (p.missing.length) { toast(`先填「${p.missing.join("」「")}」并保存，再测试`); return; }
     this.busy.add(p.id);
     this.replace(p);                                       // 按钮换成"正在测"
     try {

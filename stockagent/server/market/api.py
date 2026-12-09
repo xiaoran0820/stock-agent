@@ -286,7 +286,7 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
          "handler": t_watch_events},
     ]
     if hub is not None:
-        ids = list(hub.providers)
+        ids = [pid for pid in hub.providers if pid not in providers_mod.NO_ASSISTANT]
         out += [
             {"name": "market_provider_bars", "title": "从登记的数据源取 K 线",
              "description": "从用户在看板「数据源」页打开了的数据源取 K 线（Yahoo Finance、贵金属现货等，source 是数据源的 id）。"

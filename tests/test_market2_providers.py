@@ -35,19 +35,34 @@ from .test_market2_fakes import fake_net, no_recommending, sample  # noqa: F401
 # ------------------------------------------------------------ 本机的模拟服务 ----
 
 class Mock:
-    """按路径回固定的内容，记下每个请求（方法、路径、查询参数、请求头）。"""
+    """按路径回固定的内容（或者按请求现算：callable(请求) -> (状态码, 内容, 请求头)），记下每个请求
+    （方法、路径、查询参数、请求头、请求体）。"""
 
     def __init__(self):
-        self.routes: dict[str, tuple[int, bytes, dict]] = {}
+        self.routes: dict[str, object] = {}
         self.requests: list[dict] = []
         mock = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
+                self.serve()
+
+            def do_POST(self):  # noqa: N802
+                self.serve()
+
+            def serve(self):
                 parts = urlsplit(self.path)
-                mock.requests.append({"path": parts.path, "query": parse_qs(parts.query), "raw": self.path,
-                                      "headers": {k.lower(): v for k, v in self.headers.items()}})
-                status, body, headers = mock.routes.get(parts.path, (404, b'{"error":"not found"}', {}))
+                size = int(self.headers.get("Content-Length") or 0)
+                req = {"method": self.command, "path": parts.path, "query": parse_qs(parts.query), "raw": self.path,
+                       "headers": {k.lower(): v for k, v in self.headers.items()},
+                       "body": self.rfile.read(size) if size else b""}
+                mock.requests.append(req)
+                route = mock.routes.get(parts.path, (404, b'{"error":"not found"}', {}))
+                status, body, headers = route(req) if callable(route) else route
+                if isinstance(body, (dict, list)):
+                    body = json.dumps(body).encode()
+                elif isinstance(body, str):
+                    body = body.encode()
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
@@ -63,6 +78,9 @@ class Mock:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def add(self, path: str, body, status: int = 200, headers: dict | None = None) -> None:
+        if callable(body):
+            self.routes[path] = body
+            return
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
