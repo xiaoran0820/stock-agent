@@ -436,14 +436,19 @@ def parse_command(text: str) -> tuple[str, str] | None:
     return (name, arg.strip()) if name else None
 
 
+def command_list(service: Any) -> list[dict]:
+    """/help 列的、页面输入框里打 / 时提示的：软件的命令，加上开着的技能（「/技能名 要说的话」）。"""
+    skills = getattr(service, "skills", None)
+    listed = [{"name": "/" + r["name"], "args": "[要说的话]", "text": r["description"], "skill": True}
+              for r in (skills._enabled() if skills is not None else [])]
+    return HELP + listed
+
+
 def run_command(service: Any, cid: str, name: str, arg: str) -> dict:
     """执行一条 / 命令，返回 {command, message, settings}。不开始新的一轮，也不记进对话。"""
     settings = service.convs.get(cid)
     if name == "help":
-        skills = getattr(service, "skills", None)
-        listed = [{"name": "/" + r["name"], "args": "[要说的话]", "text": r["description"]}
-                  for r in (skills._enabled() if skills is not None else [])]
-        return {"command": name, "message": "可用的命令", "commands": HELP + listed}
+        return {"command": name, "message": "可用的命令", "commands": command_list(service)}
     if name == "plan":
         on = {"开": True, "on": True, "关": False, "off": False}.get(arg.lower(), None if arg else not settings["plan_mode"])
         if on is None:

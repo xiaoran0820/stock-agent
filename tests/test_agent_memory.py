@@ -195,7 +195,9 @@ def test_a_slash_command_brings_the_skill_into_this_turn(one):
     one.svc.skills.create("复盘", "收盘后复盘", "先看涨跌幅，再看新闻【这里】")
     cid = one.new()
     listed = inputs_mod.send(one.svc, cid, "/help")["commands"]
-    assert {"name": "/复盘", "args": "[要说的话]", "text": "收盘后复盘"} in listed
+    assert {"name": "/复盘", "args": "[要说的话]", "text": "收盘后复盘", "skill": True} in listed
+    assert listed == inputs_mod.command_list(one.svc)                  # 输入框里打 / 时的提示（GET /api/agent/commands）一样
+    assert not any(c.get("skill") for c in inputs_mod.HELP)
     sent = inputs_mod.send(one.svc, cid, "/复盘 PLAIN 今天的情况", origin="local")
     assert sent["command"] is None
     messages = one.idle(cid)

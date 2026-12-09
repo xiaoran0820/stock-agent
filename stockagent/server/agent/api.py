@@ -29,6 +29,7 @@ from .knowledge import MAX_DOC_CHARS, KnowledgeError
 from .memory import MAX_MEMORIES, MAX_TEXT, MemoryError_
 from .notify import RUN_STATES, SUB_KINDS, NotifyError
 from .persona import SKILL_PRESETS, PersonaError
+from .search import MAX_QUERY, SearchError
 from .service import CODE_NOTE, PLAN_GO, AgentService
 from .usage import CURRENCIES, UsageError
 
@@ -172,6 +173,18 @@ class TaskBody(BaseModel):
 
 class RunBody(BaseModel):
     note: str = Field(default="", max_length=1000)
+
+
+class SearchBody(BaseModel):
+    provider: str | None = Field(default=None, max_length=20)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=200)   # 没给 / "" = 用原来的（换了服务或地址要重填）
+    max_results: int | None = None
+    enabled: bool | None = None
+
+
+class SearchTestBody(BaseModel):
+    query: str = Field(default="", max_length=MAX_QUERY)
 
 
 class SendBody(BaseModel):
@@ -336,7 +349,7 @@ def register(deps) -> dict:
 
     @app.get("/api/agent/commands")
     def agent_commands():
-        return {"commands": inputs_mod.HELP}
+        return {"commands": inputs_mod.command_list(service)}
 
     @app.post("/api/agent/conversations/{cid}/attachments")
     def agent_attachment_upload(cid: str, body: UploadBody):
@@ -721,6 +734,36 @@ def register(deps) -> dict:
         if not service.skills.delete(sid[:40]):
             raise HTTPException(404, "没有这个技能")
         return {"ok": True}
+
+    # ---------------------------------------------------------- 第 8 项：联网搜索 ----
+    def _search_call(fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except SearchError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+
+    @app.get("/api/agent/search")
+    def agent_search_view():
+        return service.websearch.view()
+
+    @app.put("/api/agent/search")
+    def agent_search_save(body: SearchBody):
+        _search_call(service.websearch.save, body.provider, body.base_url, body.api_key, body.max_results, body.enabled)
+        return service.websearch.view()
+
+    @app.delete("/api/agent/search")
+    def agent_search_clear():
+        service.websearch.clear()
+        return service.websearch.view()
+
+    @app.post("/api/agent/search/test")
+    def agent_search_test(body: SearchTestBody):
+        """用存好的设置真的搜一次（服务商照常收费；在线程池里跑，最多等 30 秒）。搜没搜成都回 200，看 ok 和 detail。"""
+        return _search_call(service.websearch.test, body.query)
+
+    @app.get("/api/agent/search/log")
+    def agent_search_log(limit: int = Query(100, ge=1, le=500)):
+        return {"log": service.websearch.log(limit), "month": service.websearch.month()}
 
     @app.get("/api/agent/refs")
     def agent_refs(q: str = Query("", max_length=40), limit: int = Query(12, ge=1, le=30)):

@@ -28,6 +28,7 @@ from .knowledge import Knowledge
 from .memory import Memory
 from .notify import Notifier
 from .persona import Persona, Skills
+from .search import Search
 from .usage import Usage
 
 log = logging.getLogger(__name__)
@@ -136,6 +137,7 @@ class AgentService:
         self.memory = Memory(self)
         self.knowledge = Knowledge(self)
         self.skills = Skills(self)
+        self.websearch = Search(self)       # 第 8 项：联网搜索（没设置时工具不给模型）
 
     def remote_code_allowed(self) -> bool:
         """不在这台电脑上发起的一轮能不能跑代码、能不能在别的设备上批准跑代码（方案 8.10）。查不出来按不能。"""
@@ -306,7 +308,7 @@ class AgentService:
 
     def _record(self, cid: str, turn_id: str, call_id: str, entry: Entry, args: dict, result: ToolResult,
                 before: list[dict] | None) -> None:
-        if result.is_error:
+        if result.is_error or entry.changes_nothing:
             return
         title = entry.title_for(args)
         try:

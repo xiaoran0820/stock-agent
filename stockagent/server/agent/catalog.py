@@ -49,6 +49,7 @@ class Entry:
     extra: dict = field(default_factory=dict)
     code_for: Callable[[dict], str] | None = None   # 跑代码的工具：这次要跑的代码全文（批准卡片上给人看）
     installed: bool = False                 # 用户从文件装上的模块的工具：标签是它自己报的，核对不了
+    changes_nothing: bool = False           # 只是往外问一下、什么都不改（联网搜索）：不记进改动，撤销里不出现
 
     def obj(self, args: dict) -> str | None:
         """这次调用动的是哪一样东西：`类别:id`。参数里没给 id 时为 None。"""
