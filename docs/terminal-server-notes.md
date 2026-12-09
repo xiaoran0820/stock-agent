@@ -630,8 +630,9 @@ leader 12-09 派的：后端 `server/research` 是 tx-quant 的（接口表 `doc
   `connect.js`（外部 AI 接入）、`common.js`（标签、时间、链接这些小件）、`api.js`（三个接口）。
 - `web/css/agentapi.css`：类名前缀 `tc-`，数值的出处写在文件开头。
 - `web/js/registry.js` 里一行：id `tools`、`need: "tools"`、`backend: "agent_api"`、不进导航（和助手设置一样是查、设的页，从命令面板进；
-  设置页「外部 AI」那一组可以加个链接过来，见下面「给别的会话的」）。iPhone 版的后端没有 `tools` 这个功能，入口不显示。
-- `tests/test_agentapi_page.py`：文件都在、没有荐股的说法、标签的名字没在页面里另写一份、页面用到的接口和字段后端都给、登记的那一行。
+  设置页「外部 AI」那一组每栏一行链过来，界面会话 ff59418）。iPhone 版的后端没有 `tools` 这个功能，入口不显示。
+- `tests/test_agentapi_page.py`：文件都在、没有荐股的说法、标签的名字没在页面里另写一份、页面用到的接口和字段后端都给、登记的那一行、
+  设置页靠的那几样（见下面「设置页靠这一页的几样」）。
 
 ### 地址
 
@@ -687,13 +688,25 @@ leader 12-09 派的：后端 `server/research` 是 tx-quant 的（接口表 `doc
 - 键盘（工具目录、外部 AI 接入）：搜索框打字筛选、Tab 走过两组筛选到各组的「打开 …」和每个工具，回车展开，Tab 到「看调用记录」、回车过去，
   焦点落在「调用记录」标签上、再按 Tab 进到筛选；「看是哪些」回车过去落在「工具目录」标签上。宽屏工作区（1440）、窄屏（768，没有工作区）各走一次。
 - 没验到的：只在浏览器面板（Chromium，面板隐藏着）里看过，没在 WebKit 的真窗口里看；没真的接一个 MCP 客户端（外部 AI 的记录是合成的，
-  加上自己用 curl 发的那一次）；读屏软件没试；设置页「外部 AI」到这一页的链接没有（`views/settings.js` 是界面会话的）。
+  加上自己用 curl 发的那一次）；读屏软件没试。设置页「外部 AI」的三行链接是界面会话做的、它验的（ff59418），这里没在页面上点过。
 - 全量测试（12-09 中午，加 tabindex、焦点那两处之前）：2008 过。那两处只动了页面的脚本，之后跑了 `test_agentapi_page`、`test_web_assets`。
+
+### 设置页靠这一页的几样（12-09 下午，界面会话 ff59418）
+
+设置页「外部 AI」那一组改成了这一页三栏的入口（`views/settings.js` 的 `TOOLS_TABS`，界面会话的），每栏一行、小字是现状。它用到：
+
+- 地址 `#/tools/mcp`、`#/tools/calls`、`#/tools/catalog`，三栏的名字「外部 AI 接入」「调用记录」「工具目录」（`view.js` 的 `TABS`）；
+- `GET /api/calls/summary` 的 `total`、`by_state`、`last`、`retention_days`；
+- `GET /api/tools` 的 `labels.access`、`labels.states`（按 `id` 取 `name`：`open` / `approval` / `closed`，`error` / `not_run`），
+  以及每个工具的 `mcp`（按它数外部 AI 直接能调、调用前要批准的各几个）。
+
+**改这几样的名字或地址，先告诉界面会话**（它 12-09 下午要的）。`tests/test_agentapi_page.py` 守着：三栏的地址和名字对不上、
+汇总接口少了这几个字段、标签的 id 变了，测试就报。
 
 ### 给别的会话的
 
-- 界面会话：设置页「外部 AI」那一组可以加一个去 `#/tools` 的链接；`settings.js` 里自己写的副作用、外部 AI 能不能调的名字，可以改取 `/api/tools` 的 `labels`
-  （现在带说明了）；`/api/calls` 的每条记录多了 `state`。已发消息。
+- 界面会话：设置页「外部 AI」那一组去这一页的链接、名字改取 `/api/tools` 的 `labels`，它 ff59418 都做了（见上一节）；
+  `/api/calls` 的每条记录多了 `state`。已发消息。
 
 ## 参考了 Talyx 的什么
 

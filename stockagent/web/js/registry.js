@@ -57,7 +57,7 @@ export const MODULES = [
   // 不进导航：从设置页、命令面板、对话输入框下面的权限菜单进来；样式 agent.css 在 index.html 里一开始就载入了（助手面板也用）
   { id: "agent", label: "助手设置", icon: "chat", need: "agent", backend: "agent", load: () => import("./agent/view.js"), nav: false, keywords: "zssz zhushou agent bot 群组 定时任务 通知 渠道 telegram 飞书 discord pushplus 记忆 个性化 知识库 技能 skill 联网搜索 exa tavily 用量 预算 价格 权限" },
   // 工具和调用记录（终端版方案 5.8 给人看的那一页；后端 server/agent_api，前后端都归后端会话）：调用记录、工具目录、外部 AI 接入（MCP）。
-  // 不进导航（和助手设置一样，是查、设的页）：从命令面板进来（设置页「外部 AI」那一组的链接请界面会话加了）。iPhone 版的后端没有 "tools"
+  // 不进导航（和助手设置一样，是查、设的页）：从命令面板、设置页「外部 AI」那一组（每栏一行，界面会话 ff59418）进来。iPhone 版的后端没有 "tools"
   { id: "tools", label: "工具和调用记录", icon: "history", need: "tools", backend: "agent_api", load: () => import("./agentapi/view.js"), css: ["/css/agentapi.css"], nav: false,
     keywords: "gj dyjl tools calls mcp 工具 工具目录 调用记录 外部 ai claude code 接入 副作用 标签 批准" },
 ];
