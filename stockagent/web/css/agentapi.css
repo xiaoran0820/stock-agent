@@ -1,0 +1,235 @@
+/* 工具和调用记录（js/agentapi/）：调用记录、工具目录、外部 AI 接入。
+   只用 app.css 的令牌和通用件（数值的出处在 app.css 开头），照研究页（quant.css）的面板延伸：
+   · 面板头 38 高（--panel-head-h）、内边距 14（--pad）、正文 13 / 表格和行 12 / 小字 11；行与行之间一条 --line，不加阴影
+   · 一行调用、一个工具都是折叠块：左边一列 10 宽放折叠的小箭头（app.css 画的那个，5px 的角），内容从它右边一格（--sp-3）起，
+     展开的部分和这一格左对齐（缩进 = --pad + 10 + --sp-3），看得出是哪一行展开的
+   · 颜色：只有两处用颜色。「调用前要批准」的标签、出错的结果用琥珀（--watch，留意）；筛选的胶囊选中时是橙（app.css 的 .chip，选中）。
+     副作用标签、成功、没执行都是中性色，免得一屏到处是颜色
+   · 布局按内容区宽度（@container stage），断点沿用项目里的 600：窄屏一行拆成两三行，详情的键值改成上下排 */
+
+/* ---------------------------------------------------------------- 外框 ---- */
+.view-tools .tc-body { min-width: 0; }
+.tc-part { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+.tc-part > * { min-width: 0; }
+.tc-loading { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-5) var(--pad); color: var(--text-2); font-size: var(--fs); }
+.tc-pad { padding: var(--sp-3) var(--pad); }
+.tc-dim { color: var(--text-2); }
+.tc-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+@media (hover: hover) { .tc-link:hover { text-decoration-color: var(--text-2); } }
+.view-tools .is-busy { opacity: .5; pointer-events: none; transition: opacity var(--slow) var(--ease); }
+
+/* 标签行放不下时横着滚，哪一头还有没露出来的就淡出（ui.js 的 edgeFade；和研究页一样） */
+.view-tools .view-head > .tabs[data-fade="r"] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+.view-tools .view-head > .tabs[data-fade="l"] {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
+}
+.view-tools .view-head > .tabs[data-fade="l r"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+          mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
+}
+
+/* ---------------------------------------------------------------- 面板 ---- */
+.tc-panel { min-width: 0; overflow: hidden; }
+.tc-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h) var(--sp-3);
+  min-height: var(--panel-head-h); padding: var(--sp-1h) var(--pad); border-bottom: 1px solid var(--line);
+}
+.tc-panel-head h2 { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
+.tc-aside { flex: 1 1 12em; min-width: 0; font-size: var(--fs-xs); color: var(--text-2); text-wrap: pretty; }
+.tc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.tc-panel-body { min-width: 0; }
+.tc-panel-body > .empty-state { padding: var(--sp-5) var(--pad); }
+
+/* 筛选的一行：谁调的、结果、工具（调用记录）；搜索、外部 AI、标签（工具目录）。放不下就折行 */
+.tc-filters {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line);
+}
+.tc-filter { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.tc-filter-name { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.tc-tool-select { width: auto; min-width: 9em; max-width: 16em; }
+.tc-count { margin-left: auto; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.tc-count:empty { display: none; }
+
+/* ------------------------------------------------------------ 调用记录 ---- */
+.tc-day {
+  padding: var(--sp-3) var(--pad) var(--sp-1h); border-bottom: 1px solid var(--line);
+  font-size: var(--fs-xs); font-weight: 600; color: var(--text-2);
+}
+.tc-call { border-bottom: 1px solid var(--line); }
+.tc-call:last-child { border-bottom: 0; }
+/* 一行：箭头、时间、谁调的、工具、结果、用时；第二行是结果摘要，和工具名左对齐 */
+.tc-call > summary {
+  display: grid; grid-template-columns: 10px 64px minmax(0, 11em) minmax(0, 1fr) auto 60px;
+  grid-template-areas: "chev when who tool state ms" ". . . sum sum sum";
+  column-gap: var(--sp-3); row-gap: 2px; align-items: baseline;
+  padding: var(--sp-2) var(--pad); font-size: var(--fs-sm);
+}
+.tc-call > summary::before, .tc-tool > summary::before { grid-area: chev; margin: 0; align-self: center; justify-self: start; color: var(--text-2); }
+@media (hover: hover) { .tc-call > summary:hover, .tc-tool > summary:hover { background: var(--w-025); } }
+@media (hover: none) { .tc-call > summary:active, .tc-tool > summary:active { background: var(--press); } }
+.tc-call[open], .tc-tool[open] { background: var(--card); }
+.tc-when { grid-area: when; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.tc-who { grid-area: who; min-width: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-who small { margin-left: var(--sp-1h); font: var(--fs-xs) var(--font-num); }
+/* 调哪个工具（列表里的一格）。不叫 tc-tool：那是工具目录里的一个工具（details），两边的样式会串 */
+.tc-callee { grid-area: tool; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-state { grid-area: state; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.tc-state.is-error { color: var(--watch-text); }
+.tc-ms { grid-area: ms; text-align: right; font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; }
+.tc-sum {
+  grid-area: sum; min-width: 0; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.tc-call[open] .tc-sum { display: none; }          /* 展开后完整的摘要在下面「结果」里，不放两遍 */
+/* 宽的时候（内容区 1000 起：1440 的窗口开着右边的助手面板还有 1060）一条一行，摘要接在用时后面，读起来从左到右一遍；
+   工具名那一列给 13em（最长的工具名「从登记的数据源取 K 线」12 个字），摘要只露一行，全文展开看 */
+@container stage (min-width: 1000px) {
+  .tc-call > summary {
+    grid-template-columns: 10px 64px minmax(0, 11em) minmax(0, 13em) 4.5em 60px minmax(0, 1fr);
+    grid-template-areas: "chev when who tool state ms sum";
+  }
+  .tc-call .tc-sum { -webkit-line-clamp: 1; }
+}
+
+/* 展开的详情：键值两列，和时间那一列左对齐 */
+.tc-call-more { display: grid; gap: var(--sp-3); padding: var(--sp-1) var(--pad) var(--sp-3) calc(var(--pad) + 10px + var(--sp-3)); }
+.tc-kv { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: var(--sp-1h) var(--sp-3); align-items: baseline; font-size: var(--fs-sm); }
+.tc-kv dt { font-size: var(--fs-xs); color: var(--text-2); }
+.tc-kv dd { min-width: 0; overflow-wrap: anywhere; }
+.tc-kv dd > code, .tc-kv dd code { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+.tc-kv dd > a + code { margin-left: var(--sp-1h); }
+.tc-kv dd small { display: block; margin-top: var(--sp-1); font-size: var(--fs-xs); }
+.tc-result { margin-left: var(--sp-2); line-height: var(--lead-note); }
+.tc-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.tc-args {
+  max-height: 16em; overflow: auto; margin: 0; padding: var(--sp-2) var(--sp-2h);
+  border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--w-025);
+  font: var(--fs-xs)/var(--lead-code) var(--font-num); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.tc-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.tc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); }
+.tc-foot:empty { display: none; }
+.tc-end { font-size: var(--fs-xs); color: var(--text-2); }
+.tc-foot-error { font-size: var(--fs-sm); color: var(--watch-text); }
+
+/* ------------------------------------------------------------ 工具目录 ---- */
+.tc-search { flex: 1 1 14em; width: auto; max-width: 22em; }
+.tc-chips { gap: var(--sp-1); }
+.tc-chip-n { margin-left: var(--sp-1h); font-size: var(--fs-2xs); color: var(--text-2); }
+.chip[aria-pressed="true"] .tc-chip-n { color: inherit; }
+.tc-group + .tc-group { border-top: 1px solid var(--line); }
+.tc-group-head {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2h);
+  padding: var(--sp-3) var(--pad) var(--sp-1h); border-bottom: 1px solid var(--line);
+}
+.tc-group-head h3 { font-size: var(--fs-sm); font-weight: 600; }
+.tc-group-head > span { font-size: var(--fs-xs); }
+.tc-group-head > .tc-link { margin-left: auto; font-size: var(--fs-xs); }
+.tc-group-note { flex-basis: 100%; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.tc-tool { border-bottom: 1px solid var(--line); }
+.tc-tool:last-child { border-bottom: 0; }
+/* 一个工具：箭头、名字、标签（最后一个是外部 AI 能不能调）；第二行是说明，先露两行，展开后全露出来 */
+.tc-tool > summary {
+  display: grid; grid-template-columns: 10px minmax(0, 1fr) auto;
+  grid-template-areas: "chev name tags" ". desc desc";
+  column-gap: var(--sp-3); row-gap: var(--sp-1); align-items: center; padding: var(--sp-2h) var(--pad);
+}
+.tc-tool-name { grid-area: name; min-width: 0; overflow-wrap: anywhere; }
+.tc-tool-name b { font-size: var(--fs-sm); font-weight: 600; }
+.tc-tool-name code { margin-left: var(--sp-1h); font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+.tc-tool > summary > .tc-tags { grid-area: tags; justify-content: flex-end; }
+.tc-desc {
+  grid-area: desc; min-width: 0; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.tc-tool[open] .tc-desc { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.tc-tool-more { padding: 0 var(--pad) var(--sp-3) calc(var(--pad) + 10px + var(--sp-3)); }
+.tc-tool-more h4 { margin-bottom: var(--sp-1); font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+.tc-params li { padding: var(--sp-1h) 0; border-top: 1px solid var(--line); }
+.tc-params li:first-child { border-top: 0; padding-top: 0; }
+.tc-param-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-xs); }
+.tc-param-head code { font: var(--fs-sm) var(--font-num); color: var(--text); }
+.tc-required { padding: 0 var(--sp-1); border: 1px solid var(--line-3); border-radius: var(--r-xs); font-size: var(--fs-2xs); line-height: 16px; color: var(--text); }
+.tc-params p { margin-top: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); overflow-wrap: anywhere; }
+.tc-usage { margin-top: var(--sp-2h); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.tc-usage .tc-link { margin-left: var(--sp-1h); color: var(--text); }
+
+/* 标签的意思：左边是标签本身，右边一句话 */
+.tc-legend { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--pad); }
+.tc-legend-row { display: contents; }
+.tc-legend dt { align-self: start; }
+.tc-legend dd { font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.tc-legend-foot { padding: var(--sp-2h) var(--pad) var(--sp-3); border-top: 1px solid var(--line); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.tc-legend-foot .tc-link { margin-left: var(--sp-1h); color: var(--text); }
+
+/* -------------------------------------------------------- 外部 AI 接入 ---- */
+.tc-connect { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: var(--sp-3); align-items: baseline; padding: var(--sp-3) var(--pad); }
+.tc-connect dt { font-size: var(--fs-xs); color: var(--text-2); }
+.tc-connect dd { min-width: 0; font-size: var(--fs-sm); }
+.tc-connect dd > .tc-dim { margin-top: var(--sp-1h); font-size: var(--fs-xs); line-height: var(--lead-note); }
+/* 地址和命令：和设置页「外部 AI」一个样子（等宽字、细框，一点就全选） */
+.tc-copy { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.tc-copy code {
+  flex: 0 1 auto; min-width: 0; padding: 5px var(--sp-2); border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--w-025);
+  font: var(--fs-sm)/18px var(--font-num); color: var(--text); overflow-wrap: anywhere; user-select: all;
+}
+.tc-notes { display: grid; gap: 2px; padding: var(--sp-2h) var(--pad) var(--sp-3); border-top: 1px solid var(--line); }
+.tc-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.tc-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+.tc-reach li { padding: var(--sp-2h) var(--pad); border-bottom: 1px solid var(--line); }
+.tc-reach li:last-child { border-bottom: 0; }
+.tc-reach-head { display: flex; align-items: center; gap: var(--sp-2); }
+.tc-reach-head b { font-size: var(--fs-sm); font-weight: 500; }
+.tc-reach-head .text-btn { margin-left: auto; font-size: var(--fs-xs); }
+.tc-reach p { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.tc-panel .notice-box { font-size: var(--fs-sm); }
+.tc-tools .text-btn { font-size: var(--fs-xs); }
+/* 外部 AI 最近的几条：和调用记录的一行一样，只是没有箭头、点不开 */
+.tc-mini li {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) auto 60px; grid-template-areas: "when tool state ms" ". sum sum sum";
+  column-gap: var(--sp-3); row-gap: 2px; align-items: baseline; padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line); font-size: var(--fs-sm);
+}
+.tc-mini li:last-child { border-bottom: 0; }
+@container stage (min-width: 1000px) {       /* 宽的时候一条一行，和调用记录一样 */
+  .tc-mini li { grid-template-columns: 64px minmax(0, 13em) 4.5em 60px minmax(0, 1fr); grid-template-areas: "when tool state ms sum"; }
+  .tc-mini .tc-sum { -webkit-line-clamp: 1; }
+}
+
+/* ---------------------------------------------------------------- 窄屏 ---- */
+@container stage (max-width: 599px) {
+  .tc-filters { gap: var(--sp-2) var(--sp-3); }
+  .tc-filter { flex-wrap: wrap; }
+  .tc-tool-select { max-width: none; flex: 1 1 auto; }
+  .tc-count { flex-basis: 100%; margin-left: 0; }
+  .tc-search { max-width: none; flex-basis: 100%; }
+  /* 调用：第一行工具、结果、用时；第二行谁调的、时间；第三行摘要 */
+  .tc-call > summary {
+    grid-template-columns: 10px minmax(0, 1fr) auto auto;
+    grid-template-areas: "chev tool state ms" ". who who when" ". sum sum sum";
+  }
+  .tc-when { text-align: right; }
+  .tc-call-more, .tc-tool-more { padding-left: calc(var(--pad) + 10px + var(--sp-3)); padding-right: var(--pad); }
+  .tc-kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .tc-kv dd + dt { margin-top: var(--sp-1h); }
+  .tc-result { display: block; margin: var(--sp-1) 0 0; }
+  /* 工具：名字一行，标签一行，说明一行 */
+  .tc-tool > summary { grid-template-columns: 10px minmax(0, 1fr); grid-template-areas: "chev name" ". tags" ". desc"; }
+  .tc-tool > summary > .tc-tags { justify-content: flex-start; }
+  .tc-connect { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+  .tc-connect dd + dt { margin-top: var(--sp-2); }
+  .tc-mini li { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "tool state ms" "when when when" "sum sum sum"; }
+  .tc-legend { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+  .tc-legend dd { margin-bottom: var(--sp-1h); }
+}
+
+/* 触屏：点按区放大（Apple 人机界面指南的 44） */
+@media (pointer: coarse) {
+  .tc-call > summary, .tc-tool > summary { min-height: 44px; }
+  .tc-reach-head .text-btn, .tc-tools .text-btn { padding-block: 12px; margin-block: -12px; }
+  .tc-group-head > .tc-link { padding-block: 10px; margin-block: -10px; }
+}
