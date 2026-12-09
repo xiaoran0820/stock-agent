@@ -135,6 +135,8 @@ export function lineChart({ dates, lines, scale = "num", zero = false, height = 
       chart = null;
       legend.textContent = "";
       draw();
+      // 换深浅色时研究页的每一栏都重画，切走的那几栏不在页面上，画不出来：接着观察，放回页面、看得见了再画
+      if (!chart && !disposed) io.observe(box);
     },
   };
 }
