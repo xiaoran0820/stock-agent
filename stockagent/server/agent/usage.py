@@ -49,7 +49,7 @@ DEFAULT_CURRENCY = "CNY"
 MAX_PRICE = 100_000.0           # 每百万 token 的价格上限（只防手误）
 MAX_CAP = 10_000_000.0
 MAX_NAME = 120
-SETTINGS_PAGE = "「设置 → 用量」"
+SETTINGS_PAGE = "「助手设置 → 用量」"
 
 
 class UsageError(ValueError):

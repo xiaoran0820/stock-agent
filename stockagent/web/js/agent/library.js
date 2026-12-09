@@ -61,7 +61,7 @@ function memoryGroup(view, persona, mem) {
     h("div", { class: "set-row ag-inline" }, add, addBtn),
     mem.memories.length > 6 ? h("div", { class: "set-row ag-inline" }, filter) : null,
     list,
-    notes([`最多 ${mem.limits.count} 条，每条最多 ${mem.limits.chars} 字；置顶的每次都带上，其余按和这次的话题相关的挑几条。`,
+    notes([`最多 ${mem.limits.count} 条，每条最多 ${mem.limits.chars} 字；置顶的每次都带上；其余的不放进提示词，助手觉得用得上时自己去查。`,
       "Bot 记的只给它自己用，标着是哪个 Bot 记的。"]));
 }
 

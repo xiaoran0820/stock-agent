@@ -835,7 +835,7 @@ class Bots:
         refusal = self.svc.usage.check(profile.provider, model)
         if not refusal and row["budget"] is not None and self.svc.usage.price_for(profile.provider, model) is None:
             refusal = (f"Bot「{row['name']}」设了预算，但「{profile.provider} / {model}」还没有填价格，算不出要花多少，"
-                       "所以没有运行。请在「设置 → 用量」里填上价格，或者去掉预算。")
+                       "所以没有运行。请在「助手设置 → 用量」里填上价格，或者去掉预算。")
         return refusal
 
     def _conversation_of(self, row: dict) -> str:

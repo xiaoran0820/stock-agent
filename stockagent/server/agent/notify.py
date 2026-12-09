@@ -1,6 +1,6 @@
 """第 9 项：通知渠道——Telegram、飞书、Discord、PushPlus。
 
-用户在「设置 → 通知」里加渠道；助手（send_notification 工具）、Bot、定时任务只能往这些配好的渠道发，
+用户在「助手设置 → 通知」里加渠道；助手（send_notification 工具）、Bot、定时任务只能往这些配好的渠道发，
 地址和密钥都不能由模型给（方案 8.10：向外发送的工具只发往用户自己配好的去处）。
 
 - 存在 agent.db 的 notify_channels 表。密钥（Telegram 的机器人令牌、PushPlus 的 token、飞书和 Discord 的 webhook 地址
@@ -616,7 +616,7 @@ class Notifier:
                         if r["name"].casefold() == key.casefold()), None)
         if row is None:
             names = "、".join(f"「{r['name']}」" for r in self.db.all("SELECT name FROM notify_channels")) or "（还没有配）"
-            raise NotifyError(f"没有叫「{key}」的通知渠道。用户配好的有：{names}。渠道只能由用户在「设置 → 通知」里加")
+            raise NotifyError(f"没有叫「{key}」的通知渠道。用户配好的有：{names}。渠道只能由用户在「助手设置 → 通知」里加")
         return row
 
     # ---------------------------------------------------------------- 发 ----
@@ -822,7 +822,7 @@ class Notifier:
         def listing(args: dict) -> dict:
             items = [{"name": c["name"], "id": c["id"], "kind": c["kind_label"], "enabled": c["enabled"]}
                      for c in self.channels()]
-            return {"channels": items, "note": "只能发到这些用户自己配好的渠道；要加渠道请用户去「设置 → 通知」"}
+            return {"channels": items, "note": "只能发到这些用户自己配好的渠道；要加渠道请用户去「助手设置 → 通知」"}
 
         def send(args: dict) -> dict:
             result = self.send(args.get("channel"), args.get("text"), args.get("title") or "", origin="助手")

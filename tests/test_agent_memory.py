@@ -1,7 +1,7 @@
 """助手第 7 项：个性化、记忆、技能。
 
 真实的对话编排 + 直连大脑 + 本地模拟的模型服务（tests/fake_llm.py）。核对的是：助手记的记忆能查、能按轮撤销，
-只有用户标成常用的才放进提示词；Bot 的记忆归它自己；个性化和技能进提示词但写明不能改变软件的规则；
+只有用户置顶的才放进提示词；Bot 的记忆归它自己；个性化和技能进提示词但写明不能改变软件的规则；
 技能按需读出全文、「/技能名」这一轮带上全文；给人看的文字里没有荐股的说法。
 """
 
@@ -62,7 +62,7 @@ def test_the_assistant_saves_finds_and_can_undo_memories(one):
     assert saved["id"] in one.sent(-1) and memory_mod.DATA_NOTE in one.sent(-1)
     system = one.system(-1)
     assert "跌破就走" not in system and "另外还有 1 条记忆没列出来" in system    # 助手记的默认不放进提示词
-    mem.update(saved["id"], pinned=True)                                     # 用户标成常用以后才放
+    mem.update(saved["id"], pinned=True)                                     # 用户置顶以后才放
     one.say(cid, "PLAIN 你好")
     assert f"- [编号 {saved['id']}] 用户的止损线是 8%，跌破就走" in one.system(-1)
     assert memory_mod.DATA_NOTE in one.system(-1)
