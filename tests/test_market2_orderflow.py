@@ -486,6 +486,27 @@ def test_other_modules_read_recorded_bars_through_the_tool(client, fake_net):
     no_recommending(spec["title"] + spec["description"])
 
 
+def test_the_tool_reads_only_what_was_recorded_and_refuses_like_the_endpoint(client, fake_net):
+    """market_orderflow_bars 只读本机录下来的：没录过的不发任何请求；港股、美股、指数录不了，工具报的话和接口回 400 时
+    一样（OrderflowError 是 ValueError，别的模块照参数不对处理）。说明里写清单位、外盘 / 内盘、没录到的根不返回。"""
+    reg = client.app.state.modules
+    for args in ({"symbol": "600519.SH", "period": 5}, {"symbol": "BTCUSDT", "period": 240, "levels": True}):
+        got = reg.read("market_orderflow_bars", args)
+        assert got["bars"] == [] and got["recording"] is None
+    for sym in ("00700.HK", "AAPL.US", "000001.SH"):
+        r = client.get("/api/market/orderflow/bars", params={"symbol": sym})
+        assert r.status_code == 400
+        with pytest.raises(ValueError) as err:
+            reg.read("market_orderflow_bars", {"symbol": sym})
+        assert str(err.value) == r.json()["error"]
+    assert fake_net.calls == []
+    assert client.get("/api/market/recordings").json()["items"] == []
+    spec = next(t for t in reg.tools() if t["name"] == "market_orderflow_bars")
+    for words in ("A 股是股", "基础币", "外盘", "内盘", "一点没录到的根不返回", "不联网", "不会替你开始录", "港股、美股、指数"):
+        assert words in spec["description"], words
+    no_recommending(spec["description"])
+
+
 def test_recording_needs_the_csrf_header(client):
     r = client.post("/api/market/recordings", json={"symbol": "600519.SH"}, headers={"X-Requested-With": ""})
     assert r.status_code == 403

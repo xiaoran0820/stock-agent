@@ -390,10 +390,13 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
     if recorder is not None:
         out.append(
             {"name": "market_orderflow_bars", "title": "看录到的订单流",
-             "description": "某个代码录到的逐笔成交按 K 线合起来：每根的主动买量、主动卖量、Delta、笔数、这一根录全了没有（coverage），"
-                            "levels 为真时带按价位的分布。只有在看板「数据源 → 订单流录制」里录过的时段才有数；没录过的返回空的 bars 和一句说明，"
-                            "不会替你开始录。period 是分钟数：A 股 1、5、15、30、60、1440（日），加密货币另有 240；"
-                            "end 是最后一根的截止时间（unix 秒），不给就是到最新；step 是价位步长。只读。",
+             "description": "读本机录下来的成交，按 K 线合起来（不联网，也不会替你开始录）：每根的主动买量、主动卖量、中性量、"
+                            "Delta（买减卖）、笔数、这一根录全了没有（coverage：full 整根录到，partial 只录到一部分），levels 为真时带按价位的分布。"
+                            "单位：A 股是股，加密货币是基础币（返回里的 unit）。A 股的主动买、主动卖就是腾讯分笔的外盘、内盘，另有中性；"
+                            "每条分笔是 3 秒左右的合计，不是逐笔委托。只返回录到过的 K 线，一点没录到的根不返回；没录过这个代码时 bars 是空的，"
+                            "notes 里有说明。要先在看板「数据源 → 订单流录制」里录；港股、美股、指数没有公开的分笔，录不了，会报错。"
+                            "period 是分钟数：A 股 1、5、15、30、60、1440（日），加密货币另有 240；end 是最后一根的截止时间（unix 秒），"
+                            "不给就是到最新；step 是价位步长。只读。",
              "effects": ["read"],
              "input_schema": {"type": "object", "properties": {
                  "symbol": {"type": "string", "maxLength": 20, "description": "代码，如 600519.SH、BTCUSDT"},
