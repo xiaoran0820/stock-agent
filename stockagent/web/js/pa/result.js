@@ -439,18 +439,26 @@ function hitLine(stats, meta) {
   const lines = [one(stats.next_bar, "下一根"), one(stats.next_phase, "下一段")].filter(Boolean);
   const aiLines = ai ? [one(ai.next_bar, "下一根"), one(ai.next_phase, "下一段")].filter(Boolean) : [];
   const all = stats.notes || [];
-  // 分钟周期：有核对不了的（unresolvable，带 symbol 查才有，后端 824dee0 起）写几条和为什么；没有时写"要趁分析的那根还在的
-  // 时候对答案"那条规则（两句的原因是同一个，不一起放）。都照写后端 notes 里的那句（按开头认；认不出时条数那句用自己的话，
-  // 规则那句就不写）
+  // 后端 notes 里的几句都按开头认、照写（认不出时条数那句用自己的话，别的就不写）。以前取"最后一句"，后端加了句子以后会取到别的
+  // （28eb04b 以后最后一句可能是模型给的那句，会跑进按历史数的那一段），所以逐句认：
+  //   · 核对不了的（分钟周期，带 symbol 查才有）：按历史数的是 unresolvable，模型给的是 ai.unresolvable（28eb04b 起分开数）；
+  //   · "其余 N 条还没到对答案的时候" / "记下的预测还都没到对答案的时候"：接在核对不了那句后面（"其余"指的是它）；
+  //   · "分钟周期的预测要趁……"那条规则：只在没有核对不了的时候写（两句的原因是同一个，不一起放）。
+  const pick = (prefix) => all.find((t) => t.startsWith(prefix)) || "";
+  const end = (t) => (!t || /[。！？]$/.test(t) ? t : `${t}。`);
   const lostN = isNum(stats.unresolvable) && stats.unresolvable > 0 ? stats.unresolvable : 0;
-  const lost = lostN ? all.find((t) => t.startsWith(`${lostN} 条`)) || `${lostN} 条分钟周期的预测核对不了，不进命中率` : "";
-  const minuteRule = all.find((t) => t.startsWith("分钟周期的预测")) || "";
-  const minuteText = lost || minuteRule;
-  const minute = minuteText ? h("p", { class: "hint pa-hits-minute" }, /[。！？]$/.test(minuteText) ? minuteText : `${minuteText}。`) : null;
-  const last = all[all.length - 1] || "";
-  const histNone = h("p", { class: "hint" }, `这只股票记下了 ${stats.recorded || 0} 次${ai ? "按历史数的" : ""}预测。`,
-    last === lost || last === minuteRule ? "" : last);
-  const aiNone = ai ? h("p", { class: "hint" }, `模型给的预测记下了 ${ai.recorded} 次，还没有对过答案的。`) : null;
+  const lost = lostN ? pick(`${lostN} 条`) || `${lostN} 条分钟周期的预测核对不了，不进命中率` : "";
+  const wait = pick("其余 ") || pick("记下的预测还都没到");
+  const minuteRule = pick("分钟周期的预测");
+  const aiLostN = ai && isNum(ai.unresolvable) && ai.unresolvable > 0 ? ai.unresolvable : 0;
+  const aiLost = aiLostN ? pick("AI 模式下模型给的另有") || `模型给的另有 ${aiLostN} 条核对不了` : "";
+  const note = (t) => (t ? h("p", { class: "hint pa-hits-minute" }, end(t)) : null);
+  // 按历史数的一条都没对过：记了几次，后面接核对不了的、"其余"那句
+  const histNone = h("p", { class: "hint" }, `这只股票记下了 ${stats.recorded || 0} 次${ai ? "按历史数的" : ""}预测。`, end(lost), end(wait));
+  const aiNone = ai ? h("p", { class: "hint" }, `模型给的预测记下了 ${ai.recorded} 次，还没有对过答案的。`, end(aiLost)) : null;
+  // 规则放在最后（两组都适用），只在按历史数的没有核对不了的时候写；核对不了的那句跟着按历史数的那一组（一条都没对过时在 histNone 里，
+  // 有对过的时候接在它的列表后面，不放到最后——有模型给的那一组时，放最后会像是在说模型给的）
+  const minute = note(lost ? "" : minuteRule);
   if (!lines.length && !aiLines.length) return h("div", { class: "pa-hits hint" }, histNone, aiNone, minute);
   const rule = ruleOf(stats) || ruleOf(ai);
   const aiRule = ruleOf(ai);
@@ -458,8 +466,10 @@ function hitLine(stats, meta) {
     h("p", { class: "pa-sub" }, `历史命中率（对照：${rule}）`),
     ai ? h("p", { class: "pa-hits-group" }, "按历史数的") : null,
     lines.length ? h("ul", { class: "pa-list" }, ...lines) : histNone,
+    lines.length ? note(lost) : null,
     ai ? h("p", { class: "pa-hits-group" }, `模型给的（记下 ${ai.recorded} 次）${aiRule && aiRule !== rule ? `，对照：${aiRule}` : ""}`) : null,
-    ai ? (aiLines.length ? h("ul", { class: "pa-list" }, ...aiLines) : h("p", { class: "hint" }, "还没有对过答案的。")) : null,
+    ai ? (aiLines.length ? h("ul", { class: "pa-list" }, ...aiLines) : h("p", { class: "hint" }, "还没有对过答案的。", end(aiLost))) : null,
+    aiLines.length ? note(aiLost) : null,
     minute);
 }
 
