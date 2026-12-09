@@ -232,6 +232,8 @@ hello_echo/                    文件夹名随意；ZIP 里可以多包一层文
 - 接口一律 `/api/<id>` 或 `/api/<id>/…`。
 - 给助手的工具：名字以 `<id>_` 开头、只用小写字母数字和下划线、不和别的重名，要有 `handler`，`effects` 不能空
   （跑代码的要带 `code`，见第 9 节）。`features` 也要以 `<id>` 开头。
+- 要取另一个装上的模块给的数（清单里 `requires` 了它）：`deps.registry.read(工具名, 参数, installed=True)`。不写
+  `installed=True` 只调得到自带模块的只读工具（这一条是 leader 12-09 中午加的，理由在 `docs/terminal-plan.md` 8.10 末尾）。
 - `deps` 是软件给自带模块的那一份的副本，多两样：`deps.module_id`、`deps.module_data`（`<data_dir>/modules/<id>/`，装的时候建好）。
   **卸载只删代码，数据留着**，再装回来还在。`deps.scheduler.every(...)`、`deps.events.subscribe(...)` 套了一层：停用、重新加载、
   卸载以后，它以前登记的定时任务和事件处理不再被调（注册表的这两样没有"撤销"）。

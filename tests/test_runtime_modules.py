@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from stockagent.config import Settings
 from stockagent.server.app import create_app
+from stockagent.server.registry import ToolUnavailable
 from stockagent.server.runtime import modules as mod
 from stockagent.server.runtime.gate import TOKEN_HEADER
 
@@ -119,7 +120,10 @@ def test_install_from_folder_mounts_routes_tool_and_page(client):
 
     assert client.get("/api/hello_echo/ping", params={"text": "hi"}).json() == {"echo": "hi", "count": 1, "module": "hello_echo"}
     assert client.get("/api/hello_echo/ping").json()["count"] == 2
-    assert client.app.state.modules.read("hello_echo_ping", {"text": "x"}) == {"echo": "x"}   # 别的模块、助手调得到
+    reg = client.app.state.modules
+    assert reg.read("hello_echo_ping", {"text": "x"}, installed=True) == {"echo": "x"}       # 别的装上的模块写明了调得到
+    with pytest.raises(ToolUnavailable, match="自己装的模块"):                               # 自带模块默认调不到（方案 8.10）
+        reg.read("hello_echo_ping", {"text": "x"})
     assert "hello_echo" in client.get("/api/status").json()["features"]
     listed = {x["id"]: x for x in client.get("/api/modules").json()["modules"]}
     assert listed["hello_echo"]["ok"] and not listed["hello_echo"]["builtin"]

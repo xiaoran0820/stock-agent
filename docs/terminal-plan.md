@@ -636,6 +636,14 @@ leader 12-08 傍晚向用户汇报时，把"实盘下单、连券商、MT5"列�
   （原来的对话、Managed Agents）里不能有它们；外部 AI（MCP）调它们要先批准，或者干脆不列。后一半 12-09 09:00 发现还漏着
   （`agent_api/api.py` 的 `provider` 用 `registry.tools()` 全收，`catalog.py` 的 `mcp_access` 对只读的回 `open`），交给后端会话改。
   **12-09 上午改好了**（后端会话，53019ed）：`provider` 只取自带模块的工具，`tools.extra_tools()` / `find_tool()` 里没有装上的模块的；MCP 上选了"列出来、要批准"而不是不列——模块是用户自己装的，外部 AI 用得上它，批准时卡片带来源（`ask_approval` 的请求多了 `source`、`builtin`，`readOnlyHint` 不替它担保）。工具目录照样列着它们（`builtin: false`），助手模块靠它先问。测试：`test_registry` 里原来的 xfail 换成直接断言，`test_agent_api` 核对 MCP 上不批不执行、批了才执行。
+- **模块之间取数的 `registry.read` 默认只认自带模块的**（12-09 中午，后端会话在记录里提的，leader 改）：原来它只看标签，装上的
+  模块自称只读的工具别的模块也调得到。眼下碰不到——只有图表模块按固定的四个名字取行情模块的数；装模块时工具名要以模块 id
+  开头、不能和别的重名——但行情模块没起来时，一个 id 起得巧的模块能顶上那个名字，而图表的只读工具是助手不问就能调的。
+  现在 `read` 默认只认自带模块登记的，重名时也先认自带的，装上的模块的报 `ToolUnavailable`。装上的模块之间本来就能互相
+  依赖（清单里的 `requires`），它们互相取数时调用的一方写明 `installed=True`；自带模块的代码里不许这样写。装上的模块
+  调自带模块的只读工具不受影响。测试在 `tests/test_registry.py`：`test_modules_read_each_other_through_read_only_tools`、
+  `test_installed_modules_tools_stay_off_the_unapproved_paths`、`test_builtin_modules_never_ask_for_installed_modules_tools`
+  （扫自带模块的源码）。运行环境的测试原来拿 `read` 核对"工具挂上了"，跟着改成写明 `installed=True`。
 
 ### 8.11 数据源被限流时怎么办；Yahoo 的请求头（leader 2026-12-09 中午定的，用户可以改）
 

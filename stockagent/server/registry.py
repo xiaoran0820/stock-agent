@@ -25,9 +25,12 @@
 `remove` 把这个模块挂的路由摘掉并调用它的 `close`。自带的模块（`MODULES` 里的）不能 `remove`。
 
 模块之间不互相 import，要打招呼走这里的三样东西：
-- `deps.registry.read(工具名, 参数)`：调另一个模块登记的**只读**工具，拿它的数（比如图表的警报在后台算，要行情模块
+- `deps.registry.read(工具名, 参数)`：调另一个**自带**模块登记的**只读**工具，拿它的数（比如图表的警报在后台算，要行情模块
   录下来的分笔）。只认标签正好是 `["read"]` 的——会改、会删、跑代码、往外发的工具不能这样调，那些只能走会先问用户的
-  那条路（docs/terminal-plan.md 8.10）。那个模块没装、没起来、工具改了名，抛 `ToolUnavailable`：调用的一方退回自己的
+  那条路（docs/terminal-plan.md 8.10）。用户从文件装的模块登记的工具默认也调不到：标签是它自己报的、核对不了，而自带模块的
+  只读工具助手不问就能调，它们转手取数时不能落到装上的模块头上（重名时也只认自带的那个）。装上的模块要取另一个装上的
+  模块给的数（清单里 `requires` 了它），调的时候自己写明 `installed=True`；自带模块的代码里不许这样写，测试查着。
+  那个模块没装、没起来、工具改了名，抛 `ToolUnavailable`：调用的一方退回自己的
   办法，并且在结果里说清楚是退回的。在处理请求、跑定时任务的当时调，别在 `register()` 里调（那时别的模块可能还没装上）。
   这样调不记进工具的调用记录（那份记录是给助手和外部 AI 的调用看的）。
 - `deps.events`：`publish(topic, payload)` / `subscribe(topic, fn)`。同步调用，处理函数出错只记日志，不影响发布的一方。
@@ -203,11 +206,22 @@ class Registry:
     def tools(self) -> list[dict]:
         return [t for s in self.states if s.ok for t in s.tools]
 
-    def read(self, name: str, args: dict | None = None) -> Any:
+    def read(self, name: str, args: dict | None = None, *, installed: bool = False) -> Any:
         """调另一个模块登记的只读工具，返回它给的东西。模块之间取数走这里（见文件开头）。
 
-        只认标签正好是 `["read"]` 的。调不了抛 `ToolUnavailable`；工具自己报的错原样抛出。"""
-        spec = next((t for t in self.tools() if t.get("name") == name), None)
+        只认标签正好是 `["read"]` 的，而且默认只认自带模块（`MODULES` 里的）登记的。用户从文件装的模块，标签是它自己报的、
+        核对不了：自带模块的只读工具助手不问就能调，它们转手取数时不能落到装上的模块头上（方案 8.10 最后一条：没有把关的
+        路上不能因为它自称只读就放行），所以默认调不到，和自带的重名时也轮不到它。装上的模块之间互相取数，调用的一方自己
+        写明 `installed=True`（这时重名的仍然先认自带的）。调不了抛 `ToolUnavailable`；工具自己报的错原样抛出。"""
+        # 有哪些工具仍然只问 self.tools()（测试里拿它换掉、藏起某个模块的工具）；是不是装上的模块的，看它是不是那些模块手里的那一项
+        theirs = {id(t) for s in list(self.states) if not s.builtin for t in s.tools}
+        found = [t for t in self.tools() if t.get("name") == name]
+        spec = next((t for t in found if id(t) not in theirs), None)
+        if spec is None and found:
+            if not installed:
+                raise ToolUnavailable(f"{name} 是用户自己装的模块的工具（标签是它自己报的、核对不了），自带的模块不能直接调；"
+                                      "装上的模块之间互相取数要写明 installed=True")
+            spec = found[0]
         if spec is None:
             raise ToolUnavailable(f"没有叫 {name} 的工具（提供它的模块没装上或者没起来）")
         if list(spec.get("effects") or []) != ["read"]:
