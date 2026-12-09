@@ -12,7 +12,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 HERE = Path(SPECPATH)
 ROOT = HERE.parent.parent
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 MAC = sys.platform == "darwin"
 NAME = "看盘助手" if MAC else "Kanpan"
 

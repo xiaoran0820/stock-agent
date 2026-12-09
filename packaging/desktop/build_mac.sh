@@ -5,7 +5,7 @@
 # 用单独的虚拟环境 build/venv-desktop 装 pywebview 和 PyInstaller，不动项目的 .venv。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-VERSION=0.1.1
+VERSION=0.2.0
 APP="dist/看盘助手.app"
 VENV=build/venv-desktop
 PY="${PYTHON:-python3}"
