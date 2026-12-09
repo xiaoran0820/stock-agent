@@ -9,7 +9,7 @@
 import { defineFieldTerms, screenTable } from "../screening.js";
 import { debounce, errorBox, fill, fmtQuoteTime, footnotes, h, haptic, icon, readPref, segmented, skeleton, swap, toast,
          writePref } from "../ui.js";
-import { m2, stockHref } from "./api.js";
+import { around, m2, stockHref } from "./api.js";
 
 const PREF = { universe: "sa-board-fx-universe", formula: "sa-board-fx-formula", exclude: "sa-board-fx-exclude" };
 const PALETTE = [["fields", "字段"], ["functions", "函数"], ["examples", "例子"]];
@@ -163,9 +163,9 @@ export class FormulaPart {
     if (this.palette === "fields") {
       items = m.fields.map((f) => {
         const ok = u.fields.includes(f.key);
-        const tip = `${f.label}${f.unit ? `（${f.unit}）` : ""}：${f.help}${ok ? "" : `\n${u.name}没有这个字段`}`;
+        const tip = `${f.label}${f.unit ? `（${f.unit}）` : ""}：${f.help}${ok ? "" : `\n${around("", u.name, "没有这个字段")}`}`;
         return h("button", { class: "chip", type: "button", title: tip, "aria-disabled": ok ? null : "true",
-          onClick: () => { if (!ok) { toast(`${u.name}没有「${f.label}」这个字段`); return; } this.insert(f.names[f.names.length - 1] || f.label); } }, f.label);
+          onClick: () => { if (!ok) { toast(`${around("", u.name, "没有")}「${f.label}」这个字段`); return; } this.insert(f.names[f.names.length - 1] || f.label); } }, f.label);
       });
     } else if (this.palette === "functions") {
       items = m.functions.map((f) => h("button", { class: "chip m2-mono", type: "button", title: f.help,
@@ -308,7 +308,7 @@ export class FormulaPart {
         h("a", { class: "btn btn-small btn-quiet", href: "#/board/formula" }, "新选一次")),
       h("div", { class: "screen-result" },
         h("div", { class: "result-head" }, h("h2", { class: "sc-line" },
-          c.matched ? `${r.universe.name}的 ${c.pool} 只里，${c.matched} 只符合这句公式` : `${r.universe.name}的 ${c.pool} 只里，没有符合这句公式的股票`,
+          `${around("", r.universe.name, "的")} ${c.pool} 只里，${c.matched ? `${c.matched} 只符合这句公式` : "没有符合这句公式的股票"}`,
           fn.ref(1))),
         h("p", { class: "sc-sub" }, h("code", { class: "m2-fx-code" }, r.formula)),
         h("p", { class: "sc-sub" }, ...[c.matched > c.shown ? `列出前 ${c.shown} 只` : null, when ? `数据时间 ${when}` : null,
@@ -343,7 +343,7 @@ export class FormulaPart {
       const v = had ? await m2.removeItem(0, it.symbol) : (await m2.addItems(0, [it.symbol])).view;
       this.inWatch = new Set([...v.groups.flatMap((g) => g.items), ...v.ungrouped].map((x) => x.symbol));
       haptic("light");
-      toast(had ? `已把${it.name}移出默认自选` : `已把${it.name}加入默认自选`);
+      toast(had ? around("已把", it.name, "移出默认自选") : around("已把", it.name, "加入默认自选"));
     } catch (e) {
       toast(e.message);
     } finally {

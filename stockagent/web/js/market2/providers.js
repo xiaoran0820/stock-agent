@@ -6,7 +6,7 @@
 // 「试一下」只在打开了、设置齐了的时候能点，取到的东西直接列在浮层里（K 线最后 12 根、报价）。
 
 import { errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, reveal, segmented, skeleton, toast } from "../ui.js";
-import { m2 } from "./api.js";
+import { around, m2 } from "./api.js";
 
 const MARKET = { US: "美股", HK: "港股", CN: "A 股", INDEX: "指数", FX: "汇率", FUTURES: "期货", RATES: "利率",
   METAL: "贵金属", CRYPTO: "加密货币", OPTIONS: "期权", CFD: "差价合约" };
@@ -316,7 +316,7 @@ export class ProvidersBox {
       btns.push(h("button", { class: "btn btn-small", type: "button",
         onClick: (e) => run(e.currentTarget, async () => this.topTable(await m2.coingeckoTop(20))) }, "市值前 20"));
     }
-    openSheet(`试一下 ${p.name}`, h("div", { class: "m2-form m2-try" },
+    openSheet(around("试一下", p.name), h("div", { class: "m2-form m2-try" },
       h("p", {}, p.code_help),
       code, seg ? seg.el : null,
       h("div", { class: "m2-row-btns" }, ...btns),

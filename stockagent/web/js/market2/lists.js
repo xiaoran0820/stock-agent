@@ -7,7 +7,7 @@
 
 import { symbolSearch } from "../cards.js";
 import { dirClass, emptyState, errorBox, fill, fmtPct, fmtPrice, h, haptic, icon, openMenu, openSheet, skeleton, toast } from "../ui.js";
-import { m2, stockHref } from "./api.js";
+import { around, m2, stockHref } from "./api.js";
 
 const REFRESH = 60000;
 const UNGROUPED = "none";        // 未分组在排法里的标记
@@ -179,7 +179,7 @@ export class ListsPart {
       this.act(m2.addItems(l.id, [r.symbol]), (res) => {
         input.value = "";
         haptic("light");
-        if (res.added.length) toast(`已加入 ${r.name || r.symbol}`);
+        if (res.added.length) toast(around("已加入", r.name || r.symbol));
         else if (res.skipped.length) toast(res.skipped[0].reason);
       });
     } });
@@ -241,7 +241,7 @@ export class ListsPart {
     const q = this.quotes[it.symbol];
     const ok = q && !q.error && typeof q.price === "number";
     const dir = ok ? dirClass(q.change_pct) : "flat";
-    const menu = h("button", { class: "icon-btn m2-li-menu", type: "button", "aria-label": `${it.name}的操作`, "aria-haspopup": "menu",
+    const menu = h("button", { class: "icon-btn m2-li-menu", type: "button", "aria-label": around("", it.name, "的操作"), "aria-haspopup": "menu",
       onClick: () => openMenu(menu, this.rowMenu(it, g), "这一只的操作") }, icon("more"));
     const el = h("div", { class: "m2-li", role: "listitem", draggable: "true", dataset: { symbol: it.symbol } },
       h("span", { class: "m2-grip", "aria-hidden": "true" }),
@@ -339,7 +339,7 @@ export class ListsPart {
 
   // ---------------------------------------------------------------- 操作 ----
   remove(it) {
-    this.act(m2.removeItem(this.listId, it.symbol), () => { haptic("light"); toast(`已从「${this.view.list.name}」移除 ${it.name}`); });
+    this.act(m2.removeItem(this.listId, it.symbol), () => { haptic("light"); toast(`已从「${this.view.list.name}」${around("移除", it.name)}`); });
   }
 
   /** 输入一个名字的小浮层（新建分组、改名）：回车或点按钮提交，onSave 返回 Promise；出错把原因写在框下面。 */

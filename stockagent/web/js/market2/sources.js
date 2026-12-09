@@ -8,7 +8,7 @@
 
 import { symbolSearch } from "../cards.js";
 import { emptyState, errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, skeleton, toast } from "../ui.js";
-import { m2, stockHref } from "./api.js";
+import { around, m2, stockHref } from "./api.js";
 import { ProvidersBox } from "./providers.js";
 
 const POLL = 10000;
@@ -118,7 +118,7 @@ export class SourcesPart {
     const last = s.state === "limited" ? (s.last_limited_note || "数据源限流")
       : s.state === "failing" ? (s.last_error || "最近一次请求失败")
       : s.last_ok_at ? `${fmtAgo(s.last_ok_at)}取过${s.last_ms ? `，${fmtNum(s.last_ms, 0)} 毫秒` : ""}` : "还没用过";
-    const test = s.testable ? h("button", { class: "btn btn-small btn-quiet", type: "button", "aria-label": `测一下${s.name}`,
+    const test = s.testable ? h("button", { class: "btn btn-small btn-quiet", type: "button", "aria-label": around("测一下", s.name),
       onClick: (e) => this.testOne(s, e.currentTarget) }, "测一下") : null;
     const result = t ? h("span", { class: `m2-src-test ${t.ok ? "ok" : "bad"}`, role: "status" },
       icon(t.ok ? "check" : "alert"), t.ok ? `通的，${fmtNum(t.ms, 0)} 毫秒` : t.error) : null;
@@ -204,7 +204,7 @@ export class SourcesPart {
       try {
         this.rec = await m2.startRecording(pick.symbol, book, pick.typed ? "" : (pick.name || ""));
         input.value = "";
-        toast(`开始录 ${pick.typed ? pick.symbol : pick.name || pick.symbol}`);
+        toast(around("开始录", pick.typed ? pick.symbol : pick.name || pick.symbol));
         this.paintRecordings();
       } catch (err) { toast(err.message); }
     } });
@@ -225,14 +225,14 @@ export class SourcesPart {
       : x.days ? `${x.days} 天（${x.first_day} ~ ${x.last_day}）` : "还没有数据";
     const amount = crypto ? `${fmtBig(x.trades)} 笔成交${x.book ? ` · ${fmtNum(x.books, 0)} 张盘口` : ""}` : `${fmtBig(x.rows)} 笔分笔`;
     const stop = h("button", { class: "btn btn-small", type: "button", onClick: async () => {
-      try { this.rec = await m2.stopRecording(x.symbol); this.paintRecordings(); toast(`已停止录 ${x.name || x.symbol}，录到的留着`); }
+      try { this.rec = await m2.stopRecording(x.symbol); this.paintRecordings(); toast(`${around("已停止录", x.name || x.symbol)}，录到的留着`); }
       catch (e) { toast(e.message); }
     } }, "停止");
     const start = h("button", { class: "btn btn-small", type: "button", onClick: async () => {
       try { this.rec = await m2.startRecording(x.symbol, x.book, x.name || ""); this.paintRecordings(); }
       catch (e) { toast(e.message); }
     } }, "接着录");
-    const del = h("button", { class: "btn btn-small btn-quiet", type: "button", "aria-label": `删除 ${x.name || x.symbol} 录到的数据`,
+    const del = h("button", { class: "btn btn-small btn-quiet", type: "button", "aria-label": around("删除", x.name || x.symbol, "录到的数据"),
       onClick: () => this.confirmDelete(x) }, icon("trash"), "删除");
     const err = x.errors && x.errors.length ? x.errors.map((e) => `${e.job}：${e.message}`).join("；")
       : !x.running && x.last_error ? `上次的错：${x.last_error}` : null;
@@ -259,11 +259,11 @@ export class SourcesPart {
       try {
         await m2.deleteRecording(x.symbol);
         close();
-        toast(`已删除 ${x.name || x.symbol} 录到的数据`);
+        toast(around("已删除", x.name || x.symbol, "录到的数据"));
         this.loadRecordings(true);
       } catch (err) { toast(err.message); e.currentTarget.removeAttribute("aria-disabled"); }
     };
-    close = openSheet(`删除 ${x.name || x.symbol} 录到的数据`, h("div", { class: "m2-form" },
+    close = openSheet(around("删除", x.name || x.symbol, "录到的数据"), h("div", { class: "m2-form" },
       h("p", {}, `会停止录制，并删掉录到的全部数据（约 ${fmtBytes(x.bytes)}）。这些数据是当时录下来的，数据源不给历史，删了就找不回来了。`),
       h("div", { class: "m2-row-btns" },
         h("button", { class: "btn btn-primary", type: "button", onClick: go }, "删除"),

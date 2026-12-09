@@ -74,6 +74,23 @@ export const m2 = {
 /** 个股详情页的地址（原来的行情页）：名字、代码在各处都做成能点过去的链接。 */
 export const stockHref = (symbol) => `#/market/${enc(symbol)}`;
 
+// 把名字夹进一句中文里：只在名字的西文、数字那头挨着汉字的地方留空格，中文和中文之间不留（「测一下 Binance 公开行情」
+// 「沪深300 的 300 只里」「已把贵州茅台加入默认自选」）；挨着全角标点的不留。
+const latin = (ch) => /[A-Za-z0-9]/.test(ch || "");
+const han = (ch) => /[\u3400-\u9fff]/.test(ch || "");
+
+/** 名字两头要不要空格：[左, 右]，前后都是汉字时用。 */
+export function spaces(name) {
+  const s = String(name ?? "");
+  return [latin(s[0]) ? " " : "", latin(s.slice(-1)) ? " " : ""];
+}
+
+/** before + name + after，只在名字的西文、数字那头挨着汉字时补空格。before、after 可以是空串。 */
+export function around(before, name, after = "") {
+  const s = String(name ?? "");
+  return `${before}${han(before.slice(-1)) && latin(s[0]) ? " " : ""}${s}${han(after[0]) && latin(s.slice(-1)) ? " " : ""}${after}`;
+}
+
 /** 后端给的 ISO 时间（带时区）→ "12-08 19:23"。 */
 export function shortTime(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso || "");

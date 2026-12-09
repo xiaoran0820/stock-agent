@@ -164,8 +164,9 @@ def test_the_chart_side_lines_up_with_these_tools(client, fake_net):
         basis = load("basis", df)
         assert basis["basis"].tolist() == pytest.approx(
             [100 * (float(m[4]) - float(x[4])) / float(x[4]) for m, x in zip(marks, index)])
-        sent = fake_net.calls[-2][1]
-        assert sent["interval"] == "1h" and sent["endTime"] == (NOW - NOW % 60) * 1000 + 999
+        sent = fake_net.calls[-2][1]                                # 给不给 end 是图表那边定的（最后一根没走完时不给）
+        assert sent["interval"] == "1h" and sent["limit"] >= len(marks)
+        assert sent.get("endTime", NOW * 1000 + 999) <= NOW * 1000 + 999
 
         def asked(path):                                            # 图表要了几条：工具只给最后这么多条
             return [q for u, q in fake_net.calls if path in u][-1]["limit"]

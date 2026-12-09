@@ -9,7 +9,7 @@ import { klineChart } from "../charts.js";
 import { renderReadout } from "../cards.js";
 import { dirClass, emptyState, errorBox, fill, fmtBig, fmtNum, fmtPct, fmtPrice, fmtQuoteTime, fmtSigned, footnotes, h, icon,
          isNum, leave, readPref, segmented, skeleton, writePref } from "../ui.js";
-import { m2, shortTime, stockHref } from "./api.js";
+import { around, m2, shortTime, spaces, stockHref } from "./api.js";
 import { heatLegend, heatmap } from "./heatmap.js";
 import { intradayChart } from "./intraday.js";
 
@@ -51,9 +51,6 @@ const busy = (el, on) => el.classList.toggle("is-busy", on);
 const hiddenOffers = () => new Set((readPref(PREF.offers, "") || "").split(",").filter(Boolean));
 const hideOffers = (ids) => writePref(PREF.offers, [...new Set([...hiddenOffers(), ...ids])].join(","));
 const sourceHref = (id) => `#/board/sources/${encodeURIComponent(id)}`;
-// 把数据源的名字夹进一句中文里：中文和西文、数字之间才留空格（「打开 Yahoo Finance 能…」「打开贵金属现货能…」）
-const latin = (ch) => /[A-Za-z0-9]/.test(ch || "");
-const spaces = (name) => [latin(name[0]) ? " " : "", latin(name.slice(-1)) ? " " : ""];
 
 /** 登记的数据源没打开时：打开哪一家能多看到什么，一键打开（全球看板、加密货币页共用）。打开以后调 reload 重取那几块。 */
 function offerBox(offers, reload) {
@@ -315,7 +312,7 @@ export class OverviewPart {
     fill(this.tiles, ...b.indexes.map((q) => {
       const dir = dirClass(q.change_pct);
       return h("button", { class: "index-tile", type: "button", "aria-pressed": String(Boolean(cur && cur.symbol === q.symbol)),
-        title: `看${q.name}的分时`, onClick: () => {
+        title: around("看", q.name, "的分时"), onClick: () => {
           if (cur && cur.symbol === q.symbol) return;
           this.picked[this.market] = q.symbol;
           this.paintTiles();
@@ -333,7 +330,7 @@ export class OverviewPart {
     const q = this.pickedIndex();
     const p = this.intra;
     if (!q) return;
-    fill(p.title, `${q.name} 分时`);
+    fill(p.title, around("", q.name, "分时"));
     fill(p.aside, h("a", { href: stockHref(q.symbol), class: "m2-link" }, "行情页", icon("forward")));
     if (this.market === "us") {
       fill(p.body, emptyState({ title: "美股指数画不出分时",
@@ -482,7 +479,7 @@ export class OverviewPart {
     } catch (e) {
       if (seq !== this.seq || this.drill !== drill) return;
       if (quiet && this.memberData) return;
-      fill(p.body, this.crumbs(), errorBox(`${drill.name}的成分股没有取到：${e.message}`, () => this.loadMembers()));
+      fill(p.body, this.crumbs(), errorBox(`${around("", drill.name, "的成分股没有取到")}：${e.message}`, () => this.loadMembers()));
     } finally {
       if (seq === this.seq) busy(p.body, false);
     }
