@@ -1,4 +1,4 @@
-// 看板 · 数据源（#/board/sources）：软件从哪些地方取数、现在通不通，订单流在录哪几个。
+// 看板 · 数据源（#/board/sources）：软件从哪些地方取数、现在通不通，可以自己登记的数据源（providers.js），订单流在录哪几个。
 // 照 Talyx 的数据源页：先说现在的状况（有没有出问题的），再给能做的事（测一下、开始 / 停止录制）。
 //
 // 公开接口（腾讯、东方财富、新浪……）的状况来自后端每次请求的记录（data/health.py），不是定时去探：
@@ -9,6 +9,7 @@
 import { symbolSearch } from "../cards.js";
 import { emptyState, errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, skeleton, toast } from "../ui.js";
 import { m2, stockHref } from "./api.js";
+import { ProvidersBox } from "./providers.js";
 
 const POLL = 10000;
 const STATE_TAG = { ok: "tag tag-ok", failing: "tag tag-watch", limited: "tag tag-watch", unused: "tag" };
@@ -44,7 +45,8 @@ export class SourcesPart {
     this.testing = false;
     this.tested = new Map();       // id -> 最近一次「测一下」的结果 { ok, error, ms, at }
     this.recBox = h("section", { class: "m2-sec" });
-    this.extraBox = h("section", { class: "m2-sec", hidden: true });    // 要登记、填密钥的数据源：做好以后放在这里
+    this.providers = new ProvidersBox(ctx);                             // 可以登记、填密钥的数据源
+    this.extraBox = this.providers.el;
     this.healthBox = h("section", { class: "m2-sec" });
     this.el = h("div", { class: "m2-part m2-sources" }, this.healthBox, this.extraBox, this.recBox);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && this.visible) this.schedule(0); });
@@ -54,6 +56,7 @@ export class SourcesPart {
     this.visible = true;
     if (!this.data) this.loadHealth();
     else this.paintStatus();
+    this.providers.show();
     this.loadRecordings();
   }
 
@@ -65,8 +68,8 @@ export class SourcesPart {
   context() {
     if (!this.data) return null;
     const bad = this.data.sources.filter((s) => s.state === "failing" || s.state === "limited");
-    return { label: "数据源", text: bad.length ? `数据源里有 ${bad.length} 个出问题：${bad.map((s) => `${s.name}（${s.state_label}：${s.last_error || s.last_limited_note || ""}）`).join("；")}`
-      : "数据源都正常。" };
+    return { label: "数据源", text: (bad.length ? `数据源里有 ${bad.length} 个出问题：${bad.map((s) => `${s.name}（${s.state_label}：${s.last_error || s.last_limited_note || ""}）`).join("；")}。`
+      : "数据源都正常。") + this.providers.summary() };
   }
 
   paintStatus() {

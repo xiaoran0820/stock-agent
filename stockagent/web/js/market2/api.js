@@ -54,6 +54,14 @@ export const m2 = {
   sources: () => request("GET", "/api/market/sources"),
   testSource: (id) => request("POST", `/api/market/sources/${enc(id)}/test`),
 
+  // 可以登记的数据源（server/market/providers.py）：默认关着；密钥只写不读
+  providers: () => request("GET", "/api/market/providers"),
+  updateProvider: (id, patch) => request("PUT", `/api/market/providers/${enc(id)}`, patch),
+  testProvider: (id) => request("POST", `/api/market/providers/${enc(id)}/test`),
+  providerQuote: (id, symbols) => request("GET", `/api/market/providers/${enc(id)}/quote${qs({ symbols: symbols.join(",") })}`),
+  providerBars: (id, symbol, interval, count) => request("GET", `/api/market/providers/${enc(id)}/bars${qs({ symbol, interval, count })}`),
+  coingeckoTop: (limit) => request("GET", `/api/market/providers/coingecko/top${qs({ limit })}`),
+
   // 订单流的录制（字段见 docs/tx-market-notes.md 第 5 节）
   recordings: () => request("GET", "/api/market/recordings"),
   startRecording: (symbol, book = true, name = "") => request("POST", "/api/market/recordings", { symbol, book, name }),

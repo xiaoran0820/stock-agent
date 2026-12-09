@@ -357,6 +357,30 @@
   .m2-src > summary { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .m2-src-last { grid-column: 2 / -1; grid-row: 2; }
 }
+/* 可以登记的数据源（providers.js）：分三组（不要密钥 / 要自己的密钥 / 本机程序），每行和上面的公开接口同一套写法；
+   点开后先是操作（打开、测试、试一下），再是设置（字段一行排几格，最窄 220），最后是说明（提供什么、限制、验证过没有） */
+.m2-prov-group { display: grid; gap: var(--sp-2); }
+.m2-prov-group h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-2); font-size: var(--fs-sm); font-weight: 600; }
+.m2-prov-group h3 span { font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); }
+.m2-prov-body { display: grid; gap: var(--sp-3); padding: 0 var(--pad) var(--sp-3); }
+.m2-prov-body > .m2-src-test, .m2-prov-body > .m2-src-facts { margin: 0; }
+.m2-prov-install { display: flex; align-items: flex-start; gap: var(--sp-1); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--watch-text); }
+.m2-prov-install svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; margin-top: 1px; }
+.m2-prov-form { display: grid; gap: var(--sp-2); }
+.m2-prov-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: var(--sp-3); }
+.m2-prov-field { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.m2-prov-field > label { display: flex; align-items: baseline; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--text-2); }
+.m2-prov-field.check { display: flex; flex-wrap: wrap; }
+.m2-prov-req { font-size: var(--fs-2xs); color: var(--text-3); }
+.m2-prov-help { font-size: var(--fs-2xs); line-height: var(--lead-note); color: var(--text-3); }
+.m2-prov-secret { display: flex; gap: var(--sp-2); min-width: 0; }
+.m2-prov-secret .input { flex: 1 1 auto; min-width: 0; }
+.m2-try .input { max-width: 320px; }
+.m2-try-out { display: grid; gap: var(--sp-2); min-width: 0; }
+.m2-try-out .table-wrap { max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-sm); }
+.m2-try-head { font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.m2-try-out table.data .m2-txt { text-align: left; font-family: var(--font-ui); letter-spacing: var(--track); }
+
 .m2-rec-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .m2-rec-add .search { flex: 1 1 280px; max-width: 420px; }
 .m2-rec { display: grid; gap: var(--sp-1); padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line); }

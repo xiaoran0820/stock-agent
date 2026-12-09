@@ -24,6 +24,7 @@ from . import events as events_mod
 from . import formula as formula_mod
 from . import orderflow
 from . import overview as ov
+from . import providers as providers_mod
 from . import sources as sources_mod
 from .db import MAX_ITEMS, MarketDB
 from .watchlists import NotFound, WatchlistError, Watchlists
@@ -89,6 +90,13 @@ class FormulaCheckBody(BaseModel):
 class SortBody(BaseModel):
     field: str = Field(default="market_cap", max_length=40)
     direction: str = Field(default="desc", max_length=4)
+
+
+class ProviderPatch(BaseModel):
+    enabled: Optional[bool] = None
+    settings: Optional[dict] = None            # 只认这一家声明过的设置（providers.Hub.update 里校验）
+    secrets: Optional[dict] = None             # 空字符串 = 不改
+    clear: Optional[list[str]] = opt_list_field(20)
 
 
 class FormulaRunBody(BaseModel):
@@ -169,7 +177,8 @@ def minute_bars_json(symbol: str, period: int, count: int | None, final_only: bo
 
 # ------------------------------------------------------------ 工具（给助手） ----
 
-def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None) -> list[dict]:
+def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
+           hub: "providers_mod.Hub | None" = None) -> list[dict]:
     def t_overview(args: dict):
         board = str(args.get("board") or "cn")
         out = ov.board(board)
@@ -217,6 +226,23 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None) -> list
                               None if end is None else int(end), None if step is None else float(step),
                               bool(args.get("levels")))
 
+    def t_provider_bars(args: dict):
+        source = str(args.get("source") or "").strip()
+        if source in providers_mod.NO_ASSISTANT:
+            raise ValueError(providers_mod.NO_ASSISTANT[source])
+        symbol = str(args.get("symbol") or "").strip()
+        if not symbol or len(symbol) > 40:
+            raise ValueError("symbol 要给，不超过 40 个字符")
+        return hub.bars(source, symbol, str(args.get("interval") or "1d"), None, None,
+                        max(1, min(int(args.get("count") or 200), 1000)))
+
+    def t_provider_quote(args: dict):
+        source = str(args.get("source") or "").strip()
+        if source in providers_mod.NO_ASSISTANT:
+            raise ValueError(providers_mod.NO_ASSISTANT[source])
+        symbols = [str(x) for x in (args.get("symbols") or [])][:20]
+        return hub.quote(source, symbols)
+
     out = [
         {"name": "market_overview", "title": "看市场总览",
          "description": "某个市场此刻的主要指数，A 股和美股另带涨跌家数、涨跌幅分布（美股按标普500 成分股统计）。"
@@ -259,6 +285,29 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None) -> list
              "ahead_days": {"type": "integer", "minimum": 0, "maximum": 365}}},
          "handler": t_watch_events},
     ]
+    if hub is not None:
+        ids = list(hub.providers)
+        out += [
+            {"name": "market_provider_bars", "title": "从登记的数据源取 K 线",
+             "description": "从用户在看板「数据源」页打开了的数据源取 K 线（Yahoo Finance、贵金属现货等，source 是数据源的 id）。"
+                            "没打开、缺密钥、这家没有这个周期的会报错并说明。interval：1m、5m、15m、1h、1d；"
+                            "返回的 ts 是每根开始的 unix 秒（UTC），notes 里写着这家数据的口径（复权、时区、限制）。只读行情。",
+             "effects": ["read"],
+             "input_schema": {"type": "object", "properties": {
+                 "source": {"type": "string", "enum": ids},
+                 "symbol": {"type": "string", "maxLength": 40, "description": "代码：AAPL、00700.HK、600519.SH、^VIX、XAUUSD 等"},
+                 "interval": {"type": "string", "enum": ["1m", "5m", "15m", "1h", "1d"]},
+                 "count": {"type": "integer", "minimum": 1, "maximum": 1000}}, "required": ["source", "symbol"]},
+             "handler": t_provider_bars},
+            {"name": "market_provider_quote", "title": "从登记的数据源查报价",
+             "description": "从用户在看板「数据源」页打开了的数据源查最新报价（一次最多 20 个代码）。只读行情。",
+             "effects": ["read"],
+             "input_schema": {"type": "object", "properties": {
+                 "source": {"type": "string", "enum": ids},
+                 "symbols": {"type": "array", "items": {"type": "string", "maxLength": 40}, "maxItems": 20}},
+                 "required": ["source", "symbols"]},
+             "handler": t_provider_quote},
+        ]
     if recorder is not None:
         out.append(
             {"name": "market_orderflow_bars", "title": "看录到的订单流",
@@ -457,6 +506,40 @@ def register(deps):
     def sources_test(source_id: str):
         return guard(sources_mod.test, source_id[:40])
 
+    # 可以登记的数据源（Yahoo、贵金属现货、CoinGecko、要密钥的几家、本机程序）：默认关着，打开以后才去取
+    hub = providers_mod.Hub(deps.settings.data_dir)
+    app.state.market["providers"] = hub
+
+    @app.get("/api/market/providers")
+    def providers_list():
+        return hub.overview()
+
+    @app.put("/api/market/providers/{pid}")
+    def providers_update(pid: str, body: ProviderPatch):
+        return guard(hub.update, pid[:40], body.enabled, body.settings, body.secrets, body.clear)
+
+    @app.post("/api/market/providers/{pid}/test")
+    def providers_test(pid: str):
+        return guard(hub.test, pid[:40])
+
+    @app.get("/api/market/providers/{pid}/quote")
+    def providers_quote(pid: str, symbols: str = Query(..., max_length=400)):
+        return guard(hub.quote, pid[:40], symbols.split(",")[:50])
+
+    @app.get("/api/market/providers/{pid}/bars")
+    def providers_bars(pid: str, symbol: str = Query(..., max_length=40), interval: str = Query("1d", max_length=4),
+                       start: Optional[int] = Query(None, ge=0), end: Optional[int] = Query(None, ge=0),
+                       count: int = Query(300, ge=1, le=2000)):
+        return guard(hub.bars, pid[:40], symbol, interval, start, end, count)
+
+    @app.get("/api/market/providers/coingecko/top")
+    def providers_coingecko_top(limit: int = Query(100, ge=1, le=250)):
+        return guard(hub.call, "coingecko", "top", limit)
+
+    @app.get("/api/market/providers/coingecko/series")
+    def providers_coingecko_series(symbol: str = Query(..., max_length=80), days: int = Query(90, ge=1, le=365)):
+        return guard(hub.call, "coingecko", "series", symbol, days)
+
     # ---------------------------------------------------------- 订单流 ----
     of_db = orderflow.OrderflowDB(deps.settings.data_dir / "orderflow.db")
     recorder = orderflow.Recorder(of_db)
@@ -504,7 +587,8 @@ def register(deps):
             try:
                 recorder.close()
                 of_db.close()
+                hub.close()
             finally:
                 db.close()
 
-    return {"features": ["market"], "tools": _tools(wl, recorder), "close": close}
+    return {"features": ["market"], "tools": _tools(wl, recorder, hub), "close": close}

@@ -44,10 +44,12 @@ def test_module_is_registered_with_tools(client):
     mods = {m["id"]: m for m in client.get("/api/modules").json()["modules"]}
     assert mods["market"]["ok"] and mods["market"]["features"] == ["market"]
     assert set(mods["market"]["tools"]) == {"market_overview", "market_movers", "market_sectors", "market_events",
-                                            "market_watchlist_events", "market_orderflow_bars"}
+                                            "market_watchlist_events", "market_orderflow_bars",
+                                            "market_provider_bars", "market_provider_quote"}
     assert "market" in client.get("/api/status").json()["features"]
-    tools = market_api._tools(client.app.state.market["watchlists"], client.app.state.market["recorder"])
-    assert len(tools) == 6
+    tools = market_api._tools(client.app.state.market["watchlists"], client.app.state.market["recorder"],
+                              client.app.state.market["providers"])
+    assert len(tools) == 8
     for t in tools:
         assert t["effects"] == ["read"]
         no_recommending(t["title"] + t["description"])
