@@ -226,6 +226,7 @@ class AgentService:
         if verdict == "refuse":
             text = policy.FUNDS_REFUSED if "funds" in risk else PLAN_REFUSED
             return self._not_run(entry, args, ToolResult({"error": text}, is_error=True))
+        code = None
         if "code" in risk:                                     # 跑代码的两道门槛（方案 8.10）
             if turn_origin(conv) != "local" and not self.remote_code_allowed():
                 return self._not_run(entry, args, ToolResult({"error": REMOTE_CODE}, is_error=True))
@@ -236,15 +237,18 @@ class AgentService:
                 return self._not_run(entry, args, ToolResult({"error": shown}, is_error=True))
         approved = False
         if verdict == "ask":
-            state = self.ask(info, tool_id, entry, args, asked)
+            state = self.ask(info, tool_id, entry, args, asked, code=code)
             if state != "allowed":
                 return self._not_run(entry, args, ToolResult({"error": STATE_TEXT[state], "approval": state},
                                                              is_error=True))
             approved = True
         before = self.store.watchlist() if entry.name == "update_watchlist" else None
+        # 给用户看过的代码和真跑的要是同一份：代码不在参数里、靠 code_for 现取的（笔记本的一格），把卡片上那份交回去，
+        # 那一格在这之后又被改过，工具就不跑（tx-runtime-notes 9.4 的 _shown_code，不在 input_schema 里）
+        extra = {"_shown_code": code} if approved and code is not None and entry.code_for is not None else None
         self._current.cid = cid
         try:
-            result = self.execute(entry, args, info.ctx)
+            result = self.execute(entry, args, info.ctx, extra=extra)
         except Exception as exc:                               # noqa: BLE001 —— 工具出错不能打断对话
             log.exception("工具 %s 出错", name)
             result = ToolResult({"error": f"工具内部错误（{type(exc).__name__}），请换个参数再试"}, is_error=True)
@@ -259,24 +263,30 @@ class AgentService:
         return result
 
     @staticmethod
-    def execute(entry: Entry, args: dict, ctx: Any, origin: str = "assistant") -> ToolResult:
-        """真正执行一次，顺带记一条调用记录（工具目录的 calls；里面经过 tools.execute 的那层不再重复记）。"""
+    def execute(entry: Entry, args: dict, ctx: Any, origin: str = "assistant", extra: dict | None = None) -> ToolResult:
+        """真正执行一次，顺带记一条调用记录（工具目录的 calls；里面经过 tools.execute 的那层不再重复记）。
+        extra：只交给工具、不进调用记录的参数（批准卡片上给人看过的代码 _shown_code）。"""
+        run_args = {**args, **extra} if extra else args
         if call_log is None:
-            return entry.run(args, ctx)
-        return call_log.record_run(origin, entry.name, list(entry.effects), args, lambda: entry.run(args, ctx))
+            return entry.run(run_args, ctx)
+        return call_log.record_run(origin, entry.name, list(entry.effects), args, lambda: entry.run(run_args, ctx))
 
     @staticmethod
     def _not_run(entry: Entry, args: dict, result: ToolResult, origin: str = "assistant") -> ToolResult:
-        """没执行的（计划模式、拒绝、超时、被停止）也记一条调用记录，结果写明原因。"""
+        """没执行的（计划模式、权限档不许、拒绝、超时、被停止、超预算、别的设备不能跑代码）也记一条调用记录：
+        记成"没执行"（not_run），不记成"出错"，结果写明原因。"""
         if call_log is not None:
-            call_log.record(origin=origin, tool=entry.name, effects=list(entry.effects), args=args, result=result, ms=0.0)
+            call_log.record(origin=origin, tool=entry.name, effects=list(entry.effects), args=args, result=result, ms=0.0,
+                            not_run=True)
         return result
 
-    def ask(self, info: Any, tool_id: str, entry: Entry, args: dict, risk: list[str]) -> str:
+    def ask(self, info: Any, tool_id: str, entry: Entry, args: dict, risk: list[str], code: str | None = None) -> str:
+        """code：卡片上给人看的代码（run_tool 核对过长短的那一份，批准后原样交回给工具）；不给就在这里取。"""
         conv = info.conversation
         cid, turn_id = str(conv["id"]), str(conv.get("turn_id") or "")
         title = entry.title_for(args)
-        code = code_for(entry, args) if "code" in risk else code_of(args)
+        if code is None:
+            code = code_for(entry, args) if "code" in risk else code_of(args)
         record = self.approvals.request(cid, turn_id, entry.name, title, args, risk, code)
         background = conv.get("background") or (conv.get("turn_data") or {}).get("background")
         timeout = BACKGROUND_WAIT_SECONDS if background else WAIT_SECONDS
@@ -337,7 +347,9 @@ class AgentService:
 
     def external_approval(self, request: dict) -> dict:
         """外部 AI（MCP）要调会改东西的工具：列在页面的"外部 AI 的请求"里等用户点（工具目录的 mcp.set_approver 调这里，
-        在线程池里等，不卡别的请求）。只能批准或拒绝这一次。"""
+        在线程池里等，不卡别的请求）。只能批准或拒绝这一次。
+        批准了、代码又不在参数里（靠 code_for 现取的，比如笔记本的一格）时，回答里多一项 shown_code：卡片上给人看的那份，
+        执行时放进参数的 _shown_code，那一格在这之后被改过工具就不跑（tx-runtime-notes 9.4）。"""
         tool = str(request.get("tool") or "")[:80]
         risk = policy.risks(request.get("effects") or ["write"])
         if "funds" in risk:
@@ -345,6 +357,10 @@ class AgentService:
         args = request.get("args") if isinstance(request.get("args"), dict) else {}
         client = " ".join(str(request.get("client") or "").split())[:60] or "外部 AI"
         entry = self.catalog.get(tool)
+        # 用户从文件装上的模块的工具（工具目录给的 builtin 是 False）：自称只读也要批准，卡片上写明它报的效果核对不了，
+        # 不然风险是空的，页面只能写成笼统的"改动本机数据"
+        if request.get("builtin") is False or (entry is not None and entry.installed):
+            risk = sorted(set(risk) | {policy.UNVERIFIED})
         code = code_for(entry, args) if entry is not None else code_of(args)
         if "code" in risk and (len(code) > MAX_CODE_CHARS or not code.strip()):
             return {"allowed": False, "reason": CODE_TOO_LONG.format(n=len(code), limit=MAX_CODE_CHARS)
@@ -352,7 +368,10 @@ class AgentService:
         record = self.approvals.request(EXTERNAL, "", tool, f"{client}：{request.get('title') or tool}"[:200], args,
                                         risk, code)
         state = self.approvals.wait(record["id"], None, WAIT_SECONDS)
-        return {"allowed": state == "allowed", "reason": STATE_TEXT.get(state, "没有批准")}
+        answer = {"allowed": state == "allowed", "reason": STATE_TEXT.get(state, "没有批准")}
+        if answer["allowed"] and "code" in risk and entry is not None and entry.code_for is not None:
+            answer["shown_code"] = code                       # 卡片上给人看的那份：执行时放进参数的 _shown_code（同 run_tool）
+        return answer
 
     # ------------------------------------------------------------ 提示词 ----
     def system_prompt(self, info: Any) -> str:

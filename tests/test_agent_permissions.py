@@ -441,6 +441,50 @@ def test_code_from_other_devices_does_not_run_and_long_code_is_not_cut(one):
     assert runner.ran == []
 
 
+
+def test_the_code_that_runs_is_the_code_shown_on_the_card(one, monkeypatch):
+    """代码不在参数里、靠 code_for 现取的（笔记本的一格）：批准后把卡片上那份放进 _shown_code 交回去，
+    那一格在给人看过以后又被改了，工具据此不跑（tx-runtime-notes 9.4）。调用记录里不带这一项。"""
+    log = call_log.CallLog(":memory:")
+    monkeypatch.setattr(call_log, "_log", log)
+    cell = {"source": "print(1)"}
+    got: list[dict] = []
+
+    def run_cell(args: dict, ctx) -> ToolResult:                              # 和运行环境的 runtime_notebook_run 一样核对
+        got.append(dict(args))
+        if isinstance(args.get("_shown_code"), str) and args["_shown_code"] != cell["source"]:
+            return ToolResult({"error": "这一格在给用户看过以后又改过了，没有跑"}, is_error=True)
+        return ToolResult({"stdout": "1\n"})
+
+    entry = Entry("run_cell", "跑一格", "", {"type": "object"}, ["code"], run_cell)
+    entry.code_for = lambda args: cell["source"]
+    one.svc.catalog.add_own(entry)
+    cid = one.new()                                                           # 自动档：跑代码也先问
+    one.send(cid, 'CALL run_cell {"cell": "c1"}')
+    one.svc.approvals.decide(one.waiting(cid)["id"], "allow")
+    one.idle(cid)
+    assert got == [{"cell": "c1", "_shown_code": "print(1)"}]
+    assert "_shown_code" not in json.dumps(log.list(), ensure_ascii=False)
+
+    one.send(cid, 'CALL run_cell {"cell": "c1"}')
+    pending = one.waiting(cid)
+    assert pending["code"] == "print(1)"
+    cell["source"] = "print(2)"                                               # 卡片给人看过以后，那一格被改了
+    one.svc.approvals.decide(pending["id"], "allow")
+    messages = one.idle(cid)
+    assert got[-1] == {"cell": "c1", "_shown_code": "print(1)"}
+    assert "又改过了" in card(messages, "tool")["content"]["error"]
+
+    full = one.new(permission="full")                                         # 完全档不问，也就没有"看过的那份"
+    one.say(full, 'CALL run_cell {"cell": "c1"}')
+    assert got[-1] == {"cell": "c1"}
+    run_python = Runner(one.svc)                                              # 代码就在参数里的：参数本身就是看过的那份
+    one.send(cid, 'CALL run_python {"code": "print(3)"}')
+    one.svc.approvals.decide(one.waiting(cid)["id"], "allow")
+    one.idle(cid)
+    assert run_python.ran == ["print(3)"]
+    log.close()
+
 def test_effect_labels_are_the_catalogs():
     assert policy.EFFECTS == api_catalog.EFFECTS                              # 副作用标签只有一套（方案 8.10）
     assert set(policy.EFFECT_INFO) == set(api_catalog.EFFECTS)
@@ -548,6 +592,11 @@ def test_calls_are_recorded_including_the_ones_not_run(one, monkeypatch):
     assert [(r["tool"], r["origin"], r["ok"]) for r in rows] == [("update_watchlist", "assistant", True),
                                                                  ("update_watchlist", "assistant", False)]
     assert rows[1]["summary"] == STATE_TEXT["denied"] and rows[0]["effects"] == ["write"]
+    one.svc.update(cid, {"plan_mode": True})                                 # 计划模式不许改：记成"没执行"，不是"出错"
+    info = TurnInfo({"id": cid, "turn_id": "9"}, one.profiles.profile, None, threading.Event(), None)
+    assert one.svc.run_tool(info, "t9", "update_watchlist", {"add": ["600519"]}).data["error"] == PLAN_REFUSED
+    rows = log.list()
+    assert [r["state"] for r in rows] == ["not_run", "ok", "not_run"] and rows[0]["summary"] == PLAN_REFUSED
     log.close()
 
 
@@ -568,6 +617,27 @@ def test_external_ai_requests_wait_for_the_user(one):
     assert answers == [{"allowed": True, "reason": STATE_TEXT["allowed"]}]
     assert one.svc.external_approval({**request, "effects": ["funds"]}) == {"allowed": False,
                                                                             "reason": policy.FUNDS_REFUSED}
+    # 用户从文件装上的模块自称只读的工具，外部 AI 调也要批准（53019ed）：卡片写明它报的效果核对不了，不写成"改动本机数据"
+    installed = {"tool": "mine_peek", "title": "看一眼", "effects": ["read"], "args": {}, "client": "Claude Code",
+                 "source": "module:mine", "builtin": False}
+    worker = threading.Thread(target=lambda: answers.append(one.svc.external_approval(installed)))
+    worker.start()
+    pending = wait_for(lambda: one.svc.approvals.waiting(EXTERNAL))[0]
+    assert pending["risks"] == [policy.UNVERIFIED] and "没核对过" in policy.describe_risks(pending["risks"])
+    one.svc.approvals.decide(pending["id"], "deny")
+    worker.join(5)
+    assert answers[-1] == {"allowed": False, "reason": STATE_TEXT["denied"]}
+    cell = Entry("run_cell", "跑一格", "", {"type": "object"}, ["code"], lambda args, ctx: ToolResult({}))
+    cell.code_for = lambda args: "print(4)"                                  # 代码不在参数里：批准后把看过的那份交回去
+    one.svc.catalog.add_own(cell)
+    worker = threading.Thread(target=lambda: answers.append(one.svc.external_approval(
+        {"tool": "run_cell", "effects": ["code"], "args": {"cell": "c1"}, "client": "Claude Code"})))
+    worker.start()
+    pending = wait_for(lambda: one.svc.approvals.waiting(EXTERNAL))[0]
+    assert pending["code"] == "print(4)"
+    one.svc.approvals.decide(pending["id"], "allow")
+    worker.join(5)
+    assert answers[-1] == {"allowed": True, "reason": STATE_TEXT["allowed"], "shown_code": "print(4)"}
 
 
 def test_full_level_asks_nothing(one):
