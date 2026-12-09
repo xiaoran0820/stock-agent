@@ -90,7 +90,7 @@
 
 .pa-sub { margin-top: var(--sp-3); font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
 .pa-list { display: grid; gap: var(--sp-1); margin-top: var(--sp-1h); }
-.pa-list li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.pa-list li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-list li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
 
 /* 一问一答的行：左边短名（虚线下划线的可以点开看完整的题目），右边答案 */
@@ -110,7 +110,7 @@
 .pa-verdict[data-action="skip"] b { color: var(--text-2); }
 .pa-reason { margin-top: var(--sp-1); font-size: var(--fs); line-height: var(--lead-prose); text-wrap: pretty; }
 .pa-notes { display: grid; gap: 2px; margin-top: var(--sp-2); }
-.pa-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.pa-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
 .pa-facts { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-3); padding-top: var(--sp-2h); border-top: 1px solid var(--line); font-size: var(--fs-xs); color: var(--text-2); }
 .pa-facts b { color: var(--text); font-weight: 600; }
@@ -208,13 +208,13 @@ table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { w
 .pa-ev-why { color: var(--watch-text); }
 /* 股票池那条自己的局限：和 .pa-list 同一种圆点，字号跟着这一块的小号 */
 .pa-ev-notes { display: grid; gap: 2px; margin-top: var(--sp-1); }
-.pa-ev-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.pa-ev-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-ev-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
 
 .pa-prev { font-size: var(--fs-sm); line-height: var(--lead-note); }
 
 /* 预测：先一句"不是买卖依据"，再是两段频率；柱子是这次的条件下的频率，竖线是不分条件时的基准 */
-.pa-callout { padding: var(--sp-2) var(--sp-2h); border-radius: var(--r-sm); background: var(--w-04); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.pa-callout { padding: var(--sp-2) var(--sp-2h); border-radius: var(--r-sm); background: var(--w-04); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-pred { margin-top: var(--sp-3); }
 .pa-pred + .pa-pred { padding-top: var(--sp-3); border-top: 1px solid var(--line); }
 .pa-pred-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
