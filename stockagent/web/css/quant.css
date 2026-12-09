@@ -51,7 +51,7 @@
   min-height: var(--panel-head-h); padding: var(--sp-1h) var(--pad); border-bottom: 1px solid var(--line);
 }
 .q-panel-head h2 { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
-.q-aside { flex: 1 1 12em; min-width: 0; font-size: var(--fs-xs); color: var(--text-2); }
+.q-aside { flex: 1 1 12em; min-width: 0; font-size: var(--fs-xs); color: var(--text-2); text-wrap: pretty; }   /* 和 app.css 的说明文字一样，别让最后一个字单独掉一行 */
 .q-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
 .q-panel-body { min-width: 0; }
 .q-panel-body > .empty-state { padding: var(--sp-5) var(--pad); }

@@ -36,7 +36,9 @@ function figureItems(kind, f) {
 
 /** 列表里一行的小字：关键数挑一两样。 */
 function figureLine(item) {
-  const f = (item.latest || {}).figures || {};
+  const latest = item.latest || {};
+  const f = latest.figures || {};
+  if (item.kind === "result") return runLine({ kind: latest.run_kind, summary: f });
   if (isNum(f.ic_mean)) return `IC ${fx(f.ic_mean, 4)} · t ${fx(f.t, 2)}`;
   if (isNum(f.sharpe)) return `夏普 ${fx(f.sharpe, 2)} · 年化 ${spct(f.annual_return)}`;
   return "";
@@ -58,8 +60,12 @@ function specPairs(ctx, item) {
   const pairs = [["股票池", pool]];
   if (item.kind === "result") {
     const latest = item.latest || {};
-    // 运行的标题、种类的中文名到运行记录里查（LibraryPart.pinned），先放编号
-    return [...pairs, ["钉住的运行", latest.run ? h("span", { "data-role": "pinned" }, latest.run) : null]];
+    // 运行的标题、种类的中文名是后端读的时候从运行记录查的（latest.run_title、run_kind_name）；运行记录里没有了时标题是 null
+    const run = !latest.run ? null : latest.run_title
+      ? [h("a", { href: `#/quant/runs/${encodeURIComponent(latest.run)}` }, latest.run_title),
+        h("span", { class: "hint" }, `（${[latest.run_kind_name, latest.run].filter(Boolean).join(" · ")}）`)]
+      : `${latest.run}（运行记录里已经没有这次了）`;
+    return [...pairs, ["钉住的运行", run]];
   }
   pairs.push([sig.features ? "特征" : "打分", what]);
   pairs.push(["参数", Object.keys(sig.params || {}).length ? formatParams(sig.params) : null]);
@@ -225,12 +231,16 @@ export class LibraryPart {
       ], check.points, { caption: "截断点和比过的值" }) : null,
       isNum(check.rtol) ? h("p", { class: "hint q-pad" }, `一样的意思：相对差不超过 ${check.rtol}、绝对差不超过 ${check.atol}；有值的变成没值也算变。`) : null);
 
-    const figs = figureItems(it.kind, f).filter(Boolean);
-    const figures = figs.length ? panel("关键数", { aside: "最近一次算的（存进来或更新时）；历史回测，不代表以后" },
+    // 「结果」的 latest.figures 就是钉住的那次运行的 summary：因子、模型、回测照原来的格子写，别的种类写运行记录列表里那一行
+    const tiles = !isResult || ["factor", "model", "backtest"].includes(latest.run_kind);
+    const figs = tiles ? figureItems(isResult ? latest.run_kind : it.kind, f).filter(Boolean) : [];
+    const line = isResult && !figs.length ? runLine({ kind: latest.run_kind, summary: f }) : "";
+    const figAside = isResult ? `钉住的那次${latest.run_kind_name || "运行"}算出来的；历史回测，不代表以后` : "最近一次算的（存进来或更新时）；历史回测，不代表以后";
+    const figures = figs.length ? panel("关键数", { aside: figAside },
       h("div", { class: "metrics q-metrics" }, ...figs.map((x) => h("div", { class: "metric" }, h("div", { class: "k" }, x.k),
         h("div", { class: "v" }, x.v), x.s ? h("div", { class: "s" }, x.s) : null))),
       (latest.notes || []).length ? h("div", { class: "q-pad" }, notes(latest.notes)) : null)
-      : isResult ? h("div", { class: "q-slot", "data-role": "pinned-figs" }) : null;
+      : line ? panel("关键数", { aside: figAside }, h("div", { class: "q-pad" }, h("p", { class: "q-setting-line" }, line))) : null;
 
     const sig = (it.spec || {}).signal || it.spec || {};
     const spec = panel("存下的规格", { aside: "同样的规格、同样的数据算出来一样" },
@@ -250,29 +260,6 @@ export class LibraryPart {
     swap(this.detail, h("div", { class: "q-result" }, head, checkPanel, figures, spec, hist));
     this.status();
     this.ctx.changed();
-    if (isResult && latest.run) this.pinned(it, latest.run, latest.run_kind);
-  }
-
-  /** 钉住的那次运行：标题、种类的中文名、关键数到运行记录里查（成果库引用着的运行一直留着）。
-   *  扫描、滚动验证、稳健性检查、资产配置这几类，成果库不另算关键数（latest.figures 是空的），用运行记录的。 */
-  async pinned(it, runId, runKind) {
-    let run = null;
-    try {
-      const { runs } = await qa.runs({ kind: runKind, limit: 500 });
-      run = (runs || []).find((r) => r.id === runId) || null;
-    } catch (e) { /* 查不到就留着编号 */ }
-    if (!run || this.item !== it) return;
-    const slot = this.detail.querySelector("[data-role=pinned]");
-    if (slot) {
-      fill(slot, h("a", { href: `#/quant/runs/${encodeURIComponent(run.id)}` }, run.title),
-        h("span", { class: "hint" }, `（${[run.kind_name, run.place_name, when(run.created_at)].filter(Boolean).join(" · ")}）`));
-    }
-    const figs = this.detail.querySelector("[data-role=pinned-figs]");
-    const line = runLine(run);
-    if (figs && line) {
-      fill(figs, panel("关键数", { aside: `钉住的那次${run.kind_name}算出来的；历史回测，不代表以后` },
-        h("div", { class: "q-pad" }, h("p", { class: "q-setting-line" }, line))));
-    }
   }
 
   // ---------------------------------------------------------------- 动作 ----
