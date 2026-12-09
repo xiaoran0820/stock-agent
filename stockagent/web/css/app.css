@@ -1670,7 +1670,7 @@ table.data td.sc-err { font-size: var(--fs-xs); color: var(--text-2); font-famil
 .wn-top li { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; align-content: start; padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--line); }
 .wn-top-no { font: var(--fs-xs)/22px var(--font-mono); color: var(--text-3); }
 .wn-top h3 { font-size: var(--fs-lg); line-height: 22px; font-weight: 600; }
-.wn-top p { margin-top: var(--sp-1); color: var(--text-2); line-height: var(--lead-prose); }
+.wn-top p { margin-top: var(--sp-1); color: var(--text-2); line-height: var(--lead-prose); text-wrap: pretty; }
 .wn-top .btn { margin-top: var(--sp-3); }
 @container stage (min-width: 860px) {
   .wn-top ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1683,7 +1683,7 @@ table.data td.sc-err { font-size: var(--fs-xs); color: var(--text-2); font-famil
 .wn-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); column-gap: var(--sp-5); }
 .wn-items li { padding: var(--sp-3) 0 var(--sp-4); border-top: 1px solid var(--line); }
 .wn-items h3 { font-size: var(--fs); line-height: 20px; font-weight: 600; }
-.wn-items p { margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.wn-items p { margin-top: var(--sp-1); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .wn-items .btn { margin: var(--sp-2) 0 0; }
 .btn svg:last-child:not(:first-child) { width: 13px; height: 13px; margin-right: -2px; }
 
