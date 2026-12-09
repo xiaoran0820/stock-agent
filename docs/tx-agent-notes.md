@@ -107,7 +107,8 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
 - Managed Agents 那条路（`brain/managed.py`）不经过这些钩子：只有"接入自己的 API"时才有权限档、批准、计划、撤销。
   **结论（12-09，leader 让确认的）：这次不把 Managed 接到 `run_tool` 上。** 它在 `managed.py` 里直接调
   `tools.execute`，能调到的只有 `tools.find_tool` 找得到的：共用的 16 个（只有 `update_watchlist` 会改东西，一直是不问就改，
-  没变）和各模块只读的工具（terminal-server 把这条路收成只给 `["read"]` 的）；它的工具定义是 `setup export` 导出的那 16 个。
+  没变）和各模块标签正好是 `["read"]` 的工具（cb7be94 起没标的不算只读，53019ed 起用户从文件装上的模块的工具一个都不给）；
+  它的工具定义是 `setup export` 导出的那 16 个。leader 12-09 核对过：Managed 只走 `tools.execute`，不用再改。
   所以这条路上没有跑代码、删除、往外发的工具，不需要批准。以后要给 Managed 用改动类的工具，就得接上 `run_tool`：
   在 `agent.custom_tool_use` 那里按对话的权限档判定、等批准时那个会话的事件流停着——Managed Agents 等一个 custom tool
   结果能等多久没查过文档，要先查再接。
@@ -124,6 +125,12 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
   （参数里没有代码的工具要靠它，比如"跑笔记本的某一格"），没带就取参数里的 `code` / `source`。要问的档位里，
   代码超过 10 万字的不问也不跑（`CODE_TOO_LONG`，请模型拆小）；工具给不出代码的也不问不跑（`CODE_NOT_SHOWN`）——
   用户不能批准自己看不到的代码。外部 AI（MCP）的请求同样处理。
+- **给人看过的就是要跑的那份**（tx-runtime 8760e43 要的）：代码不在参数里、靠 `code_for` 现取的工具（跑笔记本的一格），
+  批准以后执行时把卡片上那份放在参数的 `_shown_code` 里交回去（`run_tool` 里核对长短的那一份，就是卡片上显示的那一份）；
+  那一格在给人看过以后又被改了（页面上、别的对话、外部 AI），工具就不跑，回"给用户看过以后又改过了"。`_shown_code` 只交给工具，
+  不进调用记录。完全档不问，也就不带（跑那时存着的那份，和以前一样）；代码就在参数里的工具不用带（参数本身就是看过的那份）。
+  外部 AI 的请求：批准的回答里多一项 `shown_code`，要工具目录那边执行时放进 `_shown_code`（已告诉后端会话，还没接）。
+  测试 `test_the_code_that_runs_is_the_code_shown_on_the_card`、`test_external_ai_requests_wait_for_the_user`。
 - **谁发起的这一轮**：助手页面的三个接口（发消息 `…/send`、从这里改 `…/edit`、计划的同意 / 修改 `…/plan`）按请求标上
   `local` / `remote`（和运行环境的"只认本机"同一个判断：回环地址、Host 是本机地址，`api.origin_of`），放在这一轮的
   `turn_data.origin` 里。**不是 local 的一轮（别的设备，或者没标来源的：旧的 `/api/conversations/{cid}/messages`、
@@ -251,14 +258,18 @@ Talyx 是 Apache-2.0；下面只取做法和数值，没有搬它的代码（它
   12-08 晚后端会话提交了（63f67ce）：助手现在用目录的 `entries(registry)` 和 `calls.record_run`，见第 2 节。
 - （已定）tx-runtime 的跑代码工具标哪个：leader 12-09 定了，加标 `code`，助手这边在只读档、自动档都每次问（见 2.1）。
   12-09 核对，`runtime_run_python`、`runtime_notebook_run` 现在是 `write`、`delete`、`code`、`external`。
-- tx-runtime（12-09 发了）：`runtime_notebook_run` 的参数里没有代码（只有笔记本和格子的编号），批准卡片给不出全文，
-  按 2.1 在只读档、自动档里**不问也不跑**。请在它的工具 dict 里加 `code_for(args) -> str`，返回那一格保存下来的源码；
-  以后别的跑代码的工具（装包、装模块、Python 指标 / 策略 / 因子）参数里没有 `code` 的，也照这样给。
+- （已办）tx-runtime：`runtime_notebook_run` 的 `code_for(args) -> str` 从 b097c8e 起就有（返回那一格存下来的源码），卡片上给得出全文；
+  它另加了 `_shown_code`（8760e43），助手这边 12-09 接上了（见 2.1）。以后别的跑代码的工具参数里没有 `code` 的，也照这样给 `code_for`。
 - 后端会话：`Store` 加一个公开的 `delete_messages_from(cid, message_id) -> int`（删掉一段对话里从某条消息起的全部消息），
   "从这里改"要用；加了以后 `service.delete_messages_from` 自动改用它。
 - 后端会话（terminal-server，12-09 发了）：不问用户的那条路（`tools.py` 的 `extra_tools()`：Managed Agents、演示大脑、助手模块没起来时的
   TurnHooks）和 MCP 的只读工具，现在也会带上**用户从文件装上的模块**自称只读的工具（`set_extra_tools` 的取法遍历注册表里全部模块）。
-  助手这边已经改成先问（见 2.2）；那两条路要不要排除 `builtin=False` 的模块，由后端会话定。
+  助手这边已经改成先问（见 2.2）。（已办，53019ed）后端会话把那两条路堵上了：装上的模块的工具不进 `extra_tools()`；MCP 上列出来
+  但要批准，自称只读也一样，请求里多了 `source`、`builtin`。助手的 `external_approval` 12-09 据此给这种请求加上
+  "装上的模块的工具（它报的效果没核对过）"这一项风险，页面上不再写成笼统的"改动本机数据"。
+- （已办）调用记录分成功 / 出错 / 没执行（后端会话 4a30b4e）：助手没执行的几种（计划模式、权限档不许、拒绝、超时、被停止、
+  超预算、别的设备不能跑代码、群组角色不许、藏起来的工具）`_not_run` 都带上 `not_run=True`，记成"没执行"，不记成"出错"。
+  `test_calls_are_recorded_including_the_ones_not_run` 加了计划模式那一种。
 - `tests/test_server.py::test_signals_for_one_stock_and_the_watchlist` 断言 `features == ["screen", "signals"]`，
   模块一报 features（research 已经报了，agent 也要报）就会挂。那是后端会话的文件，已告诉它。
 
@@ -298,6 +309,12 @@ MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面）�
   改了提示里的位置说法（16c4d9f）以后，受影响的 5 组 85 条两种依赖都过。旧依赖的全量（16c4d9f 的干净副本，
   `--deselect tests/test_jiter_shim.py`）1974 过、1 失败——还是 `tests/test_ios_fixtures.py` 那条（rl、选股参数类型不对时旧依赖回 422、
   素材里是 400，同上），不是助手模块的事。之后的 18674a8 只改了前端 JS（焦点），`tests/test_web_assets.py` 两种依赖都过，没再跑全量。
+
+- 2026-12-09 接上"没执行"、`_shown_code`、装上的模块的外部请求以后（见 2.1、第 6 节）：`test_agent_*`（292 条，含后端会话的
+  `test_agent_api`）、`test_brain_direct`、`test_brain_managed`、`test_runtime_notebook`、`test_registry` 两种依赖都过；之后又改了
+  `test_agent_permissions` 里外部请求那两段，这个文件 39 条两种依赖都过。`test_waking_a_busy_bot_merges_into_one_more_run`：leader 说它
+  07:30、08:50 在满载的全量里挂过，那之后 8b5ddd4 修了"先记做完了、再开排着的那次"的竞争；测试里等的都是条件（轮询到状态、
+  join 后台线程，上限 10 秒），没有靠固定时长定先后的地方。旧依赖下四路并行各跑 6 遍，24 遍全过；今天两次全量也都过了。
 
 ## 9. 第 9 项：通知渠道（页面见第 14 节）
 
