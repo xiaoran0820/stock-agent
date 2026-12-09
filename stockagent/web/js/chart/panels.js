@@ -1172,7 +1172,9 @@ export function orderflowSheet(view, cell) {
         h("button", { class: "btn btn-small", type: "button", onClick: () => addInd("cvd") }, icon("plus"), "加上 CVD"))),
     h("section", { class: "ct-sec" }, h("h3", {}, "流动性热力图"),
       h("label", { class: "check" }, heat, "在价格背后画挂单的厚薄"),
-      h("p", { class: "ct-hint" }, noHeat ? of.heatmap_cn_hk : of.has_book ? "用行情模块录下来的盘口快照。" : "要行情模块录下来的盘口快照，现在还没有，开了也是空的。")),
+      h("p", { class: "ct-hint" }, noHeat ? of.heatmap_cn_hk
+        : market === "CRYPTO" && view.app.has("market") ? "用行情模块录的币安盘口快照（前 50 档，每分钟一张），录到的那段才有；录的时候「加密货币连盘口一起录」要开着。"
+          : of.has_book ? "用行情模块录下来的盘口快照。" : "要行情模块录下来的盘口快照，现在还没有，开了也是空的。")),
     h("section", { class: "ct-sec" }, h("h3", {}, "数据"),
       recordable(s.symbol) && view.app.has("market")
         ? h("p", { class: "ct-desc" }, `${market === "CRYPTO" ? "币安的归集成交" : "A 股的分笔"}用行情模块录下来的（看板的数据源页里开始录），录到的那段才有；`

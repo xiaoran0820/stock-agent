@@ -735,6 +735,10 @@ def heatmap(sym, period: str, view: pd.DataFrame, sample: bool = False) -> dict:
     if sample:
         return {"available": True, "sample": True, "note": SAMPLE_NOTE, "snapshots": sample_book(sym, period, view)}
     fn = book_provider()
+    if sym.market == "CRYPTO" and fn is None:
+        # 加密货币的盘口快照行情模块在录，页面直接去取（pane.js 的 loadBooks）；走到这里是页面取不到（行情模块没起来、回了错）
+        return {"available": False, "reason": "要行情模块录的盘口快照，现在取不到（「模块」里看行情模块起来没有），热力图先空着。",
+                "snapshots": [], "can_sample": True}
     if fn is None or not len(view):
         return {"available": False, "reason": "还没有录下来的盘口快照（要行情模块录），热力图先空着。", "snapshots": [],
                 "can_sample": True}

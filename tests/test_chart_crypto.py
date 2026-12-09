@@ -164,3 +164,15 @@ def test_crypto_order_book_comes_from_binance_depth(binance):
     assert out["bids"][0] == {"price": 90000.0, "volume": 1.0} and out["asks"][0]["price"] == 90001.0
     assert "BTC" in out["note"] and ("BTCUSDT", "depth", extras.CRYPTO_DEPTH) in binance
     assert extras.minute_distribution("BTCUSDT")["rows"] == []
+
+
+def test_heatmap_for_crypto_points_at_the_market_module():
+    """加密货币的盘口快照行情模块在录，页面直接去取（pane.js 的 loadBooks）；走到图表后端说明页面取不到：说清楚，能看示例。"""
+    import pandas as pd
+    sym = bars_mod.resolve("BTCUSDT")
+    df = pd.DataFrame({"date": pd.date_range("2026-12-09 03:01", periods=5, freq="min"), "open": 9e4, "high": 9.01e4,
+                       "low": 8.99e4, "close": 9e4, "volume": 1.0})
+    got = of.heatmap(sym, "1m", df, False)
+    assert not got["available"] and got["can_sample"] and "行情模块" in got["reason"]
+    smp = of.heatmap(sym, "1m", df, True)
+    assert smp["sample"] and len(smp["snapshots"]) == 5

@@ -95,6 +95,8 @@ export const chartApi = {
 
   /** 行情模块录的 A 股分笔，按 K 线聚合好的（字段见 docs/tx-market-notes.md 5.2）。 */
   recordedFlow: (params) => request("GET", `/api/market/orderflow/bars?${qs(params)}`),
+  /** 行情模块录的加密货币盘口快照（币安深度前 50 档，每分钟一张，字段见 docs/tx-market-notes.md 5.3），给热力图。 */
+  recordedBooks: (params) => request("GET", `/api/market/orderflow/books?${qs(params)}`),
   alerts: () => request("GET", "/api/chart/alerts"),
   // 条件里有 Python 指标：建、改、恢复警报和扫一遍都要带运行口令（和运行环境自己的接口一个门槛）
   createAlert: (body, python = false) => (python ? sendWithToken("POST", "/api/chart/alerts", body)

@@ -45,6 +45,32 @@ export function normalizeSpec(s) {
 
 // 行情模块录的分笔：周期换成它的分钟数；只有 A 股有（港股、美股没有公开的分笔）
 const MARKET_PERIOD = { "1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60, day: 1440 };
+const BOOK_MAX = 1440;        // 行情模块一次最多给多少张盘口快照（server/market/orderflow.py 的 MAX_BOOKS，一分钟一张，一天）
+
+/** 行情模块录的盘口快照（ts 是 unix 秒）归到 K 线，变成热力图要的 { time: K 线的日期键, bids, asks }。
+ *  分钟线归到第一根结束时刻不早于它的那根（分钟线按结束的时刻，加密货币按 UTC）；日线以上归到第一根日期不早于那天（UTC）
+ *  的那根（周线、月线的日期是这一段的最后一天；日线要正好是那天）。比最早那根早、比最后那根晚、落在空档里的丢掉。 */
+export function booksToSnaps(items, bars, period) {
+  const out = [];
+  const d = bars?.d || [];
+  if (!d.length) return out;
+  const minute = Boolean(MARKET_PERIOD[period]) && period !== "day";
+  const keys = minute ? bars.t : d;
+  const span = minute ? MARKET_PERIOD[period] * 60 : 0;
+  const num = (side) => (side || []).map(([p, q]) => [Number(p), Number(q)]);
+  for (const it of items || []) {
+    const k = minute ? it.ts : new Date(it.ts * 1000).toISOString().slice(0, 10);
+    let lo = 0, hi = keys.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (keys[mid] < k) lo = mid + 1; else hi = mid; }
+    if (lo >= keys.length) continue;
+    if (minute ? keys[lo] - span >= k : period === "day" && keys[lo] !== k) continue;
+    out.push({ time: d[lo], bids: num(it.bids), asks: num(it.asks) });
+  }
+  return out;
+}
+
+/** unix 秒 → "12-09 08:15（UTC）"（加密货币的图按 UTC 画）。 */
+const utcStamp = (ts) => `${new Date(ts * 1000).toISOString().slice(5, 16).replace("T", " ")}（UTC）`;
 
 /** 回放停在的那根，换成行情模块要的 end（unix 秒，北京时间）。 */
 function untilSeconds(until, period, coin = false) {
@@ -939,6 +965,10 @@ export class ChartCell {
     const s = this.spec;
     if (!s.heatmap || this.bricks) { this.heatRaw = null; this.heat = null; this.layers.heatmap.redraw(); return; }
     try {
+      if (isCrypto(s.symbol) && !s.sample && this.host.app.has("market") && await this.loadBooks(seq)) {
+        this.layers.heatmap.redraw();
+        return;
+      }
       const res = await chartApi.heatmap({ symbol: s.symbol, period: s.period, count: this.bars?.t.length || undefined,
         sample: s.sample ? "true" : undefined, until: this.replay?.until });
       if (seq !== this.seq) return;
@@ -955,6 +985,38 @@ export class ChartCell {
       if (seq === this.seq) this.host.say(`热力图没取到：${e.message}`);
     }
     this.layers.heatmap.redraw();
+  }
+
+  /** 加密货币的热力图：用行情模块录的盘口快照（币安深度前 50 档，每分钟一张）。模块之间不互相 import，由页面直接取
+   *  （和足迹图转发录到的分笔一样）。取够这一段 K 线要的张数，最多一天。行情模块回了错返回 false，走图表后端那条路。 */
+  async loadBooks(seq) {
+    const s = this.spec;
+    const per = MARKET_PERIOD[s.period] || BOOK_MAX;
+    const count = Math.max(1, Math.min(BOOK_MAX, (this.bars?.t.length || 200) * per));
+    let res;
+    try {
+      res = await chartApi.recordedBooks({ symbol: s.symbol, count, end: untilSeconds(this.replay?.until, s.period, true) });
+    } catch (e) {
+      return false;
+    }
+    if (seq !== this.seq) return true;
+    const snaps = booksToSnaps(res.items, this.bars, s.period);
+    const notes = this.extraNotes.filter((x) => !x.startsWith("热力图"));
+    if (!snaps.length) {
+      this.heatRaw = null;
+      this.heat = null;
+      notes.push(res.items?.length ? "热力图：录到的盘口快照不在这一段 K 线里"
+        : "热力图：这个交易对还没录到盘口快照（在「看板 → 数据源」里录它，「加密货币连盘口一起录」要开着）");
+    } else {
+      this.heatRaw = snaps;
+      this.rebuildHeat();
+      const every = Math.round((res.every || 60) / 60);
+      notes.push(`热力图：行情模块录的币安盘口，前 ${res.levels} 档、${every > 1 ? `每 ${every} 分钟` : "每分钟"}一张，`
+        + `${utcStamp(res.items[0].ts)}起，之前的 K 线没有`);
+    }
+    this.extraNotes = notes;
+    this.paintNotes();
+    return true;
   }
 
   rebuildHeat() {
