@@ -20,6 +20,7 @@ from ..registry import ToolUnavailable
 from . import alerts as al
 from . import bars as bars_mod
 from . import charttypes as ct
+from . import derivs as derivs_mod
 from . import extras
 from . import formula as fm
 from . import library as lib
@@ -219,7 +220,8 @@ class PyBridge:
             raise al.NotJudged(f"Python 指标给的结果不对：{exc}", skip_bar=True) from None
 
 
-def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Recorded | None = None) -> list[dict]:
+def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Recorded | None = None,
+           derivs=None) -> list[dict]:
     recorded = recorded or of.Recorded()
 
     def t_indicators(args: dict):
@@ -237,7 +239,8 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Re
                "close": series._clean(df["close"].iloc[from_:], 4), "indicators": [],
                "note": "只含已经定下来的 K 线（今天还没收盘定下来的那根不算）。" + (b.note or "")}
         for e in entries:
-            res = series.compute_indicator(e, df, from_, {"period": b.period})
+            res = series.compute_indicator(e, df, from_, {"period": b.period,
+                                                          "derivs": derivs_mod.loader(b.sym, b.period, derivs)})
             if res.get("error"):
                 out["indicators"].append({"error": res["error"]})
             elif "outputs" in res:
@@ -330,7 +333,15 @@ def register(deps):
     store = ChartStore(deps.settings.data_dir / "chart.db")
     # 警报、扫描要的分笔：到用的时候经注册表调行情模块的只读工具（注册时 deps.registry 还没填上）
     recorded = of.Recorded(lambda: deps.registry)
-    engine = al.AlertEngine(store, publish=deps.events.publish, feed=al.Feed(recorded),
+
+    def market_read(name: str, args: dict):
+        """资金费率、未平仓合约量、基差（derivs.py）：到用的时候经注册表调行情模块登记的只读工具。"""
+        reg = getattr(deps, "registry", None)
+        if reg is None:
+            raise ToolUnavailable("注册表还没准备好")
+        return reg.read(name, args)
+
+    engine = al.AlertEngine(store, publish=deps.events.publish, feed=al.Feed(recorded, derivs=market_read),
                             python=PyBridge(lambda: getattr(deps.app.state, "runtime", None)))
     app = deps.app
     app.state.chart_store = store                 # 测试里拿得到；别的模块不要直接用（走 deps.events）
@@ -389,7 +400,7 @@ def register(deps):
     @app.post("/api/chart/series")
     def chart_series(request: Request, payload: dict = Body(...)):
         py = py_run if python_gate(request, payload) else None
-        return _guard(series.build, payload, store, None, py)
+        return _guard(series.build, payload, store, None, py, market_read)
 
     # ------------------------------------------------------------ 画线 ----
     @app.get("/api/chart/drawings")
@@ -600,7 +611,7 @@ def register(deps):
     def export(request: Request, payload: dict = Body(...), format: str = Query("csv", max_length=8)):  # noqa: A002
         py = py_run if python_gate(request, payload) else None
         writer = parquet_writer(request) if format == "parquet" else None
-        got = _guard(extras.export, payload, format, store, None, py, writer)
+        got = _guard(extras.export, payload, format, store, None, py, writer, market_read)
         if isinstance(got, Response):
             return got
         name, body, media = got
@@ -666,4 +677,4 @@ def register(deps):
             return {**book, **of.ladder(book)}
         return _guard(work)
 
-    return {"features": ["chart"], "tools": _tools(store, engine, watchlist, recorded), "close": store.close}
+    return {"features": ["chart"], "tools": _tools(store, engine, watchlist, recorded, market_read), "close": store.close}

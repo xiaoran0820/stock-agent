@@ -4,7 +4,8 @@
 // · 按时间的图：横轴是日期（分钟图是秒数，按交易所当地的钟点当 UTC，图上显示当地时间）；
 // · 砖形、卡吉、点数、新价线、范围线：横轴是序号（第 i 块记成 (i+1)·86400），刻度和十字线上换成产生它的那根 K 线的日期；
 // · 指标按后端给的位置画：price 叠在价格上，price_bottom 在价格区底部（自己的隐藏刻度，比如成交量），pane 单独一栏；
-//   样式 line / dash / dots / step / hist / hist_rise / volume / hidden；一目均衡表的先行线往右多画几根（加空白的时间）；
+//   样式 line / dash / dots / step / hist / hist_rise / volume / candle / value / hidden（candle 画蜡烛，开高低取
+//   <key>_open / _high / _low 三条；value 不画、只在图例的读数里按价格的位数显示）；一目均衡表的先行线往右多画几根（加空白的时间）；
 //   Delta、CVD 里推算出来的那几根颜色淡一些（est：0 逐笔 / 1 由小周期推 / 2 按这根自己的涨跌推）。
 // · 图表的基本设置照 charts.js 的 baseOptions（那里没导出）：颜色取 app.css 的令牌，不放 TradingView 的 logo
 //   （署名在「设置 → 关于」），滚轮留给页面滚动，按住 Ctrl / ⌘ 滚轮、双指捏合、缩放按钮才缩放。
@@ -607,13 +608,16 @@ export class ChartCell {
       res.pane = paneIndex;
       let first = null;
       for (const out of res.outputs) {
-        if (out.style === "hidden") continue;
+        if (out.style === "hidden" || out.style === "value") continue;
         const color = colorOf(out.color, t);
         const fmt = out.style === "volume" ? { type: "volume" } : { type: "custom", minMove: 0.0001, formatter: (v) => fmtVal(v) };
         const base = { priceScaleId: scaleId, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt };
         let series;
         if (["hist", "hist_rise", "volume"].includes(out.style)) {
           series = chart.addSeries(lc.HistogramSeries, { ...base, color }, paneIndex);
+        } else if (out.style === "candle") {          // 未平仓合约量（照 Talyx：和上一根的收盘比定颜色，见 setData）
+          series = chart.addSeries(lc.CandlestickSeries, { ...base, upColor: t.surface, downColor: t.down,
+            borderUpColor: t.up, borderDownColor: t.down, wickUpColor: t.up, wickDownColor: t.down }, paneIndex);
         } else {
           series = chart.addSeries(lc.LineSeries, { ...base, color, lineWidth: Math.max(1, out.width || 1),
             lineStyle: out.style === "dash" ? lc.LineStyle.Dashed : lc.LineStyle.Solid,
@@ -651,6 +655,9 @@ export class ChartCell {
     this.profiles = (this.data.indicators || []).filter((r) => r.profile).map((r) => r.profile);
     for (const { series, res, out } of this.outputs) {
       const est = (res.id === "delta" || res.id === "cvd") ? (res.outputs.find((o) => o.key === "est") || {}).values : null;
+      const ohl = out.style === "candle"
+        ? ["open", "high", "low"].map((k) => (res.outputs.find((o) => o.key === `${out.key}_${k}`) || {}).values || [])
+        : null;
       const off = out.offset || 0;
       const pts = [];
       for (let i = 0; i < out.values.length; i++) {
@@ -658,6 +665,13 @@ export class ChartCell {
         if (j < 0 || j >= this.times.length) continue;
         const v = out.values[i], time = this.times[j];
         if (!isNum(v)) { pts.push({ time }); continue; }
+        if (ohl) {
+          const pv = out.values[i - 1], up = !isNum(pv) || v >= pv;
+          const [o, hi, lo] = ohl.map((a) => (isNum(a[i]) ? a[i] : v));
+          pts.push({ time, open: o, high: Math.max(hi, o, v), low: Math.min(lo, o, v), close: v,
+            color: up ? t.surface : t.down, borderColor: up ? t.up : t.down, wickColor: up ? t.up : t.down });
+          continue;
+        }
         const p = { time, value: v };
         const a = est && isNum(est[i]) ? EST_ALPHA[Math.max(0, Math.min(2, est[i]))] : 1;
         if (out.style === "hist") p.color = alpha(v >= 0 ? t.up : t.down, 0.75 * a);
@@ -754,8 +768,11 @@ export class ChartCell {
         : res.outputs.filter((o) => o.style !== "hidden").map((o) => {
           const idx = i - (o.offset || 0);
           const v = o.values[idx];
-          return h("span", { class: "ct-leg-v" }, h("i", { style: { background: colorOf(o.color, this.t) } }),
-            o.label && o.label !== res.short ? `${o.label} ` : "", h("b", {}, fmtVal(v, res.placement === "price" ? this.digits : undefined)));
+          return h("span", { class: "ct-leg-v" },
+            o.style === "value" ? null : h("i", { style: { background: colorOf(o.color, this.t) } }),      // 没画的不给色块
+            o.label && o.label !== res.short ? `${o.label} ` : "",
+            h("b", {}, o.style === "value" ? (isNum(v) ? fmtPrice(v, this.digits) : "--")
+              : fmtVal(v, res.placement === "price" ? this.digits : undefined)));
         });
     return h("div", { class: `ct-leg${res.error ? " is-error" : ""}` },
       h("button", { class: "ct-leg-name", type: "button", title: "改参数", onClick: () => this.host.editIndicator(this, res.uid) }, name),

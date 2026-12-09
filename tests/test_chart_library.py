@@ -457,7 +457,8 @@ def test_catalog_covers_talyx_target_and_is_json():
         assert c["placement"] in ("price", "price_bottom", "pane")
 
 
-@pytest.mark.parametrize("spec", [s for s in lib.INDICATORS if not s.profile], ids=lambda s: s.id)
+# 衍生品三个要行情模块的数据（只给得了最近若干条），截断和全量取到的不是同一段，在 test_chart_derivs.py 里另测
+@pytest.mark.parametrize("spec", [s for s in lib.INDICATORS if not s.profile and s.category != "衍生品"], ids=lambda s: s.id)
 def test_every_indicator_is_causal(spec, random_frame):
     """回放时截断数据算出来的，要和全量算完再截断的一样（任何一根只用那根及以前的数据）。"""
     ctx = {"period": "day"}
@@ -475,8 +476,8 @@ def test_every_indicator_is_causal(spec, random_frame):
 def test_short_data_gives_nan_not_error(random_frame):
     tiny = random_frame.iloc[:3].reset_index(drop=True)
     for spec in lib.INDICATORS:
-        if spec.id == "vp_session":        # 要更小周期的 K 线（日线用 60 分钟线），在 test_chart_svp.py 里另测
-            continue
+        if spec.id == "vp_session" or spec.category == "衍生品":     # 一个要更小周期的 K 线、一组要行情模块的数据，
+            continue                                                  # 在 test_chart_svp.py、test_chart_derivs.py 里另测
         res = lib.compute(spec.id, {}, tiny, {"period": "day"})
         if not spec.profile:
             assert all(len(v) == 3 for v in res["outputs"].values())

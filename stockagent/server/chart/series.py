@@ -16,6 +16,7 @@ import pandas as pd
 
 from . import bars as bars_mod
 from . import charttypes as ct
+from . import derivs as derivs_mod
 from . import formula as fm
 from . import library as lib
 from . import orderflow as of
@@ -218,7 +219,7 @@ def compute_indicator(entry: dict, frame: pd.DataFrame, shown_from: int, ctx: di
         return {"uid": entry["uid"], "error": str(exc)}
 
 
-def build(req: dict, store=None, now: datetime | None = None, python=None) -> dict:
+def build(req: dict, store=None, now: datetime | None = None, python=None, derivs=None) -> dict:
     """POST /api/chart/series 的内容。python：跑 Python 指标的函数（运行环境开着时由路由给，见 api.py）。"""
     if not isinstance(req, dict):
         raise ChartError("请求要是一个对象")
@@ -241,7 +242,7 @@ def build(req: dict, store=None, now: datetime | None = None, python=None) -> di
     if b.forming:
         notes.append("最后一根还没走完，价格还会变")
     ctx = {"period": period, "visible": req.get("visible") or {}, "python": python,
-           "lower": _lower_loader(b, period, now)}
+           "lower": _lower_loader(b, period, now), "derivs": derivs_mod.loader(b.sym, period, derivs, now)}
     sample = bool((req.get("orderflow") or {}).get("sample") or (req.get("footprint") or {}).get("sample"))
     trades = None
     wants_of = any(e["type"] == "builtin" and e["spec"].id in ORDERFLOW_IDS for e in entries)

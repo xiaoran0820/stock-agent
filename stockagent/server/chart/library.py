@@ -1,7 +1,8 @@
 """图表的指标库：每个指标有参数、输出、口径说明；算在后端（numpy / pandas），前端只管画。
 
-目标是 TalyxTerminal 内置的那一批（它的 `modules/chart/backend/builtin/` 有 44 个脚本），定义是公开标准的都做了；
-没做的几个和原因写在 `NOT_DONE`（衍生品数据还要行情模块给）。另外加了几个 A 股用户常看的（KDJ、BIAS、
+目标是 TalyxTerminal 内置的那一批（它的 `modules/chart/backend/builtin/` 有 44 个脚本），都做了：衍生品三个（资金费率、
+未平仓合约量、期现基差）图表这边做好了，数据要行情模块经注册表给（derivs.py），还没给时指标那一行写明；没做的写在
+`NOT_DONE`（现在是空的）。另外加了几个 A 股用户常看的（KDJ、BIAS、
 TRIX、DMA、PSY、BRAR、VR、多条均线）。
 
 口径（2026-12-08 定，每个指标的 `basis` 里写明）：
@@ -58,7 +59,9 @@ class Param:
 class Output:
     key: str
     label: str                          # 可以带参数，比如 "MA{n1}"
-    style: str = "line"                 # line | dash | dots | step | hist | hist_rise | volume | hidden
+    style: str = "line"                 # line | dash | dots | step | hist | hist_rise | volume | candle | value | hidden
+                                        # candle：画蜡烛，开、高、低取 <key>_open / _high / _low 三条（未平仓合约量）
+                                        # value：不画，只在图例的读数里显示，按价格的位数（期现基差的标记价、指数价）
     color: str = "c1"                   # 调色板：c1~c6、up、down、muted；前端按主题换成颜色
     width: int = 1
     offset: int | str = 0               # 画的时候平移几根（正数往右）；字符串 = 取哪个参数的值（一目均衡表）
@@ -934,6 +937,32 @@ def _delta(df, p, ctx):
     return {"delta": d, "est": est}
 
 
+def _deriv(ctx, kind: str, df) -> dict:
+    """加密货币永续合约的数据（derivs.py：经注册表找行情模块要，按 K 线对齐）。"""
+    from . import derivs
+    fn = ctx.get("derivs")
+    if fn is None:
+        raise ChartError(derivs.NOT_CRYPTO)
+    got = fn(kind, df)
+    if not got:
+        raise ChartError("K 线太少")
+    return got
+
+
+def _funding(df, p, ctx):
+    return {"rate": _deriv(ctx, "funding", df)["rate"]}
+
+
+def _open_interest(df, p, ctx):
+    d = _deriv(ctx, "oi", df)
+    return {"oi": d["close"], "oi_open": d["open"], "oi_high": d["high"], "oi_low": d["low"]}
+
+
+def _basis(df, p, ctx):
+    d = _deriv(ctx, "basis", df)
+    return {"basis": d["basis"], "mark": d["mark"], "index": d["index"]}
+
+
 def _cvd(df, p, ctx):
     from . import orderflow
     d, est = _of_delta(df, p, ctx)
@@ -1183,16 +1212,35 @@ INDICATORS: tuple[Indicator, ...] = (
               _cvd, "照 Talyx：把每根的 Delta（算法见 Delta）一根根加起来；按天归零时每个交易日从 0 起。"
               "没有 Delta 的那根空着，累计数照旧往下接。累加的起点不同数值就不同，要看的是走向。",
               "主动买卖差的累计。", needs_volume=True),
+    # 衍生品：照 Talyx 的 Funding Rate / Open Interest / Derivatives Basis，数据由行情模块给（derivs.py）
+    Indicator("funding_rate", "资金费率", "资金费率", "衍生品", "pane", (),
+              (Output("rate", "资金费率", style="hist"),),       # 单位 %，写在说明里（图例里和名字重复就不显示）
+              _funding, "照 Talyx：同名的币安 U 本位永续每次结算的资金费率 × 100（单位 %），从这次结算起一直画到下一次；"
+              "正的是多头付给空头，负的反过来。数据是行情模块取的币安公开行情，一次最多 1000 次结算，再早的 K 线空着。"
+              "只有加密货币有。",
+              "永续合约多空双方之间定期结算的费率。", levels=(0,)),
+    Indicator("open_interest", "未平仓合约量", "OI", "衍生品", "pane", (),
+              (Output("oi", "OI", style="candle"), Output("oi_open", "开", style="hidden"),
+               Output("oi_high", "高", style="hidden"), Output("oi_low", "低", style="hidden")),
+              _open_interest, "照 Talyx：每根 K 线里未平仓合约量的开高低收画成蜡烛（开盘接上一根的收盘），比上一根收得高"
+              "一种颜色、低另一种。点来自同名的币安 U 本位永续（1 分钟、5 分钟线用 5 分钟一个点，15、30、60 分钟线用同样长的，"
+              "日线用 4 小时，周线月线用 1 天），一根里没有点的照上一个点画平的；币安只给最近 30 天，更早的 K 线空着。单位是基础币。"
+              "只有加密货币有。",
+              "还没平掉的合约有多少。"),
+    Indicator("derivatives_basis", "期现基差", "基差", "衍生品", "pane", (),
+              (Output("basis", "基差", style="hist"), Output("mark", "标记价", style="value"),
+               Output("index", "指数价", style="value")),
+              _basis, "照 Talyx：100 × (标记价 − 指数价) ÷ 指数价（单位 %），画成柱子；图例的读数里另有标记价、指数价。"
+              "标记价、指数价是同名币安 U 本位永续的公开行情（行情模块取的）。只有加密货币有。",
+              "永续合约的标记价比现货指数高（低）多少。", levels=(0,)),
 )
 
 BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 
 # Talyx 内置而这里没做的，和原因（给 notes 和 /api/chart/meta 用）
-NOT_DONE = (
-    ("资金费率、未平仓合约量、期现基差", "是加密货币永续合约的数据，要行情模块从币安的合约行情取，还没有。"),
-)
+NOT_DONE: tuple = ()          # 资金费率、未平仓合约量、期现基差 12-09 做了图表这边，数据等行情模块给（derivs.py）
 
-CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流")
+CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流", "衍生品")
 
 
 def catalog() -> list[dict]:
@@ -1241,7 +1289,8 @@ def warmup(ind_id: str, params: dict) -> int:
         return 0
     nums = [v for k, v in params.items() if isinstance(v, int) and not isinstance(v, bool) and k not in ("rows",)]
     biggest = max(nums or [0])
-    if ind_id in ("vp_fixed", "vp_visible", "ad", "obv", "vwap", "pivots", "cvd", "delta"):
+    if ind_id in ("vp_fixed", "vp_visible", "ad", "obv", "vwap", "pivots", "cvd", "delta", "funding_rate",
+                  "open_interest", "derivatives_basis"):
         return 0 if ind_id != "pivots" else 260
     return int(min(1000, biggest * 3 + 10))
 

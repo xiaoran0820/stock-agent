@@ -23,6 +23,7 @@ from ..quant import signals as signals_mod
 from ..quant import strategies as strat
 from . import alerts as al
 from . import bars as bars_mod
+from . import derivs as derivs_mod
 from . import library as lib
 from . import series as series_mod
 from .library import ChartError
@@ -101,9 +102,10 @@ def compare(req: dict, now: datetime | None = None) -> dict:
 # ------------------------------------------------------------------ 导出 ----
 
 def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=None,
-           parquet=None) -> tuple[str, bytes, str]:
+           parquet=None, derivs=None) -> tuple[str, bytes, str]:
     """定下来的 K 线 + 指标列。返回 (文件名, 内容, 类型)。
-    parquet：写 Parquet 的函数 (列, 说明) -> bytes（路由给，本机没有 pyarrow 时借运行环境）；不给就只试本机的。"""
+    parquet：写 Parquet 的函数 (列, 说明) -> bytes（路由给，本机没有 pyarrow 时借运行环境）；不给就只试本机的。
+    derivs：注册表的 read，衍生品指标（资金费率等）找行情模块取数用（derivs.py）。"""
     if fmt not in EXPORT_FORMATS:
         raise ChartError("只能导出 CSV、JSON 或 Parquet")
     b, df, entries = series_mod.frame_for(req, store, now)
@@ -112,7 +114,7 @@ def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=
     cols: dict[str, list] = {"date": bars_mod.frame_dates(table, b.period)}
     for k in ("open", "high", "low", "close", "volume"):
         cols[k] = series_mod._clean(table[k], 4 if k != "volume" else 0)
-    ctx = {"period": b.period, "python": python}
+    ctx = {"period": b.period, "python": python, "derivs": derivs_mod.loader(b.sym, b.period, derivs, now)}
     if any(e["type"] == "builtin" and e["spec"].id in series_mod.ORDERFLOW_IDS for e in entries):
         _, ctx["orderflow"] = series_mod.orderflow_ctx(b, b.period, False, now, df, series_mod.recorded_of(req))
     for e in entries:

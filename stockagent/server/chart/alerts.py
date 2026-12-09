@@ -38,6 +38,7 @@ from ...data.http import DataError
 from ...markets import SymbolError, day_bar_final
 from ..registry import ToolUnavailable
 from . import bars as bars_mod
+from . import derivs as derivs_mod
 from . import formula as fm
 from . import library as lib
 from . import orderflow as of
@@ -425,6 +426,8 @@ class Frame:
     sym: object = None                  # 订单流（Delta、CVD、足迹图）要用
     recorded: object = None             # orderflow.Recorded：经注册表取行情模块录的分笔
     python: object = None               # Python 指标怎么跑：(code, df, params) -> 几条线；警报引擎、扫一遍按需填上
+    derivs: object = None               # 注册表的 read：衍生品指标（资金费率等）找行情模块取数（derivs.py）
+    now: datetime | None = None         # 这一轮判断的时刻（衍生品取数截到这里）
 
     def trades(self, step: float | None = None, levels: bool = False) -> dict | None:
         """这张表对应的录下来的分笔（orderflow.Recorded.get）；没接上来源、不是 A 股时 None。
@@ -437,8 +440,9 @@ class Frame:
 class Feed:
     """警报和"按条件扫一遍"取 K 线：定下来的日 K 每只股票每个交易日只取一次；取失败了 5 分钟内不再试。"""
 
-    def __init__(self, recorded: "of.Recorded | None" = None) -> None:
+    def __init__(self, recorded: "of.Recorded | None" = None, derivs=None) -> None:
         self.recorded = recorded            # 足迹图、Delta、CVD 的条件取录下来的分笔（见 orderflow.Recorded）
+        self.derivs = derivs                # 注册表的 read：资金费率、未平仓合约量、基差（见 derivs.py）
         self._daily: dict[tuple, _Daily] = {}
         self._failed: dict[tuple, float] = {}
         self._minutes: dict[tuple, tuple[float, object]] = {}
@@ -493,7 +497,7 @@ class Feed:
             forming = bool(len(df)) and live and bars_mod.period_forming(df["date"].iloc[-1].date(), period,
                                                                        sym.market, now)
         df = df.iloc[-SERIES_BARS - 300:].reset_index(drop=True)
-        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym, self.recorded)
+        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now)
 
     def _minute_frame(self, sym, period: str, now: datetime, live: bool) -> Frame:
         key = (sym.canonical, period)
@@ -509,7 +513,7 @@ class Feed:
         forming = b.forming
         if forming and not live:
             df, forming = df.iloc[:-1].reset_index(drop=True), False
-        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym, self.recorded)
+        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now)
 
 
 # ------------------------------------------------------------------ 判断 ----
@@ -536,7 +540,7 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None,
         v = df["volume"].to_numpy(dtype=float)
         return lib.div(v, lib.ref(lib.sma(v, o["n"]), 1))
     if k == "indicator":
-        ctx = {"period": fr.period}
+        ctx = {"period": fr.period, "derivs": derivs_mod.loader(fr.sym, fr.period, fr.derivs, fr.now)}
         why = ""
         if is_flow(o) and fr.sym is not None:
             try:
