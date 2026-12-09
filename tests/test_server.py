@@ -559,7 +559,8 @@ def test_no_api_is_connected_by_default(env):
     view = client.get("/api/ai").json()
     assert view["profile"] is None and view["agent"]["mode"] == "off"
     ids = [p["id"] for p in view["presets"]]
-    assert ids[:4] == ["anthropic", "deepseek", "qwen", "zhipu"] and ids[-1] == "other" and len(ids) == 15
+    assert ids[:4] == ["anthropic", "deepseek", "qwen", "zhipu"] and ids[-1] == "other" and len(ids) == 17
+    assert ids[-3:-1] == ["ollama", "lmstudio"]          # 2026-12-09 加的两个本机模型服务，排在「其他」前面
     assert all(set(p) == {"id", "name", "format", "base_url", "models", "note"} for p in view["presets"])
     assert not (client.data_dir / "ai_api.json").exists()
 
