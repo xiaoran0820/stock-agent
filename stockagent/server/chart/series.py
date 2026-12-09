@@ -44,6 +44,18 @@ def orderflow_ctx(b, period: str, sample: bool, now: datetime | None, df: pd.Dat
     return trades, get
 
 
+def _lower_loader(b, period: str, now: datetime | None):
+    """交易时段成交量分布要的更小周期的 K 线：用到才取，一次请求里同一个周期只取一次。"""
+    cache: dict = {}
+    adjust = "none" if bars_mod.is_minute(period) else b.adjust
+
+    def get(sub: str):
+        if sub not in cache:
+            cache[sub] = bars_mod.intrabars(b.sym, sub, adjust, now)
+        return cache[sub]
+    return get
+
+
 def recorded_of(req: dict):
     """请求里带来的行情模块的分笔（页面从 /api/market/orderflow/bars 取的），没有就是 None。"""
     of_req = req.get("orderflow")
@@ -228,7 +240,8 @@ def build(req: dict, store=None, now: datetime | None = None, python=None) -> di
                             "left": b.left}}
     if b.forming:
         notes.append("最后一根还没走完，价格还会变")
-    ctx = {"period": period, "visible": req.get("visible") or {}, "python": python}
+    ctx = {"period": period, "visible": req.get("visible") or {}, "python": python,
+           "lower": _lower_loader(b, period, now)}
     sample = bool((req.get("orderflow") or {}).get("sample") or (req.get("footprint") or {}).get("sample"))
     trades = None
     wants_of = any(e["type"] == "builtin" and e["spec"].id in ORDERFLOW_IDS for e in entries)

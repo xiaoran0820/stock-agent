@@ -69,7 +69,7 @@ def test_module_is_registered(client):
 
 def test_meta_lists_everything_and_wording(client):
     m = client.get("/api/chart/meta").json()
-    assert len(m["indicators"]) == 47 and len(m["chart_types"]) == 16
+    assert len(m["indicators"]) == 48 and len(m["chart_types"]) == 16          # 12-09 加了交易时段成交量分布
     assert {p["id"] for p in m["periods"]} >= {"day", "week", "month", "5m"}
     assert m["drawings"]["undo_steps"] == 100 and len(m["drawings"]["kinds"]) == 13
     assert m["alerts"]["check_seconds"] == 30 and m["export"]["formats"] == ["csv", "json"]

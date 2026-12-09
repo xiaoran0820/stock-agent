@@ -178,6 +178,18 @@ function boundZoom(chart, count) {
   };
 }
 
+/** 交易时段成交量分布的说明（图例上鼠标停留时显示）：用哪个周期摊的、哪些没画、哪些用 K 线自己摊。 */
+const unitOf = (period) => (/m$/.test(period || "") ? "天" : "根");     // 分钟线的图一天一段，日线及以上一根一段
+
+function profileNote(p, period) {
+  if (p.kind !== "sessions") return "";
+  const per = { "1m": "1 分钟", "5m": "5 分钟", "15m": "15 分钟", "30m": "30 分钟", "60m": "60 分钟" };
+  const parts = [per[p.lower] ? `量按 ${per[p.lower]} K 线摊` : "量按图上的 K 线摊"];
+  if (p.skipped) parts.push(`有 ${p.skipped} ${unitOf(period)}没有更小周期的 K 线（分钟线只有最近几百根），没画`);
+  if (p.self_bars) parts.push(`有 ${p.self_bars} 根没有更小周期的 K 线，按那根 K 线自己摊`);
+  return parts.join("；");
+}
+
 export class ChartCell {
   /** host：工作台（view.js），给工具、联动、提示、菜单。 */
   constructor(host, index, spec) {
@@ -711,7 +723,8 @@ export class ChartCell {
     }
     const name = res.error ? (this.host.indicatorName(res) || "指标") : `${res.short || res.name}${this.paramText(res)}`;
     const vals = res.error ? [h("span", { class: "ct-leg-err", title: res.error }, res.error)]
-      : res.profile ? [h("span", { class: "ct-leg-sub" }, `${res.profile.start} ~ ${res.profile.end}`)]
+      : res.profile ? [h("span", { class: "ct-leg-sub", title: profileNote(res.profile, this.data.period) || undefined },
+        `${res.profile.start} ~ ${res.profile.end}${res.profile.skipped ? `（${res.profile.skipped} ${unitOf(this.data.period)}没画）` : ""}`)]
         : res.outputs.filter((o) => o.style !== "hidden").map((o) => {
           const idx = i - (o.offset || 0);
           const v = o.values[idx];

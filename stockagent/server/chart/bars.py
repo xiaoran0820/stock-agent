@@ -363,6 +363,40 @@ def _cut_day(until: str) -> date:
         raise ChartError("回放的日期要写成 2024-05-06 这样") from None
 
 
+def intrabars(sym, sub: str, adjust: str = "none", now: datetime | None = None) -> pd.DataFrame | None:
+    """更小周期的 K 线（交易时段成交量分布摊量用），日期是结束的时刻；取不到（没有分钟 K 线、接口出错）返回 None。
+    分钟线不复权。图是前复权的日线、周线、月线时，每根乘上那一天的复权比例（前复权收盘 ÷ 不复权收盘），
+    和图上的 K 线一个价格口径；那一天查不到比例的按 1（最近一次除权以后的日子前复权价就是原价）。"""
+    if not is_minute(sub):
+        raise ValueError(f"不是分钟周期：{sub}")
+    coin = crypto_symbol(sym) if isinstance(sym, (str, CryptoSymbol)) else None
+    try:
+        if coin is None and not minutes_ready():
+            return None
+        df = load(coin or sym, sub, MAX_COUNT[sub], "none", now=now, with_name=False).df
+    except (ChartError, DataError, ValueError):
+        return None
+    if adjust != "qfq" or coin is not None or not len(df):
+        return df
+    try:
+        hist = ds.get_history(sym, (df["date"].iloc[0] - pd.Timedelta(days=10)).date()).df
+    except (DataError, ValueError):
+        return None                                  # 换不到同一个口径就不用，免得分布和 K 线对不上
+    if not len(hist) or "raw_close" not in hist:
+        return None
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = (hist["close"].to_numpy(dtype=float) / hist["raw_close"].to_numpy(dtype=float))
+    table = pd.Series(ratio, index=pd.to_datetime(hist["date"]).dt.normalize())
+    table = table[np.isfinite(table.to_numpy()) & (table.to_numpy() > 0)]
+    table = table[~table.index.duplicated(keep="last")]
+    day = (pd.to_datetime(df["date"]) - pd.Timedelta(minutes=1)).dt.normalize()
+    factor = day.map(table).fillna(1.0).to_numpy(dtype=float)
+    out = df.copy()
+    for k in ("open", "high", "low", "close"):
+        out[k] = out[k].to_numpy(dtype=float) * factor
+    return out
+
+
 def frame_dates(df: pd.DataFrame, period: str = "day") -> list[str]:
     return df["date"].dt.strftime("%Y-%m-%d %H:%M" if is_minute(period) else "%Y-%m-%d").tolist()
 

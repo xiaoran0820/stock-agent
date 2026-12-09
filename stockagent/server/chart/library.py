@@ -1,7 +1,7 @@
 """图表的指标库：每个指标有参数、输出、口径说明；算在后端（numpy / pandas），前端只管画。
 
 目标是 TalyxTerminal 内置的那一批（它的 `modules/chart/backend/builtin/` 有 44 个脚本），定义是公开标准的都做了；
-没做的几个和原因写在 `NOT_DONE`（衍生品数据这里没有；交易时段成交量分布还没做）。另外加了几个 A 股用户常看的（KDJ、BIAS、
+没做的几个和原因写在 `NOT_DONE`（衍生品数据还要行情模块给）。另外加了几个 A 股用户常看的（KDJ、BIAS、
 TRIX、DMA、PSY、BRAR、VR、多条均线）。
 
 口径（2026-12-08 定，每个指标的 `basis` 里写明）：
@@ -692,8 +692,20 @@ def volume_profile(df: pd.DataFrame, start: int, end: int, rows: int = 24, value
     o, h, l, c, v = (seg[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close", "volume"))
     if np.isnan(v).all():
         raise ChartError("这张图没有成交量（砖形图等不按时间的图没有）")
+    edges, total, up = _spread(o, h, l, c, v, max(1, min(int(rows), 200)))
+    poc, a, b = _value_area(total, value_area)
+    rows = len(total)
+    dates = seg["date"]
+    return {"start": _day(dates.iloc[0]), "end": _day(dates.iloc[-1]), "bars": int(len(seg)),
+            "rows": [{"lo": float(edges[i]), "hi": float(edges[i + 1]), "volume": float(total[i]),
+                      "up": float(up[i]), "down": float(total[i] - up[i])} for i in range(rows)],
+            "poc": float((edges[poc] + edges[poc + 1]) / 2), "vah": float(edges[b + 1]), "val": float(edges[a]),
+            "value_area": value_area, "total": float(total.sum())}
+
+
+def _spread(o, h, l, c, v, rows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """每根的量按最高最低之间和各价位格的重叠摊开（一字线记进它那一格），返回 (格子边界, 各格总量, 各格阳线量)。"""
     lo, hi = float(np.nanmin(l)), float(np.nanmax(h))
-    rows = max(1, min(int(rows), 200))
     if hi <= lo:
         hi = lo + max(abs(lo) * 1e-6, 1e-9)
     edges = np.linspace(lo, hi, rows + 1)
@@ -712,6 +724,13 @@ def volume_profile(df: pd.DataFrame, start: int, end: int, rows: int = 24, value
         total += share * bv
         if bc >= bo:
             up += share * bv
+    return edges, total, up
+
+
+def _value_area(total: np.ndarray, value_area: float) -> tuple[int, int, int]:
+    """控制点（量最大的一格，一样大取价低的）和价值区（从控制点往两边扩，每次并进上下两格里量大的那一格，
+    一样大往上），返回 (控制点, 价值区最低一格, 最高一格)。"""
+    rows = len(total)
     poc = int(np.argmax(total))
     want = total.sum() * value_area / 100.0
     a = b = poc
@@ -725,16 +744,144 @@ def volume_profile(df: pd.DataFrame, start: int, end: int, rows: int = 24, value
         else:
             a -= 1
             got += total[a]
-    dates = seg["date"]
-    return {"start": _day(dates.iloc[0]), "end": _day(dates.iloc[-1]), "bars": int(len(seg)),
-            "rows": [{"lo": float(edges[i]), "hi": float(edges[i + 1]), "volume": float(total[i]),
-                      "up": float(up[i]), "down": float(total[i] - up[i])} for i in range(rows)],
-            "poc": float((edges[poc] + edges[poc + 1]) / 2), "vah": float(edges[b + 1]), "val": float(edges[a]),
-            "value_area": value_area, "total": float(total.sum())}
+    return poc, a, b
 
 
 def _day(x) -> str:
     return pd.Timestamp(x).strftime("%Y-%m-%d")
+
+
+# ------------------------------------------------------ 交易时段成交量分布 ----
+# 照 Talyx 的 session_volume_profile.py（它照 TradingView 的 Session Volume Profile）：每个交易日一个分布，
+# 量从更小周期的 K 线摊（每根小 K 线的量按它的最高最低和各价位格的重叠分，收盘 ≥ 开盘记阳线量），从这一天的
+# 第一根画起，最长占这一天宽度的 70%，控制点画一条横贯这一天的线；价位格数 24、价值区 70%。
+# 小周期的选法照 TradingView（Talyx 的 pine/volume_profile.py 的 lower_timeframe）：1~15 分钟的图用 1 分钟线，
+# 16~30 分钟用 5 分钟，31~60 分钟用 10 分钟，61~120 分钟 15 分钟，121~240 分钟 30 分钟，更长的 60 分钟。
+# 这里没有 10 分钟线，60 分钟的图用 15 分钟线（腾讯的分钟线一样只给最近几百根，15 分钟线盖住的天数比 5 分钟多）。
+# 日线、周线、月线上每根 K 线自己就是一段（和 Talyx 一样：日期每根都变），用 60 分钟线摊；分钟线只有最近几百根，
+# 更早的那些 K 线没有小周期的数据，不画（写明有几根）。分钟线的图上，没有小周期数据的那几根用它自己摊。
+SVP_LOWER = {"1m": "1m", "5m": "1m", "15m": "1m", "30m": "5m", "60m": "15m", "day": "60m", "week": "60m",
+             "month": "60m"}
+_SVP_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
+SVP_CHOICES = (("auto", "自动（按图的周期选）"), ("1m", "1 分钟"), ("5m", "5 分钟"), ("15m", "15 分钟"),
+               ("30m", "30 分钟"), ("60m", "60 分钟"))
+
+
+def svp_lower(period: str, choice: str = "auto") -> str:
+    """摊量用哪个周期的 K 线。分钟线的图上选了不比图小的周期，就用图自己的 K 线。"""
+    lower = SVP_LOWER.get(period, "60m") if choice == "auto" else choice
+    if _is_minute(period) and _SVP_MINUTES.get(lower, 0) >= _SVP_MINUTES[period]:
+        return period
+    return lower
+
+
+def _sig(x: float) -> float:
+    return float(f"{x:.6g}")
+
+
+def session_profiles(df: pd.DataFrame, period: str, intrabars: pd.DataFrame | None, rows: int = 24,
+                     value_area: float = 70.0, lower: str | None = None) -> dict:
+    """显示的这几根 K 线（df，第 0 根是图上的第一根）每个交易日的成交量分布。
+
+    intrabars：更小周期的 K 线（日期是结束的时刻，价格已经换到和图同一个口径），None 或者和图同周期时用图自己的。
+    分钟线的图：一个交易日 = 结束时刻往前一分钟落在同一天的那些 K 线（加密货币 0:00 结束的那根算前一天）；小 K 线
+    归到第一根结束时刻不早于它的 K 线里，早于那根 K 线开始的不要。日线及以上：每根 K 线一段，小 K 线按日期归进去。
+    返回 {"kind": "sessions", "sessions": [{i0, i1, day, lo, step, up, down, poc, val, vah, a, b, total}], ...}。"""
+    n = len(df)
+    if not n:
+        raise ChartError("没有 K 线")
+    rows = max(1, min(int(rows), 100))
+    lower = lower or period
+    minute = _is_minute(period)
+    dates = pd.to_datetime(df["date"]).reset_index(drop=True)
+    cols = ("open", "high", "low", "close", "volume")
+    own = {k: df[k].to_numpy(dtype=float) for k in cols}
+    if minute:
+        keys = (dates - pd.Timedelta(minutes=1)).dt.normalize().to_numpy()
+        cuts = [0] + [i for i in range(1, n) if keys[i] != keys[i - 1]] + [n]
+        spans = [(cuts[k], cuts[k + 1] - 1) for k in range(len(cuts) - 1)]
+    else:
+        spans = [(i, i) for i in range(n)]
+    owner = np.full(0, -1)
+    sub = None
+    use_sub = intrabars is not None and lower != period and len(intrabars)
+    if use_sub:
+        sub = {k: intrabars[k].to_numpy(dtype=float) for k in cols}
+        ends = pd.to_datetime(intrabars["date"]).reset_index(drop=True)
+        if minute:
+            chart_end = dates.to_numpy(dtype="datetime64[ns]")
+            chart_start = (dates - pd.Timedelta(minutes=_SVP_MINUTES[period])).to_numpy(dtype="datetime64[ns]")
+            e = ends.to_numpy(dtype="datetime64[ns]")
+            idx = np.searchsorted(chart_end, e, side="left")
+            ok = idx < n
+            ok[ok] = e[ok] > chart_start[idx[ok]]
+        else:
+            day = (ends - pd.Timedelta(minutes=1)).dt.normalize()
+            chart_day = dates.dt.normalize()
+            idx = np.searchsorted(chart_day.to_numpy(dtype="datetime64[ns]"), day.to_numpy(dtype="datetime64[ns]"),
+                                  side="left")
+            ok = idx < n
+            safe = np.where(ok, idx, 0)
+            if period == "day":
+                same = chart_day.to_numpy()[safe] == day.to_numpy()
+            elif period == "week":
+                iso_c, iso_d = chart_day.dt.isocalendar(), day.dt.isocalendar()
+                same = ((iso_c["year"].to_numpy()[safe] == iso_d["year"].to_numpy())
+                        & (iso_c["week"].to_numpy()[safe] == iso_d["week"].to_numpy()))
+            else:
+                same = ((chart_day.dt.year.to_numpy()[safe] == day.dt.year.to_numpy())
+                        & (chart_day.dt.month.to_numpy()[safe] == day.dt.month.to_numpy()))
+            ok &= same
+        owner = np.where(ok, idx, -1)
+    sessions, skipped, self_bars = [], 0, 0
+    for i0, i1 in spans:
+        parts = []
+        if use_sub:
+            hit = (owner >= i0) & (owner <= i1)
+            if hit.any():
+                parts.append({k: sub[k][hit] for k in cols})
+            covered = set(owner[hit].tolist())
+            lack = [i for i in range(i0, i1 + 1) if i not in covered]
+        else:
+            lack = list(range(i0, i1 + 1))
+        if lack and minute:
+            parts.append({k: own[k][lack] for k in cols})        # 分钟线的图：没有小周期数据的那几根用它自己摊
+            self_bars += len(lack) if use_sub else 0
+        # 日线及以上没有小周期数据的那根不画：一根 K 线自己摊出来几乎是平的，没有意思（Talyx 也是没有就不画）
+        if not parts:
+            skipped += 1
+            continue
+        got = {k: np.concatenate([p[k] for p in parts]) for k in cols}
+        if not np.isfinite(got["volume"]).any() or np.nansum(got["volume"]) <= 0:
+            skipped += 1
+            continue
+        edges, total, up = _spread(got["open"], got["high"], got["low"], got["close"], got["volume"], rows)
+        poc, a, b = _value_area(total, value_area)
+        step = float(edges[1] - edges[0])
+        sessions.append({"i0": i0, "i1": i1, "day": _day(dates.iloc[i1] - pd.Timedelta(minutes=1) if minute
+                                                          else dates.iloc[i1]),
+                         "lo": float(edges[0]), "step": step,
+                         "up": [_sig(x) for x in up], "down": [_sig(x) for x in total - up],
+                         "poc": float((edges[poc] + edges[poc + 1]) / 2), "val": float(edges[a]),
+                         "vah": float(edges[b + 1]), "a": a, "b": b, "total": _sig(float(total.sum()))})
+    if not sessions:
+        raise ChartError("这一段没有更小周期的 K 线可以摊（分钟 K 线只有最近几百根）；换到分钟线，或者往右拖到最近的日子")
+    return {"kind": "sessions", "sessions": sessions, "lower": lower, "rows": rows, "value_area": value_area,
+            "start": sessions[0]["day"], "end": sessions[-1]["day"], "skipped": skipped, "self_bars": self_bars}
+
+
+def _vp_session(df, p, ctx):
+    period = str(ctx.get("period") or "day")
+    lower = svp_lower(period, p["lower"])
+    intra = None
+    if lower != period:
+        load = ctx.get("lower")
+        intra = load(lower) if callable(load) else None
+        if intra is None or not len(intra):
+            if not _is_minute(period):
+                raise ChartError(f"没取到 {_SVP_MINUTES[lower]} 分钟 K 线，日线及以上画不出每根的分布")
+            lower = period                                     # 分钟线的图：退回用图自己的 K 线
+    return {"profile": session_profiles(df, period, intra, p["rows"], p["va"], lower)}
 
 
 def _vp_fixed(df, p, ctx):
@@ -1011,6 +1158,16 @@ INDICATORS: tuple[Indicator, ...] = (
               (Output("profile", "分布", "profile"),), _vp_fixed,
               "和可见范围的那个一样算，范围固定是最近 N 根；要指定起止日期，用左边画线工具里的「成交量分布」框一段。",
               "最近一段里哪些价位成交多。", needs_volume=True, profile=True),
+    Indicator("vp_session", "交易时段成交量分布", "SVP", "成交量", "price",
+              (P("rows", "价位格数", 24, lo=1, hi=100), P("va", "价值区 %", 70.0, "float", 1, 100, 5),
+               P("lower", "摊量用的周期", "auto", "choice", choices=SVP_CHOICES)),
+              (Output("profile", "分布", "profile"),), _vp_session,
+              "照 Talyx（它照 TradingView 的 Session Volume Profile）：每个交易日一个分布，量从更小周期的 K 线摊——"
+              "每根小 K 线的量按它的最高最低和各价位格的重叠分，收盘 ≥ 开盘记阳线量；控制点是量最大的一格，价值区从"
+              "控制点往两边扩到这一天总量的 N%。自动选的周期：1~15 分钟的图用 1 分钟线，30 分钟用 5 分钟，60 分钟用"
+              " 15 分钟（TradingView 用 10 分钟，这里没有），日线及以上用 60 分钟线，每根 K 线自己一段。分钟 K 线只有"
+              "最近几百根，更早的日子没有小周期数据：日线上不画，分钟线上用那根 K 线自己摊。加密货币按 UTC 分日。",
+              "每天哪些价位成交多。", needs_volume=True, profile=True),
     Indicator("delta", "成交量差（Delta）", "Delta", "订单流", "pane",
               (P("mode", "数据", "auto", "choice", choices=(("auto", "自动（没有逐笔时推算）"), ("ticks", "只用逐笔"))),),
               (Output("delta", "Delta", style="hist"), Output("est", "推算", style="hidden")),
@@ -1032,8 +1189,7 @@ BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 
 # Talyx 内置而这里没做的，和原因（给 notes 和 /api/chart/meta 用）
 NOT_DONE = (
-    ("资金费率、未平仓合约量、期现基差", "是加密货币衍生品的数据，这里没有这类品种。"),
-    ("交易时段成交量分布", "分钟 K 线有了，还没做：每个交易日一个分布，要另写画法。"),
+    ("资金费率、未平仓合约量、期现基差", "是加密货币永续合约的数据，要行情模块从币安的合约行情取，还没有。"),
 )
 
 CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流")

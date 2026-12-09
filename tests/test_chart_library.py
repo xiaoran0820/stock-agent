@@ -475,6 +475,8 @@ def test_every_indicator_is_causal(spec, random_frame):
 def test_short_data_gives_nan_not_error(random_frame):
     tiny = random_frame.iloc[:3].reset_index(drop=True)
     for spec in lib.INDICATORS:
+        if spec.id == "vp_session":        # 要更小周期的 K 线（日线用 60 分钟线），在 test_chart_svp.py 里另测
+            continue
         res = lib.compute(spec.id, {}, tiny, {"period": "day"})
         if not spec.profile:
             assert all(len(v) == 3 for v in res["outputs"].values())

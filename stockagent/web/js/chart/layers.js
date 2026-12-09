@@ -365,10 +365,53 @@ export function drawProfile(ctx, g, t, profile, { anchor, maxW, align = "left" }
   }
 }
 
-/** 指标里的成交量分布：贴着价格轴（右边），最长占窗格宽的 28%。get() 返回 { profiles: [profile], t }。 */
+/** 交易时段成交量分布（指标 SVP）：照 Talyx 的 session_volume_profile.py，每个交易日一个分布，从这一天第一根 K 线的
+ *  左边画起，最长占这一天宽度的 70%，阳线量在前、阴线量接着；价值区里的格子颜色深一些（透明度和上面的分布一样，
+ *  0.42 / 0.2）；控制点画一条横贯这一天的虚线。日线及以上每根 K 线自己一段。
+ *  profile：后端的 { kind: "sessions", sessions: [{ i0, i1, lo, step, up: [], down: [], poc, a, b }] }，i0、i1 是图上第几根。 */
+export function drawSessions(ctx, g, t, profile) {
+  const half = g.spacing / 2;
+  for (const s of profile.sessions || []) {
+    if (s.i1 < g.from || s.i0 > g.to) continue;
+    const xa = g.x(s.i0), xb = g.x(s.i1);
+    if (xa === null || xb === null) continue;
+    const left = xa - half, span = xb + half - left;
+    const maxW = span * 0.7;
+    const rows = s.up.length;
+    let top = 0;
+    for (let k = 0; k < rows; k++) top = Math.max(top, s.up[k] + s.down[k]);
+    if (!(top > 0) || maxW < 1) continue;
+    for (let k = 0; k < rows; k++) {
+      const y1 = g.y(s.lo + (k + 1) * s.step), y2 = g.y(s.lo + k * s.step);
+      if (y1 === null || y2 === null) continue;
+      const y = Math.min(y1, y2) + 0.5, h = Math.max(1, Math.abs(y2 - y1) - 1);
+      const a = k >= s.a && k <= s.b ? 0.42 : 0.2;
+      const wUp = (s.up[k] / top) * maxW, wDown = (s.down[k] / top) * maxW;
+      if (wUp > 0) { ctx.fillStyle = alpha(t.up, a); ctx.fillRect(left, y, wUp, h); }
+      if (wDown > 0) { ctx.fillStyle = alpha(t.down, a); ctx.fillRect(left + wUp, y, wDown, h); }
+    }
+    const yp = g.y(s.poc);
+    if (yp !== null) {
+      ctx.strokeStyle = t.ink2;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(left, Math.round(yp) + 0.5);
+      ctx.lineTo(left + span, Math.round(yp) + 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+}
+
+/** 指标里的成交量分布：贴着价格轴（右边），最长占窗格宽的 28%；交易时段的那种画在各自的日子里。
+ *  get() 返回 { profiles: [profile], t }。 */
 export function profileLayer(get) {
   return new Layer((ctx, g) => {
     const { profiles, t } = get() || {};
-    for (const p of profiles || []) drawProfile(ctx, g, t, p, { anchor: g.width - 2, maxW: g.width * 0.28, align: "right" });
+    for (const p of profiles || []) {
+      if (p.kind === "sessions") drawSessions(ctx, g, t, p);
+      else drawProfile(ctx, g, t, p, { anchor: g.width - 2, maxW: g.width * 0.28, align: "right" });
+    }
   }, "bottom");
 }
