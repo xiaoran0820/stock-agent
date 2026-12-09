@@ -20,13 +20,7 @@ export function exportCard(ctx, exp, { onImported = null } = {}) {
     fill(how, w.how && w.how.length ? h("ol", { class: "q-steps" }, ...w.how.map((s) => h("li", {}, s))) : null,
       w.not_run_on_colab ? h("p", { class: "hint" }, w.not_run_on_colab) : null);
   }).catch(() => {});
-  const files = (exp.downloads || []).map((f) => h("button", { class: "btn btn-small", type: "button", onClick: async () => {
-    try {
-      await saveResponse(await qa.colabFile(exp.job_id, f.name), f.name);
-    } catch (e) {
-      toast(`没下载下来：${e.message}`);
-    }
-  } }, icon("external"), `下载${f.what || f.name}（${bytes(f.size)}）`));
+  const files = (exp.downloads || []).map((f) => downloadButton(exp.job_id, f));
   const fp = exp.fingerprints || {};
   const imported = exp.imported;
   const imp = importButton(ctx, onImported);
@@ -42,7 +36,19 @@ export function exportCard(ctx, exp, { onImported = null } = {}) {
     imported && imported.summary ? importedLine(ctx, imported.summary) : null));
 }
 
-function importedLine(ctx, summary) {
+/** 下载导出的一个文件（笔记本、数据压缩包）：带口令取，再存成文件。 */
+export function downloadButton(jobId, f) {
+  return h("button", { class: "btn btn-small", type: "button", onClick: async () => {
+    try {
+      await saveResponse(await qa.colabFile(jobId, f.name), f.name);
+    } catch (e) {
+      toast(`没下载下来：${e.message}`);
+    }
+  } }, icon("external"), `下载${f.what || f.name}（${bytes(f.size)}）`);
+}
+
+/** 导回以后的一句话（后端的 summary.text）和"看这次运行"。偷看未来的检查没过时用提示框。 */
+export function importedLine(ctx, summary) {
   return h("div", { class: summary.lookahead_ok === false ? "notice-box" : "q-done" },
     h("p", {}, summary.text || "导回了"),
     summary.run_id ? h("button", { class: "btn btn-small", type: "button", onClick: () => ctx.go(`runs/${encodeURIComponent(summary.run_id)}`) },

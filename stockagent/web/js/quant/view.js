@@ -24,6 +24,7 @@ const LOADERS = {
   holdout: async () => (await import("./holdout.js")).HoldoutPart,
   library: async () => (await import("./library.js")).LibraryPart,
   runs: async () => (await import("./runs.js")).RunsPart,
+  colab: async () => (await import("./colab.js")).ColabPart,
 };
 const TABS = [["data", "数据仓"], ["factor", "因子"], ["model", "模型"], ["alloc", "资产配置"], ["backtest", "策略回测"],
   ["check", "扫描与验证"], ["holdout", "留出期"], ["library", "成果库"], ["runs", "运行记录"], ["colab", "Colab"]].filter(([id]) => LOADERS[id]);

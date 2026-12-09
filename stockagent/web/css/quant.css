@@ -304,3 +304,18 @@
   .q-part[data-detail="0"] .q-main { display: none; }
   .q-part[data-detail="1"] .q-back { display: inline-flex; }
 }
+
+/* Colab 栏：导出过的每一份、强化学习调参的每一次，一块一块往下排（刚导出的左边一道橙线，和成果库选中的一样） */
+.q-colab-list { display: grid; }
+.q-colab-item { display: grid; gap: var(--sp-2); padding: var(--sp-3) var(--pad); border-top: 1px solid var(--line); min-width: 0; box-shadow: inset 2px 0 0 transparent; }
+.q-colab-item:first-child { border-top: 0; }
+.q-colab-item.is-fresh { background: var(--w-02); box-shadow: inset 2px 0 0 var(--ember); }
+.q-colab-item > .q-settings { margin: 0; }
+.q-colab-item > .footnotes { margin: 0; }
+.q-colab-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); min-width: 0; }
+.q-colab-title { font-size: var(--fs); font-weight: 600; overflow-wrap: anywhere; }
+.q-colab-what { margin: 0; padding: 0; list-style: none; }
+.q-colab-what > li { display: grid; gap: var(--sp-1); padding: var(--sp-2h) var(--pad); border-top: 1px solid var(--line); }
+.q-colab-what > li:first-child { border-top: 0; }
+.q-colab-what .q-colab-line { justify-content: space-between; }
+
