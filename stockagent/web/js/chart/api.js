@@ -96,11 +96,15 @@ export const chartApi = {
   /** 行情模块录的 A 股分笔，按 K 线聚合好的（字段见 docs/tx-market-notes.md 5.2）。 */
   recordedFlow: (params) => request("GET", `/api/market/orderflow/bars?${qs(params)}`),
   alerts: () => request("GET", "/api/chart/alerts"),
-  createAlert: (body) => request("POST", "/api/chart/alerts", body),
-  updateAlert: (id, body) => request("PUT", `/api/chart/alerts/${encodeURIComponent(id)}`, body),
+  // 条件里有 Python 指标：建、改、恢复警报和扫一遍都要带运行口令（和运行环境自己的接口一个门槛）
+  createAlert: (body, python = false) => (python ? sendWithToken("POST", "/api/chart/alerts", body)
+    : request("POST", "/api/chart/alerts", body)),
+  updateAlert: (id, body, python = false) => (python ? sendWithToken("PUT", `/api/chart/alerts/${encodeURIComponent(id)}`, body)
+    : request("PUT", `/api/chart/alerts/${encodeURIComponent(id)}`, body)),
   deleteAlert: (id) => request("DELETE", `/api/chart/alerts/${encodeURIComponent(id)}`),
   pauseAlert: (id) => request("POST", `/api/chart/alerts/${encodeURIComponent(id)}/pause`),
-  resumeAlert: (id) => request("POST", `/api/chart/alerts/${encodeURIComponent(id)}/resume`),
+  resumeAlert: (id, python = false) => (python ? sendWithToken("POST", `/api/chart/alerts/${encodeURIComponent(id)}/resume`, {})
+    : request("POST", `/api/chart/alerts/${encodeURIComponent(id)}/resume`)),
   alertLog: (after = 0, limit = 100) => request("GET", `/api/chart/alerts/log?${qs({ after, limit })}`),
 
   templates: () => request("GET", "/api/chart/templates"),
@@ -124,7 +128,7 @@ export const chartApi = {
 
   compare: (body) => request("POST", "/api/chart/compare", body),
   markers: (params) => request("GET", `/api/chart/markers?${qs(params)}`),
-  scan: (body) => request("POST", "/api/chart/scan", body),
+  scan: (body, python = false) => (python ? sendWithToken("POST", "/api/chart/scan", body) : request("POST", "/api/chart/scan", body)),
   dom: (symbol) => request("GET", `/api/chart/dom?${qs({ symbol })}`),
   heatmap: (params) => request("GET", `/api/chart/heatmap?${qs(params)}`),
   profile: (body) => request("POST", "/api/chart/profile", body),

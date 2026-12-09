@@ -14,6 +14,10 @@
   和图上用同一份数。没录到的 K 线 Delta、CVD 按更小周期推算，触发记录里写明是推算的；足迹图的条件那一根不算，
   记成"没判断成"并说明原因，不当成没触发。建警报不会替用户开始录。
 - 先写日志、再通知。软件关着的时候不判断，打开后也不补。
+- Python 指标也能当条件（方案 8.10 的四条，leader 12-09 定的）：只有用户在页面上建的才行，助手的工具不收；
+  运行环境关着时不判断，"没判断成"那一行写明原因；每根 K 线收盘算一次（docs/tx-runtime-notes.md 9.2），
+  每次最多 `PY_TIMEOUT` 秒，超时、出错都算这根没判断，不再重试，下一根收盘再判断；别的设备建的照运行环境的
+  「允许别的设备使用」走，那个开关关了就不判断。
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ from . import bars as bars_mod
 from . import formula as fm
 from . import library as lib
 from . import orderflow as of
+from . import series as series_mod
 from .library import ChartError
 
 log = logging.getLogger(__name__)
@@ -53,12 +58,20 @@ MOVING_OPS = {"moving_up", "moving_down", "moving_up_pct", "moving_down_pct"}
 FREQUENCIES = {"once": "只提醒一次", "once_per_bar": "每根 K 线最多一次", "once_per_bar_close": "K 线收盘时（每根一次）",
                "every": "每次满足（最多每分钟一次）"}
 OPERANDS = {"price": "价格", "value": "数值", "drawing": "画的线", "indicator": "指标", "formula": "公式",
-            "change_pct": "涨跌幅（%）", "volume": "成交量", "volume_ratio": "量比", "footprint": "足迹图连续失衡（段数）"}
+            "change_pct": "涨跌幅（%）", "volume": "成交量", "volume_ratio": "量比", "footprint": "足迹图连续失衡（段数）",
+            "python": "Python 指标"}
 LINE_KINDS = {"trendline", "ray", "extended", "hline", "hray", "channel", "rect", "fib"}
 MAX_CONDITIONS = 5
 CRYPTO_GAP = 25           # 加密货币的警报多少秒取一次币安 K 线（每 30 秒查一次，几个警报看同一个交易对时只取一次）
 CHECK_SECONDS = 30
 EVERY_GAP = 60
+# Python 指标当条件（模块说明最后一条）
+PY_TIMEOUT = 10           # 每次判断最多跑几秒（一次性运行，预热好的进程几十毫秒就起来，见 docs/tx-runtime-notes.md 9.2）
+PY_FREQUENCY = "once_per_bar_close"
+PY_PAGE_ONLY = "Python 指标的条件只能在页面上建：它会跑代码，助手不能建这样的警报，也不能拿它扫一遍"
+PY_OFF = "运行环境关着（到「运行环境 → 设置」里打开以后，每根 K 线收盘时判断）"
+PY_REMOTE_OFF = ("这条警报是别的设备建的，运行环境现在不允许别的设备使用（在这台电脑的「运行环境 → 设置」里打开，"
+                 "或者在这台电脑上把这条警报重新存一次）")
 DAILY_DAYS = 900          # 定下来的日 K 往前取多少天（指标预热够用）
 SERIES_BARS = 400         # 判断时最多用最近多少根
 
@@ -78,7 +91,7 @@ def _int(v, what: str, lo: int, hi: int) -> int:
     return int(x)
 
 
-def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
+def check_operand(raw, what: str, formulas: dict | None = None, python_ok: bool = False) -> dict:
     if not isinstance(raw, dict) or raw.get("kind") not in OPERANDS:
         raise ChartError(f"{what}只能是：{'、'.join(OPERANDS.values())}")
     kind = raw["kind"]
@@ -116,12 +129,16 @@ def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
         if out not in keys:
             raise ChartError(f"{spec.name}没有「{str(out)[:20]}」这条线")
         return {"kind": kind, "id": spec.id, "params": params, "output": out}
+    if kind == "python":
+        return _check_python(raw, formulas, python_ok)
     # 公式：存一份代码（之后改了公式，已经建好的警报不跟着变）
     code, params, fid = raw.get("code"), raw.get("params") or {}, raw.get("formula_id")
     if fid and formulas is not None:
         saved = formulas.get(fid)
         if saved is None:
             raise ChartError("选的公式不在了")
+        if saved.get("lang") == "python":
+            raise ChartError(f"「{str(saved.get('name') or '')[:30]}」是 Python 指标：{what}要选「Python 指标」")
         code, params = saved.get("code"), {**(saved.get("params") or {}), **params}
     comp = fm.compile_formula(code, params)
     out = raw.get("output") or comp.outputs[-1]
@@ -131,23 +148,57 @@ def check_operand(raw, what: str, formulas: dict | None = None) -> dict:
             **({"formula_id": fid} if fid else {})}
 
 
-def check_condition(raw, formulas: dict | None = None) -> dict:
+def _check_python(raw: dict, formulas: dict | None, python_ok: bool) -> dict:
+    """Python 指标：和公式一样存一份代码（之后改了，已经建好的警报不跟着变）。output 是 result 里那条线的名字，
+    不给就用第一条（result 是一个序列时只有一条）。"""
+    if not python_ok:
+        raise ChartError(PY_PAGE_ONLY)
+    code, params, name, fid = raw.get("code"), raw.get("params") or {}, raw.get("name"), raw.get("formula_id")
+    if fid and formulas is not None:
+        saved = formulas.get(fid)
+        if saved is None:
+            raise ChartError("选的 Python 指标不在了")
+        if saved.get("lang") != "python":
+            raise ChartError("选的不是 Python 指标")
+        code, name = saved.get("code"), saved.get("name")
+        params = {**(saved.get("params") or {}), **(params if isinstance(params, dict) else {})}
+    out = raw.get("output")
+    if out is not None and (not isinstance(out, str) or len(out) > 20):
+        raise ChartError("线的名字最长 20 个字")
+    return {"kind": "python", "code": series_mod.check_python(code), "params": series_mod.check_py_params(params),
+            "name": str(name or "Python 指标")[:30], "output": (out or "").strip() or None,
+            **({"formula_id": fid} if fid else {})}
+
+
+def wants_python(raw_conditions) -> bool:
+    """前端发来的条件里有没有 Python 指标（检查之前先看一眼，好先过运行环境的门槛）。"""
+    if not isinstance(raw_conditions, list):
+        return False
+    return any(isinstance(o, dict) and o.get("kind") == "python"
+               for c in raw_conditions if isinstance(c, dict) for o in (c.get("left"), c.get("right"), c.get("right2")))
+
+
+def uses_python(alert_or_conds) -> bool:
+    return uses(alert_or_conds, lambda o: o.get("kind") == "python")
+
+
+def check_condition(raw, formulas: dict | None = None, python_ok: bool = False) -> dict:
     if not isinstance(raw, dict):
         raise ChartError("每个条件要是一个对象")
     op = raw.get("op")
     if op not in OPS:
         raise ChartError(f"条件的运算只能是：{'、'.join(OPS.values())}")
-    out = {"left": check_operand(raw.get("left"), "左边", formulas), "op": op}
+    out = {"left": check_operand(raw.get("left"), "左边", formulas, python_ok), "op": op}
     if op in MOVING_OPS:
         out["amount"] = _num(raw.get("amount"), "涨跌的幅度")
         if out["amount"] <= 0:
             raise ChartError("涨跌的幅度要大于 0")
         out["bars"] = _int(raw.get("bars", 1), "根数", 1, 500)
         return out
-    out["right"] = check_operand(raw.get("right"), "右边", formulas)
+    out["right"] = check_operand(raw.get("right"), "右边", formulas, python_ok)
     if op in CHANNEL_OPS:
         if raw.get("right2") is not None:
-            out["right2"] = check_operand(raw.get("right2"), "通道的另一边", formulas)
+            out["right2"] = check_operand(raw.get("right2"), "通道的另一边", formulas, python_ok)
         elif out["right"]["kind"] == "drawing":
             out["right2"] = {**out["right"], "line": 1}           # 通道、矩形：第二条线当另一边
         else:
@@ -168,9 +219,11 @@ def is_flow(o: dict) -> bool:
     return o.get("kind") == "indicator" and o.get("id") in ("cvd", "delta")
 
 
-def check_alert(raw: dict, formulas: dict | None = None, now: float | None = None, trades_ok: bool | None = None) -> dict:
+def check_alert(raw: dict, formulas: dict | None = None, now: float | None = None, trades_ok: bool | None = None,
+                python_ok: bool = False) -> dict:
     """检查前端（或助手）发来的警报定义，返回整理过的。formulas：{id: 保存的公式}，用公式 id 时要。
-    trades_ok：后台取得到行情模块录的分笔不（`orderflow.Recorded.available`）；False 时足迹图的条件建不了。"""
+    trades_ok：后台取得到行情模块录的分笔不（`orderflow.Recorded.available`）；False 时足迹图的条件建不了。
+    python_ok：收不收 Python 指标的条件——页面上建的、过了运行环境的门槛才给 True，助手的工具一律 False。"""
     if not isinstance(raw, dict):
         raise ChartError("警报要是一个对象")
     try:
@@ -181,7 +234,7 @@ def check_alert(raw: dict, formulas: dict | None = None, now: float | None = Non
     conds = raw.get("conditions")
     if not isinstance(conds, list) or not 1 <= len(conds) <= MAX_CONDITIONS:
         raise ChartError(f"条件要 1 到 {MAX_CONDITIONS} 个（同时满足才提醒）")
-    conditions = [check_condition(c, formulas) for c in conds]
+    conditions = [check_condition(c, formulas, python_ok) for c in conds]
     if uses(conditions, lambda o: o.get("kind") == "footprint"):
         why = of.footprint_support(sym, period)
         if why:
@@ -193,6 +246,9 @@ def check_alert(raw: dict, formulas: dict | None = None, now: float | None = Non
     freq = raw.get("frequency") or "once"
     if freq not in FREQUENCIES:
         raise ChartError(f"频率只能是：{'、'.join(FREQUENCIES.values())}")
+    if freq != PY_FREQUENCY and uses_python(conditions):
+        raise ChartError(f"用了 Python 指标的警报只能选「{FREQUENCIES[PY_FREQUENCY]}」：每根 K 线收盘算一次，"
+                         "不跟着每次行情跳动跑")
     expires = raw.get("expires_at")
     if expires is not None:
         expires = _num(expires, "到期时间")
@@ -221,6 +277,8 @@ def describe_operand(o: dict) -> str:
         return lab if lab.startswith(spec.short) else f"{spec.short} {lab}"      # "RSI6"，不写成 "RSI RSI6"
     if k == "formula":
         return f"公式「{o['output']}」"
+    if k == "python":
+        return f"Python 指标「{o['name']}」" + (f"的「{o['output']}」" if o.get("output") else "")
     if k == "drawing":
         return "画的线" + (f"（第 {o['line'] + 1} 条）" if o.get("line") else "")
     if k == "volume_ratio":
@@ -366,6 +424,7 @@ class Frame:
     dates: list[str] = field(default_factory=list)
     sym: object = None                  # 订单流（Delta、CVD、足迹图）要用
     recorded: object = None             # orderflow.Recorded：经注册表取行情模块录的分笔
+    python: object = None               # Python 指标怎么跑：(code, df, params) -> 几条线；警报引擎、扫一遍按需填上
 
     def trades(self, step: float | None = None, levels: bool = False) -> dict | None:
         """这张表对应的录下来的分笔（orderflow.Recorded.get）；没接上来源、不是 A 股时 None。
@@ -507,6 +566,10 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None,
     if k == "formula":
         lines = fm.run(o["code"], df, o.get("params"))
         return next(x["values"] for x in lines if x["name"] == o["output"])
+    if k == "python":
+        if fr.python is None:
+            raise NotJudged("这里跑不了 Python 指标")
+        return python_line(fr.python(o["code"], df, o.get("params") or {}), o)
     if k == "drawing":
         item = (drawings or {}).get(o["id"])
         if item is None:
@@ -539,6 +602,27 @@ def flow_note(o: dict, est, fr: Frame) -> str:
         return ""
     total = int((~np.isnan(window)).sum())
     return f"CVD 累加的 {total} 根里有 {guessed} 根没有录到分笔，是推算的"
+
+
+class NotJudged(ChartError):
+    """这一次没判断（运行环境关着、Python 指标没算完或出错……）：状态里写明原因，不当成没触发。
+    skip_bar：这根 K 线不再试，下一根收盘再判断（超时、代码出错，再跑一遍还是一样）；False 是下一轮（30 秒后）再看。"""
+
+    def __init__(self, text: str, skip_bar: bool = False) -> None:
+        super().__init__(text)
+        self.skip_bar = skip_bar
+        self.bar: str | None = None
+
+
+def python_line(lines: list[dict], o: dict) -> np.ndarray:
+    """Python 指标算出的几条线里取条件要的那条：给了名字按名字，没给用第一条。"""
+    if not o.get("output"):
+        return lines[0]["values"]
+    for x in lines:
+        if x["name"] == o["output"]:
+            return x["values"]
+    names = "、".join(x["name"] for x in lines)
+    raise NotJudged(f"Python 指标「{o['name']}」没有「{o['output']}」这条线（有：{names}）", skip_bar=True)
 
 
 class MissingDrawing(ChartError):
@@ -637,12 +721,15 @@ def _crossed(op: str, prev: tuple, cur: tuple, path: tuple | None) -> bool:
 # ------------------------------------------------------------------ 定时检查 ----
 
 class AlertEngine:
-    """每 30 秒由 `deps.scheduler` 调一次 `check()`。publish(topic, payload) 发事件。"""
+    """每 30 秒由 `deps.scheduler` 调一次 `check()`。publish(topic, payload) 发事件。
+    python：Python 指标怎么跑，有 why_not(remote) -> 原因或 None、run(code, df, params, timeout) -> 几条线
+    （跑不成抛 NotJudged）；不给就是没有运行环境，用了 Python 指标的警报一律不判断。"""
 
-    def __init__(self, store, publish=None, feed: Feed | None = None) -> None:
+    def __init__(self, store, publish=None, feed: Feed | None = None, python=None) -> None:
         self.store = store
         self.publish = publish or (lambda topic, payload: None)
         self.feed = feed or Feed()
+        self.python = python
         self.baselines: dict[str, dict] = {}         # 警报 id → 上一次检查记下的值（只在内存里）
         self.seen: dict[str, tuple] = {}             # 警报 id → 上一次判断时的数据签名
         self._lock = threading.Lock()
@@ -689,6 +776,14 @@ class AlertEngine:
             except MissingDrawing as exc:
                 self.store.update_alert(a["id"], status="paused", state={**a["state"], "reason": str(exc)})
                 continue
+            except NotJudged as exc:                  # 没判断：写明原因；这根不再试的，记下已经看过这根
+                errors += 1
+                state = {**a["state"], "error": str(exc)[:150]}
+                if exc.bar:
+                    state["error"] += f"（{exc.bar} 这根不再试，下一根收盘再判断）"
+                    state["checked_bar"] = exc.bar
+                self.store.update_alert(a["id"], state=state)
+                continue
             except ChartError as exc:
                 errors += 1
                 self.store.update_alert(a["id"], state={**a["state"], "error": str(exc)[:200]})
@@ -712,6 +807,12 @@ class AlertEngine:
         if any(o.get("kind") == "drawing" for c in conds for o in (c["left"], c.get("right"), c.get("right2")) if o):
             layer = a["period"]
             drawings = {x["id"]: x for x in self.store.drawings(a["symbol"], layer)["items"]}
+        py = uses_python(conds)
+        if py:                                         # 现在跑不了就不判断，也不去取数
+            why = (self.python.why_not(bool(a.get("remote"))) if self.python is not None
+                   else "运行环境模块没起来，跑不了 Python 指标")
+            if why:
+                raise NotJudged(why)
         if freq == "once_per_bar_close":
             fr = self.feed.frame(sym, a["period"], a.get("adjust", "qfq"), None, now, live=False)
             if not len(fr.df):
@@ -719,7 +820,14 @@ class AlertEngine:
             last = fr.dates[-1]
             if state.get("checked_bar") == last:
                 return None
-            ok, details, _ = evaluate(conds, fr, drawings, "bar")
+            if py:
+                fr.python = lambda code, df, params: self.python.run(code, df, params, PY_TIMEOUT)
+            try:
+                ok, details, _ = evaluate(conds, fr, drawings, "bar")
+            except NotJudged as exc:
+                if exc.skip_bar:
+                    exc.bar = last
+                raise
             state["checked_bar"] = last
             if not ok:
                 self.store.update_alert(a["id"], state=state)

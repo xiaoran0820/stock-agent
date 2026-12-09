@@ -15,8 +15,10 @@ const FORMULA_EXAMPLE = "DIF := EMA(CLOSE, N1) - EMA(CLOSE, N2);\nDEA := EMA(DIF
 const FORMULA_PARAMS = { N1: 12, N2: 26, M: 9 };
 const STATUS = { active: "生效中", paused: "已暂停", triggered: "提醒过了，已停用", expired: "已到期" };
 const EXPIRY = [["", "一直有效"], ["1d", "1 天"], ["7d", "1 周"], ["30d", "1 个月"], ["90d", "3 个月"], ["date", "到某一天"]];
-const LEFT_KINDS = ["price", "indicator", "formula", "change_pct", "volume", "volume_ratio", "footprint"];
-const RIGHT_KINDS = ["value", "drawing", "indicator", "formula", "price"];
+const LEFT_KINDS = ["price", "indicator", "formula", "python", "change_pct", "volume", "volume_ratio", "footprint"];
+const RIGHT_KINDS = ["value", "drawing", "indicator", "formula", "python", "price"];
+/** 条件里有没有 Python 指标（有的话要带运行口令、只能按 K 线收盘判断）。 */
+const condsUsePython = (conds) => (conds || []).some((c) => [c.left, c.right, c.right2].some((o) => o && o.kind === "python"));
 const MOVING = new Set(["moving_up", "moving_down", "moving_up_pct", "moving_down_pct"]);
 const CHANNEL = new Set(["entering_channel", "exiting_channel", "inside_channel", "outside_channel"]);
 const BRICK_FIELDS = { renko: ["source", "box"], range: ["source", "box"], kagi: ["source", "box"],
@@ -505,9 +507,12 @@ function operandPicker(ctx, side, init) {
   const first = init && kinds.includes(init.kind) ? init.kind : kinds[0];
   // 足迹图连续失衡：后台拿不到录下来的分笔（行情模块没起来）时变灰，字面上说为什么（警报和扫描都在后台算）
   const fpOff = !meta.orderflow.alert_trades && init?.kind !== "footprint";
+  // Python 指标：要运行环境（模块没起来时变灰，字面上说为什么）
+  const pyOff = !ctx.view.app.has("runtime") && init?.kind !== "python";
   const kindSel = selectEl(kinds.map((k) => (k === "footprint" && fpOff
     ? [k, `${meta.alerts.operands[k]}（用不了：行情模块没起来，拿不到录的分笔）`, true]
-    : [k, meta.alerts.operands[k]])), first, side === "left" ? "左边是什么" : "右边是什么");
+    : k === "python" && pyOff ? [k, `${meta.alerts.operands[k]}（用不了：运行环境模块没起来）`, true]
+      : [k, meta.alerts.operands[k]])), first, side === "left" ? "左边是什么" : "右边是什么");
   const extra = h("span", { class: "ct-operand-extra" });
   const listeners = [];
   let read = () => ({ kind: kindSel.value });
@@ -587,6 +592,26 @@ function operandPicker(ctx, side, init) {
         extra.append(sel, outSel);
         read = () => (sel.value === "kept" ? { kind: "formula", code: kept.code, params: kept.params, output: outSel.value }
           : { kind: "formula", formula_id: sel.value, output: outSel.value });
+      }
+    } else if (k === "python") {
+      const saved = ctx.view.formulas.filter((f) => f.lang === "python");
+      const kept = o.code && !(o.formula_id && saved.some((f) => f.id === o.formula_id)) ? o : null;   // 警报里存着的那一份
+      if (!saved.length && !kept) {
+        extra.append(h("span", { class: "ct-cond-word" }, "还没有存下来的 Python 指标（在「指标 → 用 Python 写一个」里写）"));
+        read = () => { throw new Error("还没有存下来的 Python 指标：先在「指标」里用 Python 写一个"); };
+      } else {
+        const opts = [...(kept ? [["kept", `警报里存着的那份（${kept.name || "Python 指标"}）`]] : []), ...saved.map((f) => [f.id, f.name])];
+        const sel = selectEl(opts, kept ? "kept" : o.formula_id || opts[0][0], "哪个 Python 指标");
+        // 线的名字：result 是 dict 或 DataFrame 时有几条线，填名字；不填就用第一条
+        const line = h("input", { class: "input ct-cond-name", type: "text", maxlength: 20, value: o.output || "",
+          placeholder: "第一条线", "aria-label": "哪条线（result 里的名字，不填就用第一条）" });
+        line.title = "result 是 dict 或 DataFrame 时，填要比的那条线的名字；不填就用第一条";
+        extra.append(sel, line);
+        read = () => {
+          const output = line.value.trim() || undefined;
+          return sel.value === "kept" ? { kind: "python", code: kept.code, params: kept.params, name: kept.name, output }
+            : { kind: "python", formula_id: sel.value, output };
+        };
       }
     } else if (k === "drawing") {
       const lines = (ctx.drawings || []).filter((d) => LINE_KINDS.has(d.kind));
@@ -684,8 +709,11 @@ function conditionRow(ctx, c, onRemove) {
     unit.textContent = op.endsWith("_pct") ? "%" : "";
     r2.hidden = mv || !(CHANNEL.has(op) && right.kind() !== "drawing");
   };
-  opSel.addEventListener("change", layout);
-  right.onKind(layout);
+  const changed = () => ctx.changed && ctx.changed();
+  opSel.addEventListener("change", () => { layout(); changed(); });
+  right.onKind(() => { layout(); changed(); });
+  left.onKind(changed);
+  right2.onKind(changed);
   // 左边换成足迹图（数的是段数）：右边还是股价、"上穿"都没有意义，先换成"大于 0"
   left.onKind(() => {
     if (left.kind() !== "footprint") return;
@@ -699,6 +727,11 @@ function conditionRow(ctx, c, onRemove) {
     el,
     setIndex(i, n) { no.textContent = n > 1 ? `${i + 1}` : ""; del.hidden = n < 2; },
     refresh() { left.refresh(); right.refresh(); right2.refresh(); },
+    /** 用到 Python 指标没有（只算看得见的那几个操作数）。 */
+    usesPython() {
+      return left.kind() === "python" || (!right.el.hidden && right.kind() === "python")
+        || (!r2.hidden && right2.kind() === "python");
+    },
     read() {
       const op = opSel.value;
       const out = { left: left.read(), op };
@@ -728,7 +761,11 @@ function conditionsEditor(ctx, initial) {
   const rows = [];
   const add = h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => { push({}); sync(); } },
     icon("plus"), "再加一个条件（都满足才算）");
-  const sync = () => { add.hidden = rows.length >= max; rows.forEach((r, i) => r.setIndex(i, rows.length)); };
+  const sync = () => {
+    add.hidden = rows.length >= max;
+    rows.forEach((r, i) => r.setIndex(i, rows.length));
+    if (ctx.changed) ctx.changed();
+  };
   function push(c) {
     const r = conditionRow(ctx, c, () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); sync(); });
     rows.push(r);
@@ -736,7 +773,8 @@ function conditionsEditor(ctx, initial) {
   }
   for (const c of initial && initial.length ? initial : [{}]) push(c);
   sync();
-  return { el: h("div", { class: "ct-conds-wrap" }, box, add), read: () => rows.map((r) => r.read()), refresh: () => rows.forEach((r) => r.refresh()) };
+  return { el: h("div", { class: "ct-conds-wrap" }, box, add), read: () => rows.map((r) => r.read()),
+    refresh: () => rows.forEach((r) => r.refresh()), usesPython: () => rows.some((r) => r.usesPython()) };
 }
 
 function lastClose(view, symbol) {
@@ -773,6 +811,20 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
   const conds = conditionsEditor(ctx, initial);
   periodSel.addEventListener("change", async () => { ctx.period = periodSel.value; await loadDrawings(); conds.refresh(); });
   const freqSel = selectEl(Object.entries(meta.alerts.frequencies), alert?.frequency || "once", "频率");
+  // 用了 Python 指标：只能按 K 线收盘判断（每根一次，docs/tx-runtime-notes.md 9.2），别的频率变灰；去掉以后换回原来选的
+  const pyMeta = meta.alerts.python;
+  const pyHint = h("p", { class: "ct-hint", hidden: true },
+    `用了 Python 指标：每根 K 线收盘时在运行环境里算一次，每次最多 ${pyMeta.timeout} 秒，超时或出错算这根没判断；运行环境关着时不判断。`);
+  let freqBefore = null;
+  const syncFreq = () => {
+    const py = conds.usesPython();
+    for (const opt of freqSel.options) opt.disabled = py && opt.value !== pyMeta.frequency;
+    if (py && freqSel.value !== pyMeta.frequency) { freqBefore = freqSel.value; freqSel.value = pyMeta.frequency; }
+    if (!py && freqBefore) { freqSel.value = freqBefore; freqBefore = null; }
+    pyHint.hidden = !py;
+  };
+  ctx.changed = syncFreq;
+  syncFreq();
   const expSel = selectEl(EXPIRY, alert?.expires_at ? "date" : "", "到期");
   const expDate = h("input", { class: "input", type: "date", "aria-label": "到哪一天", hidden: !alert?.expires_at,
     value: alert?.expires_at ? isoDay(alert.expires_at) : "" });
@@ -796,12 +848,15 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
     } else if (expSel.value) expires = Date.now() / 1000 + Number(expSel.value.slice(0, -1)) * 86400;
     const body = { symbol, period: ctx.period, adjust: owner ? owner.spec.adjust : "qfq", conditions, frequency: freqSel.value,
                    expires_at: expires, name: nameIn.value.trim(), message: msgIn.value.trim(), sound: sound.checked };
+    const python = condsUsePython(conditions);
     try {
-      const saved = alert ? await chartApi.updateAlert(alert.id, body) : await chartApi.createAlert(body);
+      const saved = alert ? await chartApi.updateAlert(alert.id, body, python) : await chartApi.createAlert(body, python);
       close();
       const done = `${alert ? "改好了" : "建好了"}：${(saved.texts || []).join("，且 ")}。到了条件会弹出来提醒，不会下单`;
-      // 用到分笔的条件、这只又没在录：说清会怎样，留到用户关掉（不替用户开始录）
-      if (saved.warnings?.length) flowNotice(view, done, saved.warnings, () => onDone && onDone(saved));
+      // 用到分笔的条件、这只又没在录；用了 Python 指标、运行环境现在跑不了：说清会怎样，留到用户关掉
+      if (saved.warnings?.length || saved.python_notice) {
+        flowNotice(view, done, saved.warnings || [], () => onDone && onDone(saved), saved.python_notice);
+      }
       else {
         toast(done);
         if (onDone) onDone(saved);
@@ -816,6 +871,7 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
     field("按哪个周期的 K 线判断", periodSel),
     group("条件", conds.el),
     h("div", { class: "ct-fields ct-fields-2" }, field("多久提醒一次", freqSel), group("到期", h("div", { class: "ct-inline" }, expSel, expDate))),
+    pyHint,
     h("div", { class: "ct-fields ct-fields-2" }, field("名字", nameIn), field("提醒的话", msgIn)),
     h("label", { class: "check" }, sound, "触发时响一声"),
     msg,
@@ -827,14 +883,17 @@ export async function alertEditor(view, alert, preset = {}, onDone) {
 }
 
 /** 建好了警报，但它要的分笔没在录：说清楚，给去录制的入口。onClose：关掉以后（比如回到警报列表）。 */
-function flowNotice(view, done, warnings, onClose) {
+function flowNotice(view, done, warnings, onClose, pyNotice) {
   let close = null;
-  const go = view.app.has("market")
+  const go = warnings.length && view.app.has("market")
     ? h("a", { class: "btn btn-small", href: "#/board/sources", onClick: () => close() }, "去录制") : null;
+  const pyGo = pyNotice?.link
+    ? h("a", { class: "btn btn-small", href: pyNotice.link, onClick: () => close() }, "去打开运行 Python") : null;
   const body = h("div", { class: "ct-panel" },
     h("p", { class: "ct-desc" }, `${done}。`),
     ...warnings.map((w) => h("p", { class: "ct-row-warn" }, w)),
-    h("div", { class: "ct-actions" }, h("span", { class: "grow" }), go,
+    pyNotice ? h("p", { class: "ct-row-warn" }, pyNotice.text) : null,
+    h("div", { class: "ct-actions" }, h("span", { class: "grow" }), go, pyGo,
       h("button", { class: "btn btn-small btn-primary", type: "button", onClick: () => close() }, "知道了")));
   close = sheet("警报建好了", body, { onClose });
 }
@@ -874,7 +933,7 @@ export async function alertsSheet(view) {
        a.expires_at ? ` · ${isoDay(a.expires_at)} 到期` : "",
        trouble ? h("span", { class: "ct-row-warn" }, trouble) : ""],
       [a.status === "active" ? act("暂停", () => chartApi.pauseAlert(a.id))
-        : a.status === "expired" ? null : act(a.status === "paused" ? "恢复" : "再开", () => chartApi.resumeAlert(a.id)),
+        : a.status === "expired" ? null : act(a.status === "paused" ? "恢复" : "再开", () => chartApi.resumeAlert(a.id, condsUsePython(a.conditions))),
        h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => { close(); alertEditor(view, a, {}, reopen); } }, "改"),
        twoStep("删", async () => {
          try {
@@ -929,6 +988,11 @@ export function scanSheet(view) {
   periodSel.addEventListener("change", () => { ctx.period = periodSel.value; });
   const conds = conditionsEditor(ctx, [{ left: { kind: "price" }, op: "greater",
     right: { kind: "indicator", id: "ma", params: { n1: 20 }, output: "ma1" } }]);
+  const pyMeta = meta.alerts.python;
+  const pyHint = h("p", { class: "ct-hint", hidden: true },
+    `用了 Python 指标：每只在运行环境里算一次，每次最多 ${pyMeta.timeout} 秒，这一遍合起来最多 ${pyMeta.scan_seconds} 秒；运行环境要开着。`);
+  ctx.changed = () => { pyHint.hidden = !conds.usesPython(); };
+  ctx.changed();
   const msg = msgEl();
   const out = h("div", { class: "ct-scan-out" });
   let close = null;
@@ -944,7 +1008,7 @@ export function scanSheet(view) {
     fill(out,
       h("p", { class: "ct-scan-sum" }, h("b", {}, `${res.matched} / ${res.total}`), ` 只符合：${res.conditions.join("，且 ")}`),
       res.rows.length ? h("div", { class: "table-wrap" }, table) : null,
-      res.errors.length ? h("p", { class: "ct-hint" }, `没取到的：${res.errors.map((e) => `${e.symbol}（${e.error}）`).join("；")}`) : null,
+      res.errors.length ? h("p", { class: "ct-hint" }, `没扫成的：${res.errors.map((e) => `${e.symbol}（${e.error}）`).join("；")}`) : null,
       res.skipped.length ? h("p", { class: "ct-hint" }, `一次最多扫 ${meta.limits.scan} 只，没扫到的：${res.skipped.join("、")}`) : null,
       h("p", { class: "ct-hint" }, res.note));
   };
@@ -955,7 +1019,7 @@ export function scanSheet(view) {
     fill(out, h("p", { class: "ct-empty ct-busy" }, h("span", { class: "spinner" }), "正在扫：每只取一次 K 线，自选股多的时候要几秒"));
     go.disabled = true;
     try {
-      paint(await chartApi.scan({ period: periodSel.value, conditions }));
+      paint(await chartApi.scan({ period: periodSel.value, conditions }, condsUsePython(conditions)));
     } catch (e) {
       fill(out);
       showErr(msg, /空的/.test(e.message) ? "自选股是空的：先在「行情」页加几只自选股，再来扫。" : e.message);
@@ -967,6 +1031,7 @@ export function scanSheet(view) {
     h("p", { class: "ct-desc" }, `在自选股（最多 ${meta.limits.scan} 只）最新一根定下来的 K 线上，看这几个条件是不是都成立。`),
     field("周期", periodSel),
     group("条件", conds.el),
+    pyHint,
     msg,
     h("div", { class: "ct-actions" }, h("span", { class: "grow" }), go),
     out);

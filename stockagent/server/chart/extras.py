@@ -29,6 +29,7 @@ from .library import ChartError
 
 MAX_COMPARE = 5
 SCAN_MAX = 30                # 一次最多扫几只（A 股逐只取复权日 K，一天一次，见 alerts.Feed）
+SCAN_PY_SECONDS = 60         # 条件里有 Python 指标时，一次扫描里合起来最多跑多少秒（每只一次，每次最多 alerts.PY_TIMEOUT 秒）
 EXPORT_FORMATS = ("csv", "json", "parquet")
 PARQUET_NOTE = ("Parquet 要 pyarrow：软件不带它（安装包里不加），本机的 Python 装了就能导；在「运行环境 → 装包」里装的也行，"
                 "那样转换在运行环境的工作进程里做，要先打开运行 Python。")
@@ -279,8 +280,10 @@ def _calendar(b, kinds: list[str], first: str, dates: list[str], now: datetime |
 # ------------------------------------------------------------------ 按条件扫一遍 ----
 
 def scan(req: dict, watchlist: list[dict], store=None, feed: al.Feed | None = None,
-         now: datetime | None = None) -> dict:
-    """在每只股票最新一根定下来的 K 线上判断 1~5 个条件（同时满足）。不给 symbols 就扫自选股。"""
+         now: datetime | None = None, python=None) -> dict:
+    """在每只股票最新一根定下来的 K 线上判断 1~5 个条件（同时满足）。不给 symbols 就扫自选股。
+    python：(code, df, params, timeout) -> 几条线，页面上扫、过了运行环境门槛的才给；不给（助手的工具）就不收
+    Python 指标的条件。每只股票跑一次，每次最多 al.PY_TIMEOUT 秒，一次扫描合起来最多 SCAN_PY_SECONDS 秒。"""
     symbols = req.get("symbols")
     if symbols is None:
         symbols = [w["symbol"] for w in watchlist]
@@ -293,9 +296,18 @@ def scan(req: dict, watchlist: list[dict], store=None, feed: al.Feed | None = No
     conds = req.get("conditions")
     if not isinstance(conds, list) or not 1 <= len(conds) <= al.MAX_CONDITIONS:
         raise ChartError(f"条件要 1 到 {al.MAX_CONDITIONS} 个")
-    conditions = [al.check_condition(c, formulas) for c in conds]
+    conditions = [al.check_condition(c, formulas, python is not None) for c in conds]
     if any(o.get("kind") == "drawing" for c in conditions for o in (c["left"], c.get("right"), c.get("right2")) if o):
         raise ChartError("扫一遍不能用画的线（每只股票的线不一样）")
+    py = None
+    if python is not None and al.uses_python(conditions):
+        deadline = time.monotonic() + SCAN_PY_SECONDS
+
+        def py(code, df, params):
+            left = deadline - time.monotonic()
+            if left < 1:
+                raise al.NotJudged(f"这次扫描里 Python 指标已经跑满 {SCAN_PY_SECONDS} 秒，后面的没跑")
+            return python(code, df, params, min(al.PY_TIMEOUT, left))
     period = bars_mod.check_period(req.get("period") or "day")
     adjust = req.get("adjust") or "qfq"
     feed = feed or al.Feed()
@@ -308,9 +320,12 @@ def scan(req: dict, watchlist: list[dict], store=None, feed: al.Feed | None = No
             fr = feed.frame(sym, period, adjust, None, now, live=False)
             if len(fr.df) < 2:
                 raise ChartError("K 线太少")
+            fr.python = py
             ok, details, _ = al.evaluate(conditions, fr, None, "bar")
             rows.append({"symbol": sym.canonical, "name": names.get(sym.canonical) or sym.canonical, "ok": ok,
                          "bar": fr.dates[-1], "close": float(fr.df["close"].iloc[-1]), "conditions": details})
+        except al.NotJudged as exc:
+            errors.append({"symbol": s, "error": f"没判断：{exc}"})
         except (ChartError, DataError, SymbolError) as exc:
             errors.append({"symbol": s, "error": str(exc)})
     rows.sort(key=lambda r: (not r["ok"], r["symbol"]))

@@ -314,6 +314,7 @@
 }
 .ct-cond-body .select, .ct-cond-body .input { width: auto; max-width: 100%; }
 .ct-cond-body .input[type="number"] { width: 96px; }
+.ct-cond-body .ct-cond-name { width: 112px; }        /* Python 指标的线名：最长 20 个字，常见的两三个字放得下 */
 .ct-cond-word { font-size: var(--fs-sm); color: var(--text-2); }
 .ct-cond-pair { display: inline-flex; align-items: center; gap: var(--sp-1h); white-space: nowrap; }
 .ct-cond .icon-btn { border-radius: var(--r-xs); }

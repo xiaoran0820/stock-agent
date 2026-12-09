@@ -73,7 +73,9 @@ def meta(alert_trades: bool = False) -> dict:
                      "undo_steps": UNDO_STEPS, "max": MAX_DRAWINGS},
         "alerts": {"operands": al.OPERANDS, "ops": al.OPS, "frequencies": al.FREQUENCIES,
                    "line_kinds": sorted(al.LINE_KINDS), "max_conditions": al.MAX_CONDITIONS,
-                   "check_seconds": al.CHECK_SECONDS},
+                   "check_seconds": al.CHECK_SECONDS,
+                   "python": {"timeout": al.PY_TIMEOUT, "frequency": al.PY_FREQUENCY,
+                              "scan_seconds": extras.SCAN_PY_SECONDS}},
         "formula": {"doc": fm.DOC, "max_len": fm.MAX_LEN, "max_outputs": fm.MAX_OUTPUTS},
         "python": {"doc": PY_DOC, "example": PY_EXAMPLE, "styles": list(series.PY_STYLES), "max_len": series.PY_MAX},
         "orderflow": {"clusters": of.CLUSTERS, "footprint_periods": list(of.FOOTPRINT_PERIODS),
@@ -170,6 +172,51 @@ def _check_formula(payload: dict) -> dict:
     comp = fm.compile_formula(payload.get("code"), payload.get("params"))
     placement = payload.get("placement") if payload.get("placement") in ("price", "pane") else "pane"
     return {"code": payload.get("code"), "params": comp.params, "outputs": comp.outputs, "placement": placement}
+
+
+class PyBridge:
+    """警报、扫一遍里跑 Python 指标，接到运行环境上（docs/tx-runtime-notes.md 9.2）。后台跑不经过请求、不调 check，
+    开关关着时 rt.run 照样拒绝。跑不成一律抛 alerts.NotJudged：超时、代码出错、结果不对的这根不再试。"""
+
+    def __init__(self, get_runtime) -> None:
+        self.get = get_runtime
+
+    def why_not(self, remote: bool = False) -> str | None:
+        rt = self.get()
+        if rt is None:
+            return "运行环境模块没起来，跑不了 Python 指标"
+        why = rt.why_not()
+        if why:
+            return al.PY_OFF if not rt.enabled else why     # 关着：换成警报这边的说法，说清打开以后怎样
+        if remote and not rt.gate.allow_remote:
+            return al.PY_REMOTE_OFF
+        return None
+
+    def run(self, code: str, df, params: dict, timeout: float) -> list[dict]:
+        rt = self.get()
+        if rt is None:
+            raise al.NotJudged("运行环境模块没起来，跑不了 Python 指标")
+        bars_df = df[["date", "open", "high", "low", "close", "volume"]].reset_index(drop=True)
+        try:
+            res = rt.run(code, {"bars": bars_df, "params": dict(params)}, returns=("result", "style", "colors"),
+                         timeout=timeout, label="chart.alert")
+        except rt.Problem as exc:
+            raise al.NotJudged(str(exc)) from None
+        if res.status == "timeout":
+            raise al.NotJudged(f"Python 指标 {timeout:.0f} 秒没算完", skip_bar=True)
+        if not res.ok:
+            err = res.error or {}
+            text = f"{err.get('ename') or res.status}: {err.get('evalue') or ''}".strip(": ")
+            if err.get("line"):
+                text += f"（第 {err['line']} 行）"
+            if err.get("ename") == "ModuleNotFoundError":
+                text += "；缺的包在「运行环境 → 装包」里装"
+            raise al.NotJudged(f"Python 指标出错：{text}", skip_bar=True)
+        v = res.values or {}
+        try:
+            return series.python_lines(v.get("result"), v.get("style"), v.get("colors"), len(bars_df))
+        except ChartError as exc:
+            raise al.NotJudged(f"Python 指标给的结果不对：{exc}", skip_bar=True) from None
 
 
 def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Recorded | None = None) -> list[dict]:
@@ -283,7 +330,8 @@ def register(deps):
     store = ChartStore(deps.settings.data_dir / "chart.db")
     # 警报、扫描要的分笔：到用的时候经注册表调行情模块的只读工具（注册时 deps.registry 还没填上）
     recorded = of.Recorded(lambda: deps.registry)
-    engine = al.AlertEngine(store, publish=deps.events.publish, feed=al.Feed(recorded))
+    engine = al.AlertEngine(store, publish=deps.events.publish, feed=al.Feed(recorded),
+                            python=PyBridge(lambda: getattr(deps.app.state, "runtime", None)))
     app = deps.app
     app.state.chart_store = store                 # 测试里拿得到；别的模块不要直接用（走 deps.events）
     app.state.chart_alerts = engine
@@ -373,28 +421,52 @@ def register(deps):
 
     def _with_warnings(view: dict, alert: dict) -> dict:
         warnings = _flow_warnings(alert, recorded)
-        return {**view, "warnings": warnings} if warnings else view
+        out = {**view, "warnings": warnings} if warnings else view
+        if al.uses_python(alert):                 # 用了 Python 指标、现在跑不了：建好时就说，不等第一次检查
+            why = engine.python.why_not(bool(alert.get("remote")))
+            if why:
+                off = why == al.PY_OFF
+                text = f"现在还不会判断：{why.rstrip('。')}。" + ("" if off else "能跑以后，每根 K 线收盘时判断一次。")
+                out = {**out, "python_notice": {"text": text, "link": "#/runtime/settings" if off else None}}
+        return out
 
-    def _create(payload: dict):
-        alert = al.check_alert(payload, formulas_map(), trades_ok=recorded.available())
+    def alert_gate(request: Request, conditions) -> bool | None:
+        """条件里有 Python 指标（方案 8.10）：和运行环境自己的接口一个门槛——只认本机或允许了的设备、核对来源、带口令。
+        运行环境关着也能建（建好先不判断，状态里写明），所以不要求开关开着。
+        返回这次是不是别的设备发的；没有 Python 指标返回 None（这时 check_alert 也不收 Python 指标）。"""
+        if not al.wants_python(conditions):
+            return None
+        rt = runtime()
+        if rt is None:
+            raise HTTPException(409, "运行环境模块没起来，用不了 Python 指标（「模块」里看原因）")
+        rt.check(request, need_enabled=False)
+        return not rt.gate.is_local(request)
+
+    def _checked(payload: dict, remote: bool | None) -> dict:
+        alert = al.check_alert(payload, formulas_map(), trades_ok=recorded.available(), python_ok=remote is not None)
         _check_drawing_refs(store, alert)
+        if remote:
+            alert["remote"] = True                # 别的设备建的：之后照「允许别的设备使用」走
+        return alert
+
+    def _create(payload: dict, remote: bool | None = None):
+        alert = _checked(payload, remote)
         return _with_warnings(_alert_view(store.add_alert(alert)), alert)
 
     @app.post("/api/chart/alerts")
-    def alerts_create(payload: dict = Body(...)):
-        return _guard(_create, payload)
+    def alerts_create(request: Request, payload: dict = Body(...)):
+        return _guard(_create, payload, alert_gate(request, payload.get("conditions")))
 
-    def _update(aid: str, payload: dict):
+    def _update(aid: str, payload: dict, remote: bool | None = None):
         if store.alert(aid) is None:
             raise ChartError("这个警报不在了")
-        alert = al.check_alert(payload, formulas_map(), trades_ok=recorded.available())
-        _check_drawing_refs(store, alert)
+        alert = _checked(payload, remote)
         engine.reset(aid)
         return _with_warnings(_alert_view(store.update_alert(aid, alert, status="active", state={})), alert)
 
     @app.put("/api/chart/alerts/{aid}")
-    def alerts_update(aid: str, payload: dict = Body(...)):
-        return _guard(_update, aid[:40], payload)
+    def alerts_update(aid: str, request: Request, payload: dict = Body(...)):
+        return _guard(_update, aid[:40], payload, alert_gate(request, payload.get("conditions")))
 
     @app.delete("/api/chart/alerts/{aid}")
     def alerts_delete(aid: str):
@@ -412,7 +484,10 @@ def register(deps):
         return _guard(_set_status, aid[:40], "paused")
 
     @app.post("/api/chart/alerts/{aid}/resume")
-    def alerts_resume(aid: str):
+    def alerts_resume(aid: str, request: Request):
+        a = store.alert(aid[:40])
+        if a is not None:                         # 重新开始跑 Python 指标：一样要过门槛
+            alert_gate(request, a.get("conditions"))
         return _guard(_set_status, aid[:40], "active")
 
     @app.get("/api/chart/alerts/log")
@@ -545,8 +620,18 @@ def register(deps):
         return _guard(extras.markers, symbol, period, kinds.split(","), store, strategy, p, count, adjust, until)
 
     @app.post("/api/chart/scan")
-    def scan(payload: dict = Body(...)):
-        return _guard(extras.scan, payload, watchlist(), store, engine.feed)
+    def scan(request: Request, payload: dict = Body(...)):
+        py = None
+        if al.wants_python(payload.get("conditions")):        # 马上要跑：开关要开着
+            rt = runtime()
+            if rt is None:
+                raise HTTPException(409, "运行环境模块没起来，用不了 Python 指标（「模块」里看原因）")
+            rt.check(request)
+            why = rt.why_not()
+            if why:
+                raise HTTPException(409, why)
+            py = engine.python.run
+        return _guard(extras.scan, payload, watchlist(), store, engine.feed, None, py)
 
     @app.get("/api/chart/orderbook")
     def orderbook(symbol: str = Query(..., max_length=20)):
