@@ -88,6 +88,24 @@ def test_us_breadth_refuses_too_many_missing(monkeypatch, fake_net):
     assert [m["symbol"] for m in movers["items"]] == symbols[::-1][:5]
 
 
+def test_us_heatmap_groups_by_gics_sector(monkeypatch, fake_net):
+    import json
+
+    from stockagent.server.market import us_gics
+    pool = json.loads(ov.US_POOL_FILE.read_text(encoding="utf-8"))["sp500"]["代码"]
+    assert sorted(us_gics.SECTOR) == sorted(pool)                       # 和成分股名单逐个对得上（同一个修订号）
+    assert set(us_gics.SECTOR.values()) == set(us_gics.NAMES) and len(us_gics.NAMES) == 11
+    monkeypatch.setattr(ds, "get_quotes", lambda syms: [_quote(s, 10, (i % 7) - 3.0, market_cap=1e9 * (i + 1), amount=1e6)
+                                                        for i, s in enumerate(syms)])
+    hm = ov.heatmap("US", size_by="market_cap")
+    groups = {i["symbol"]: i["group"] for i in hm["items"]}
+    assert len(groups) == 503 and set(groups.values()) == set(us_gics.NAMES.values())     # 没有落进「其他」的
+    assert groups["AAPL.US"] == "信息技术" and groups["JPM.US"] == "金融" and groups["BRK.B.US"] == "金融"
+    assert groups["XOM.US"] == "能源" and groups["NEE.US"] == "公用事业"
+    assert hm["kind"] == "sp500" and any("GICS" in n for n in hm["notes"])
+    no_recommending(str(hm))
+
+
 def test_cn_and_hk_movers_from_rank_samples(fake_net):
     fake_net.add(lambda u, p: "getBoardRankList" in u and p.get("direct") == "up", sample("tencent_rank_cn_losers.json"))
     fake_net.add(lambda u, p: "getBoardRankList" in u and p.get("direct") == "down", sample("tencent_rank_cn_gainers.json"))

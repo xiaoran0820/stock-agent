@@ -6,7 +6,8 @@
   港股用港股主板的快照（要翻 120 多页，只在用户点了以后取）；美股没有全市场的排行榜，用标普 500 成分股的批量行情
   （名单是 backtest/rl_universe.json 里 2026-11-30 读的那份），缺的超过 2% 就报错。
 - 热力图：A 股用腾讯的板块排行（申万一级 / 二级行业、概念、地域），面积按总市值或成交额，颜色按涨跌幅；
-  美股用标普 500 成分股（没有行业分组，按个股画）；港股没有做（没找到能用的港股行业分类接口）。
+  美股用标普 500 成分股，按 GICS 一级行业分组（us_gics.py，和成分股名单出自维基百科同一个修订号）；
+  港股没有做（没找到能用的港股行业分类接口）。
 - 榜单：A 股、港股用腾讯排行榜一页（direct=up 就是跌幅榜）；美股在标普 500 成分股里排。
 都是用户打开页面时才取，有缓存，没有定时去刷。
 """
@@ -24,6 +25,7 @@ from ...data import service as ds
 from ...data.http import DataError
 from ...markets import (CN_TZ, MARKET_TZ, SymbolError, day_bar_pending, market_status, parse_symbol,
                         price_limit_pct, prices_moving, round_price, seconds_to_next_session)
+from . import us_gics
 
 BOARDS = {
     "cn": {"name": "A 股", "market": "CN",
@@ -215,6 +217,24 @@ def us_rows() -> dict:
     return _cached(("us_rows",), _ttl("US", moving=60.0), _us_rows)
 
 
+_US_SECTORS: dict[str, str] | None = None
+
+
+def us_sector(symbol: str) -> str | None:
+    """标普500 成分股的 GICS 一级行业（中文名，us_gics.py）；不在名单里的给 None。表第一次用时才建，建好了整个换上。"""
+    global _US_SECTORS
+    table = _US_SECTORS
+    if table is None:
+        table = {}
+        for code, sector in us_gics.SECTOR.items():
+            try:
+                table[parse_symbol(f"{code}.US").canonical] = us_gics.NAMES[sector]
+            except SymbolError:
+                continue
+        _US_SECTORS = table
+    return table.get(symbol)
+
+
 # ------------------------------------------------------------ 涨跌分布 ----
 
 def _limit_state(row: dict, today) -> str | None:
@@ -391,10 +411,12 @@ def heatmap(market: str, kind: str = "hy", size_by: str = "market_cap") -> dict:
     elif market == "US":
         got = us_rows()
         items = [{"code": r["symbol"], "symbol": r["symbol"], "name": r.get("name"), "size": r.get(size_by),
-                  "change_pct": r.get("change_pct"), "amount": r.get("amount"), "market_cap": r.get("market_cap")}
+                  "change_pct": r.get("change_pct"), "amount": r.get("amount"), "market_cap": r.get("market_cap"),
+                  "group": us_sector(r["symbol"]) or "其他"}
                  for r in got["rows"]]
         title = US_POOL_NAME
-        notes = ["美股没有找到能用的行业分类接口，这里按个股画（标普500 成分股）。"]
+        notes = ["方块按 GICS 一级行业（11 个）分组，组按总面积排；行业取自维基百科「List of S&P 500 companies」"
+                 "2026-11-08 的版本（修订号 1384572480），和成分股名单是同一份。点一只看它的行情。"]
         drill = False
         kind = "sp500"
     elif market == "HK":

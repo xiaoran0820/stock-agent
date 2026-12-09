@@ -567,7 +567,8 @@ export class OverviewPart {
       parts.push(h("span", {}, "现价 ", h("b", { class: "num" }, fmtPrice(r.price))), h("span", {}, "市值 ", h("b", { class: "num" }, fmtBig(r.market_cap))),
         h("span", {}, "成交额 ", h("b", { class: "num" }, fmtBig(r.amount))));
     } else if (this.market === "us") {
-      parts.push(h("span", { class: "num muted" }, r.symbol), h("span", {}, "市值 ", h("b", { class: "num" }, fmtBig(r.market_cap))),
+      parts.push(h("span", { class: "num muted" }, r.symbol), r.group ? h("span", {}, r.group) : null,
+        h("span", {}, "市值 ", h("b", { class: "num" }, fmtBig(r.market_cap))),
         h("span", {}, "成交额 ", h("b", { class: "num" }, fmtBig(r.amount))));
     } else {
       parts.push(h("span", {}, this.size === "amount" ? "成交额 " : "市值 ", h("b", { class: "num" }, fmtBig(it.size))));
@@ -581,7 +582,7 @@ export class OverviewPart {
     const drill = Boolean(this.drill);
     const us = this.market === "us";
     const head = drill ? ["名称", "现价", "涨跌幅", "总市值", "成交额", "换手率"]
-      : us ? ["名称", "涨跌幅", "总市值", "成交额"]
+      : us ? ["名称", "行业", "涨跌幅", "总市值", "成交额"]
       : ["板块", "涨跌幅", this.size === "amount" ? "成交额" : "总市值", "上涨/成分", "领涨", "主力净流入"];
     const rows = items.map((it) => {
       const r = it.raw;
@@ -591,7 +592,8 @@ export class OverviewPart {
           h("td", { class: "num" }, isNum(r.turnover_pct) ? `${fmtNum(r.turnover_pct, 2)}%` : "--"));
       }
       if (us) {
-        return h("tr", {}, nameCell(r.symbol, r.name), pctCell(r.change_pct), h("td", { class: "num" }, fmtBig(r.market_cap)),
+        return h("tr", {}, nameCell(r.symbol, r.name), h("td", { class: "text" }, r.group || "--"), pctCell(r.change_pct),
+          h("td", { class: "num" }, fmtBig(r.market_cap)),
           h("td", { class: "num" }, fmtBig(r.amount)));
       }
       return h("tr", {},

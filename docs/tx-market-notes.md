@@ -30,6 +30,7 @@
 | `backend/watchlists.py`、`frontend/board/watchlistHelpers.ts` | 自选表可以分组、组可以折叠、组内可以排序，一个表最多 200 只 |
 | `frontend/board/MapView.tsx` | 热力图是"按板块分组、面积按市值或成交额、颜色按涨跌"的方块图（squarified treemap）；网页里会照这个算法自己写 |
 | `frontend/board/sourceHealth.ts` | 数据源每一行的状态怎么叫、出问题的固定排在最前 |
+| `modules/market/backend/sp500_constituents.py`、`modules/market/locales/zh-CN.json` | 美股热力图按 GICS 11 个一级行业分组（它的表是写死在代码里的）；11 个行业的中文名照它的译名（见第 12 节） |
 | `modules/market/frontend/board/GlobalPage.tsx` | 全球看板里收益率一行的涨跌写基点（`isYield`、`bp`），价格带单位 % |
 | `modules/market/frontend/board/CryptoPage.tsx`、`backend/board_services/crypto_overview.py`、`backend/sources/coingecko.py` | 加密货币页最上面一条总市值、比特币占比；主流板块的 22 类白名单和两个门槛（市值 5000 万、成交额 100 万美元）；几样数据各隔多久取一次（见 11.5） |
 
@@ -67,7 +68,8 @@ OKX 更快，但交易对少一些；以后币安不通可以换。
      涨停价再和现价比，新股 N/C 开头不算），十一格分布，中位数，成交额。A 股用全部 A 股的快照（原有的 `ds.get_board`，
      取不全就报错）；港股用港股主板快照（要翻 120 多页，只在用户点了以后取）；美股用标普 500 成分股的批量行情，缺的超过 2% 报错。
    - 热力图 `GET /api/market/heatmap?market=CN&kind=hy|hy2|gn|dy&size=market_cap|amount`，点板块
-     `GET /api/market/heatmap/members?code=pt…` 看成分股；美股 `market=US` 按标普 500 个股画。板块没取全就报错。
+     `GET /api/market/heatmap/members?code=pt…` 看成分股；美股 `market=US` 按标普 500 个股画，按 GICS 一级行业分组（第 12 节）。
+     板块没取全就报错。
    - 榜单 `GET /api/market/movers?market=&kind=gainers|losers|active&limit=`：A 股、港股一次请求；美股在标普 500 里排。
 2. **事件日历**（`events.py`）：按日期 `GET /api/market/events?start=&days=&types=&markets=&importance=`（最多 31 天，美股最多 14 天）；
    按自选表 `GET /api/market/events/watchlist?list_id=&back=&ahead=`。一个来源出错，那一块整块不给，`errors` 里写明来源和原因。
@@ -192,7 +194,8 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 ## 7. 局限和没做的
 
-- 港股没有热力图（没找到不要密钥、能用的港股行业分类）；美股热力图没有行业分组，按个股画。
+- 港股没有热力图（没找到不要密钥、能用的港股行业分类）。美股热力图的行业是 2026-11-08 那一版的（第 12 节），
+  成分股或行业变了要和名单一起换，不会自己更新。
 - 美股没有全市场排行榜，涨跌分布和榜单只在标普 500 成分股里（名单是 `backtest/rl_universe.json` 里 2026-11-30 读的）。
 - 全球看板的波动率、利率、贵金属现货三组要在数据源页打开 Yahoo Finance、贵金属现货才有（默认关着，见 11.5）；
   新浪、币安的品种没有分时图。
@@ -223,7 +226,7 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 - 浏览器里按 1440 / 1024 / 390、深浅两套的截图还没做完（第 10 节的"验到哪里"）。
 - 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（第 11 节）做了不要密钥的三家、要密钥的四家、
-  本机程序的三家，看板里也用上了（11.5）；美股热力图按行业分组还在做。
+  本机程序的三家，看板里也用上了（11.5）；美股热力图按行业分组也做了（第 12 节）。
 
 ## 10. 看板页（前端，2026-12-09）
 
@@ -236,7 +239,7 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 - 热力图的颜色：`color-mix(in srgb, var(--up | --down) (12 + 43k)%, var(--card))`，k = |涨跌幅| ÷ 封顶（板块 3%、个股 5%），
   平盘用 `var(--raised)`；55% 封顶是按对比度定的（深色里最差的绿底白字 5.34:1，再往上到 65% 就掉到 4.25）。
   方块按 Bruls、Huizing、van Wijk（2000）的 squarified 算法排；方块不进 Tab 顺序，键盘用"列表"那种看法。
-- 分时图用 SVG（横轴按交易分钟、午休不占位），美股指数不画（腾讯只给一个点）；美股看板的热力图按个股画。
+- 分时图用 SVG（横轴按交易分钟、午休不占位），美股指数不画（腾讯只给一个点）；美股看板的热力图按个股画、按行业分组。
 - 页面上的字都过 `tests/test_market2_wording.py`（新加的一段把 `market2/*.js` 里的字符串逐个取出来查，注释不算）。
 - 这一轮顺手改的：
   - 事件：华尔街见闻把时间未定的条目都标在当天 12:02:00（展会、"将于周三提交"、人民银行当月某天公布的 M2 和社融，
@@ -392,3 +395,23 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
     表格两列对上了（BTC 市值 9556 亿美元、排名 1）。1440 宽时 K 线和板块并排，390 宽时上下排，没有横向溢出。
   - 「数据源：Yahoo Finance」点过去，那张卡打开了、滚到了屏幕里（面板不显示时平滑滚动走得慢，过了几秒才到）。
   - 灰掉的按钮透明度 0.4、鼠标是箭头，各有一句为什么。
+
+## 12. 美股热力图按行业分组（方案 8.7，2026-12-09）
+
+- Talyx 的标普 500 热力图按 GICS 11 个一级行业分组，行业是它写死在 `sp500_constituents.py` 里的一张表。
+  这里不照抄它的表，改用成分股名单本来的出处：`backtest/rl_universe.json` 的标普 500 名单取自维基百科
+  「List of S&P 500 companies」修订号 1384572480（页面最后编辑 2026-11-08），同一个修订号的表里就有「GICS Sector」一列。
+  2026-12-09 按修订号取了一次 wikitext（`…/w/index.php?title=List_of_S%26P_500_companies&oldid=1384572480&action=raw`，
+  一次请求），取 Symbol、GICS Sector 两列：503 行，和名单的 503 个代码逐个对得上，行业正好是 11 个。
+  存在 `server/market/us_gics.py`（不放 .json：电脑版安装包只带 .py 源码和 `kanpan.spec` 里登记过的几个数据文件）。
+- 和 Talyx 的表对过：两边都有的 480 只里 478 只一样，2 只不同：APP（维基这一版是通信服务，Talyx 是信息技术）、
+  DD（维基这一版是工业，Talyx 是原材料），照维基这一版。名单里另有 23 只 Talyx 的表里没有（没去查各是什么原因）。
+- 中文名照 Talyx 的 `modules/market/locales/zh-CN.json`：信息技术、医疗保健、金融、可选消费、通信服务、工业、必需消费、
+  能源、公用事业、房地产、原材料。
+- 页面：方块先按行业分组（组按总面积排），组够大（宽 64、高 48 以上）才写组名，这是原来热力图分组的规矩；
+  列表多一列「行业」，鼠标停在方块上的读数里也有。
+- 测试：`tests/test_market2_overview.py` 核对 `us_gics.py` 的代码和名单逐个对得上、11 个行业都有名字、
+  503 只都分到了行业（没有落进「其他」的）。
+- 验到哪里（12-09 上午，浏览器面板，Chromium）：真实行情 503 只都分到了行业（工业 83、信息技术 76、金融 76……能源 21）；
+  1440 宽 11 个组名都写出来了，390 宽写出 8 个（公用事业、房地产、原材料三组太小，不写组名）；列表的「行业」一列对。
+
