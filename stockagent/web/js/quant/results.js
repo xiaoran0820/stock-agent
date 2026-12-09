@@ -47,9 +47,19 @@ function actions(ctx, result, runId, kind) {
     tools.push(h("button", { class: "btn btn-small", type: "button", onClick: () => openInNotebook(ctx.app, () => qa.runNotebook(runId)) },
       icon("panel"), "在笔记本中打开"));
     const more = h("button", { class: "icon-btn", type: "button", "aria-label": "导出和更多" }, icon("more"));
+    // 拿这次的规格去留出期上验证：先填回那一栏的表单（留出期页拿它当底），再选中这一项跳过去
+    const toHoldout = async () => {
+      const part = await ctx.load(kind);
+      if (part && part.loadSpec && result.spec) part.loadSpec(result.spec);
+      const ho = await ctx.load("holdout");
+      if (ho && ho.pick) ho.pick(kind);
+      ctx.go("holdout");
+    };
     more.addEventListener("click", () => openMenu(more, [
       { label: "导出每天的 IC（CSV）", icon: "external", onClick: () => saveCsv(qa.jobCsvUrl(runId, "ic"), `ic-${runId}.csv`) },
       { label: "导出分层净值（CSV）", icon: "external", onClick: () => saveCsv(qa.jobCsvUrl(runId, "groups"), `groups-${runId}.csv`) },
+      { separator: true },
+      ctx.has && ctx.has("holdout") && result.spec && { label: "在留出期上验证", icon: "flag", onClick: toHoldout },
       { label: "看这次运行的记录", icon: "history", onClick: () => ctx.go(`runs/${encodeURIComponent(runId)}`) },
     ], "结果的更多操作"));
     tools.push(more);
@@ -62,8 +72,9 @@ export function saveCsv(url, name) {
 }
 
 /** 因子或模型评估的结果。返回 { el, charts }：charts 换深浅色时重画（Charts.redraw）、换结果时销毁（clear）。
- *  opts：runId（= 任务编号，导出、笔记本、运行记录用）、kind（factor / model）、snapshot（给了就带"某一天的排名"那块）。 */
-export function signalResult(ctx, result, { runId = null, kind = "factor", snapshot = true } = {}) {
+ *  opts：runId（= 任务编号，导出、笔记本、运行记录用）、kind（factor / model）、snapshot（给了就带"某一天的排名"那块）、
+ *  tools（false = 标题栏不带存进成果库、导出这些动作：留出期验证的结果用，那几样在它自己的标题栏和运行记录里）。 */
+export function signalResult(ctx, result, { runId = null, kind = "factor", snapshot = true, tools = true } = {}) {
   const charts = new Charts();
   const s = result.summary || {};
   const st = result.settings || {};
@@ -72,7 +83,7 @@ export function signalResult(ctx, result, { runId = null, kind = "factor", snaps
   const turnWin = Math.max(4, Math.round(250 / Math.max(1, st.horizon || 5)));      // 约一年的调仓次数
   const groupName = (k) => (k === 0 ? `第 1 层（打分最低）` : k === n - 1 ? `第 ${n} 层（最高）` : `第 ${k + 1} 层`);
 
-  const head = panel(kind === "model" ? "模型评估" : "因子评估", { aside: dataLine(result, ctx), tools: actions(ctx, result, runId, kind) },
+  const head = panel(kind === "model" ? "模型评估" : "因子评估", { aside: dataLine(result, ctx), tools: tools ? actions(ctx, result, runId, kind) : [] },
     h("div", { class: "q-pad" },
       h("p", { class: "q-setting-line" }, `持有 ${st.horizon} 天 · 分 ${st.groups} 层 · ${EXECUTION_NAMES[st.execution] || st.execution}成交 · 单边成本 ${st.cost_bps} 基点`),
       holdoutLine(result.holdout)),

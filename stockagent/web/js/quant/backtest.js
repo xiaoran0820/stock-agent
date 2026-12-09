@@ -343,6 +343,10 @@ function reportActions(ctx, r, runId) {
   const handoff = async (path) => {
     const bt = ctx.load ? await ctx.load("backtest") : null;
     if (bt && r.spec) bt.loadSpec(r.spec);
+    if (path === "holdout") {
+      const ho = await ctx.load("holdout");
+      if (ho && ho.pick) ho.pick("backtest");
+    }
     ctx.go(path);
   };
   const more = h("button", { class: "icon-btn", type: "button", "aria-label": "导出和更多" }, icon("more"));

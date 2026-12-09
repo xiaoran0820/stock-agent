@@ -76,6 +76,7 @@
 /* 长短不一的键值（回测的设置）：一行一项，名字一列不折行、值一列可以折行；行高、分隔线和 .kv 一样 */
 .q-settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0 var(--pad); border-top: 1px solid var(--line); }
 .q-settings > div { display: contents; }
+.q-form .q-settings { margin: 0; }       /* 表单里（已经有内边距）不再缩进 */
 .q-settings dt, .q-settings dd { min-height: var(--row); padding: 6px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: var(--lead-note); }
 .q-settings dt { padding-right: var(--sp-5); color: var(--text-2); white-space: nowrap; }
 .q-settings dd { min-width: 0; overflow-wrap: anywhere; font-family: var(--font-num); }
@@ -84,6 +85,7 @@
 .q-form { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--pad); min-width: 0; }
 .q-form-sep { border-top: 1px solid var(--line); }
 .q-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: var(--sp-3); min-width: 0; }
+.q-fields > .q-field-wide { grid-column: 1 / -1; }      /* 一句话的输入（为什么、为了什么）占满一行 */
 .q-field { min-width: 0; }
 .q-field > label { display: block; font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 5px; }
 .q-field-hint { margin-top: var(--sp-1); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }

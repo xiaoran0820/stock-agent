@@ -74,8 +74,7 @@ export class ModelPart {
       }
       const full = await qa.run(run.id);
       if (full.result) {
-        this.editor.load(full.spec);
-        this.settings.load(full.spec);
+        this.loadSpec(full.spec);
         this.showResult(full.result, full.id);
       }
     } catch (e) {
@@ -83,13 +82,39 @@ export class ModelPart {
     }
   }
 
+  /** 照表单拼一份模型规格；填得不对抛出错误。留出期验证拿它当底。 */
+  readSpec() {
+    const pool = this.picker.value();
+    if (!pool) throw new Error("先选一个股票池（还没有的话去「数据仓」下载）");
+    return compact({ kind: "model", pool, ...this.editor.read(), ...this.settings.read() });
+  }
+
+  /** 换成一份规格（运行记录"再算一遍"、留出期页"去「模型」改"时用）。 */
+  loadSpec(spec) {
+    if (!spec) return;
+    if (spec.pool) this.ctx.setPool(spec.pool);
+    this.editor.load(spec);
+    this.settings.load(spec);
+    this.syncWhere();
+  }
+
+  /** 一句话说表单里的这个模型（留出期页顶上用）。 */
+  describe() {
+    try {
+      const spec = this.readSpec();
+      const pool = (this.ctx.stored().find((p) => p.id === spec.pool) || {}).name || spec.pool;
+      const name = String(((this.ctx.meta() || {}).models || {})[spec.model] || spec.model).replace(/（.*）$/, "");
+      return `${pool}：${name}，${(spec.features || []).length} 个特征，持有 ${spec.horizon ?? 5} 天`;
+    } catch (e) {
+      return `「模型」里还没填好：${e.message}`;
+    }
+  }
+
   async run() {
     fill(this.msg);
     let spec;
     try {
-      const pool = this.picker.value();
-      if (!pool) throw new Error("先选一个股票池（还没有的话去「数据仓」下载）");
-      spec = compact({ kind: "model", pool, ...this.editor.read(), ...this.settings.read() });
+      spec = this.readSpec();
     } catch (e) {
       fill(this.msg, errorView(e));
       return;
