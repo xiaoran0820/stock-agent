@@ -111,6 +111,14 @@ export function fmtVal(v, digits) {
   return v.toFixed(4);
 }
 
+// 手机上图例一行放不下时能横着滑（chart.css 窄屏那段）：哪一头还有没露出来的，标在 data-fade 上让那一头淡出，和
+// ui.edgeFade 同一个标法。图例跟着十字线一直重画，所以不挂 ResizeObserver：重画完量一次，滑的时候量一次。
+function markFade(el) {
+  const max = el.scrollWidth - el.clientWidth;
+  const v = [el.scrollLeft > 2 ? "l" : "", el.scrollLeft < max - 2 ? "r" : ""].filter(Boolean).join(" ");
+  if ((el.dataset.fade || "") !== v) el.dataset.fade = v;
+}
+
 function css(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -268,6 +276,8 @@ export class ChartCell {
       h("span", { class: "grow" }), this.zoom.el, this.menuBtn);
     this.chartEl = h("div", { class: "ct-chart", role: "img", "aria-label": "K 线图" });
     this.legends = h("div", { class: "ct-legends" });
+    this.legends.addEventListener("scroll", (e) => { if (e.target.classList?.contains("ct-legend")) markFade(e.target); },
+      { capture: true, passive: true });
     this.selBar = h("div", { class: "ct-selbar", hidden: true });
     this.msg = h("div", { class: "ct-msg", hidden: true });
     this.box = h("div", { class: "ct-chart-box" }, this.chartEl, this.legends, this.selBar, this.msg);
@@ -751,6 +761,7 @@ export class ChartCell {
       top += pane.getHeight() + 1;
     });
     fill(this.legends, ...rows);
+    rows.forEach(markFade);
   }
 
   legendItem(res, i) {

@@ -124,10 +124,12 @@ export default class ChartView {
     this.toolbar = h("div", { class: "ct-toolbar", role: "toolbar", "aria-label": "图表工具" }, this.search.el, this.toolsScroll);
 
     this.rail = h("div", { class: "ct-rail", role: "toolbar", "aria-label": "画线工具" });
+    this.railFade = edgeFade(this.rail);              // 窄屏上画线工具横着排、能滑：哪头还有就淡出哪头（同工具栏）
     this.grid = h("div", { class: "ct-grid" });
     this.side = h("aside", { class: "ct-side", hidden: true, "aria-label": "盘口梯" });
     this.work = h("div", { class: "ct-work" }, this.rail, this.grid, this.side);
     this.rangeRow = h("div", { class: "ct-ranges", role: "group", "aria-label": "时间范围" });
+    this.rangeFade = edgeFade(this.rangeRow);
     this.replayBar = h("div", { class: "ct-replay", hidden: true, role: "group", "aria-label": "回放" });
     this.foot = h("div", { class: "ct-foot" }, this.rangeRow, this.replayBar);
     this.frame = h("div", { class: "ct-frame" }, this.head.bar, this.toolbar, this.work, this.foot);
@@ -484,6 +486,7 @@ export default class ChartView {
       } }, icon("trash"));
     fill(this.rail, ...tools, h("span", { class: "ct-rail-sep", "aria-hidden": "true" }), this.magnetBtn, this.hideBtn,
       this.undoBtn, this.redoBtn, this.clearBtn);
+    this.railFade();
     this.paintUndo();
   }
 
@@ -613,6 +616,7 @@ export default class ChartView {
         if (cc?.chart) cc.chart.timeScale().scrollToRealTime();
       } }, "最新"));
     this.rangeRow.hidden = Boolean(c && c.bricks);
+    this.rangeFade();
   }
 
   async setRange(code) {

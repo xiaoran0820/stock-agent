@@ -32,15 +32,17 @@
 .ct-search { flex: 0 1 240px; min-width: 160px; }
 .ct-tools-scroll { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .ct-tools-scroll::-webkit-scrollbar { display: none; }
-.ct-tools-scroll[data-fade="r"] {
+/* 横着滑的条：哪一头还有没露出来的就淡出哪一头（ui.edgeFade 标 data-fade）。工具栏、窄屏的画线工具和时间范围、
+   手机上一行放不下的图例都用这一套 */
+.ct-tools-scroll[data-fade="r"], .ct-rail[data-fade="r"], .ct-ranges[data-fade="r"], .ct-legend[data-fade="r"] {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
           mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
 }
-.ct-tools-scroll[data-fade="l"] {
+.ct-tools-scroll[data-fade="l"], .ct-rail[data-fade="l"], .ct-ranges[data-fade="l"], .ct-legend[data-fade="l"] {
   -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
           mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent);
 }
-.ct-tools-scroll[data-fade="l r"] {
+.ct-tools-scroll[data-fade="l r"], .ct-rail[data-fade="l r"], .ct-ranges[data-fade="l r"], .ct-legend[data-fade="l r"] {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
           mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent);
 }
