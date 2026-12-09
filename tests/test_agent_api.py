@@ -86,6 +86,15 @@ def test_catalog_endpoint(client):
     assert out["mcp"]["url"] == "http://localhost:8000/mcp" and out["mcp"]["auth"] == "local"
     assert out["mcp"]["command"] == "claude mcp add --transport http kanpan http://localhost:8000/mcp"
     assert "tools" in client.get("/api/status").json()["features"]
+    # 给人看的来源和说明（页面照这里显示，不另写一份）
+    assert by_name["get_quotes"]["source_name"] == "共用工具" and by_name["analyze_price_action"]["source_name"] == "价格行为"
+    labels = out["labels"]
+    assert [e["id"] for e in labels["effects"]] == list(catalog.EFFECTS)
+    assert all(e["name"] and e["note"] for e in labels["effects"] + labels["access"] + labels["states"])
+    assert [a["id"] for a in labels["access"]] == ["open", "approval", "closed"]
+    assert [o["id"] for o in labels["origins"]] == ["assistant", "external"]
+    assert [x["id"] for x in labels["states"]] == ["ok", "error", "not_run"]
+    assert {"saves_result", "undoable", "installed", "assistant"} <= set(labels)
 
 
 def test_mcp_info_never_contains_the_password(tmp_path):
@@ -218,6 +227,84 @@ def test_store_deletes_messages_from_one_onward(tmp_path):
     assert store.delete_messages_from(a["id"], ids[2]) == 0
 
 
+def test_results_paging_and_summary(tmp_path):
+    """每条有结果（成功 / 出错 / 没执行），能按结果筛、按上一页最后一条往前翻；30 天的计数按工具、来源、结果分开数。"""
+    log = calls.CallLog(tmp_path / "c.db")
+    now = time.time()
+    plan = [("assistant", "get_quotes", True, ""), ("external", "get_quotes", True, ""),
+            ("assistant", "update_watchlist", False, "not_run"), ("external", "run_backtest", False, "error"),
+            ("external", "update_watchlist", False, ""), ("assistant", "get_quotes", True, "not_run")]
+    ids = [log.add(origin=o, tool=t, effects=["read"], ok=ok, summary=f"#{i}", state=st, at=now - 600 + i)
+           for i, (o, t, ok, st) in enumerate(plan)]
+    log.add(origin="assistant", tool="get_quotes", effects=["read"], ok=True, summary="old", at=now - 31 * 86400)
+
+    rows = log.list()
+    assert [r["summary"] for r in rows] == ["#5", "#4", "#3", "#2", "#1", "#0"]        # 最近的在前，过期的不给
+    # 成功的就是成功（给了 not_run 也不算）；不成功又没说没执行的算出错
+    assert [r["state"] for r in rows] == ["ok", "error", "error", "not_run", "ok", "ok"]
+    assert [r["summary"] for r in log.list(state="not_run")] == ["#2"]
+    assert [r["summary"] for r in log.list(state="error", origin="external")] == ["#4", "#3"]
+    first = log.list(limit=2)
+    assert [r["summary"] for r in first] == ["#5", "#4"]
+    assert [r["summary"] for r in log.list(limit=2, before=first[-1]["id"])] == ["#3", "#2"]
+    assert log.list(before=ids[0]) == []                                              # 最早的一条以前没有了
+    assert log.list(before="no-such-id") == []
+
+    sm = log.summary()
+    assert sm["total"] == 6 and sm["by_state"] == {"ok": 3, "error": 2, "not_run": 1}
+    assert sm["by_origin"] == {"assistant": 3, "external": 3}
+    assert [(t["tool"], t["calls"], t["error"], t["not_run"]) for t in sm["tools"]] == [
+        ("get_quotes", 3, 0, 0), ("update_watchlist", 2, 1, 1), ("run_backtest", 1, 1, 0)]
+    assert sm["last"] == rows[0]["at"] and sm["tools"][0]["last"] == rows[0]["at"]
+    log.close()
+
+
+def test_old_call_log_gets_the_result_column(tmp_path):
+    """12-09 以前建的库没有 state 这一列：打开时补上，旧记录按 ok 推成成功 / 出错，新记录照常写。"""
+    import sqlite3
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.executescript("""CREATE TABLE calls (id TEXT PRIMARY KEY, at REAL NOT NULL, origin TEXT NOT NULL,
+        client TEXT NOT NULL DEFAULT '', tool TEXT NOT NULL, effects TEXT NOT NULL, ok INTEGER NOT NULL,
+        summary TEXT NOT NULL DEFAULT '', args TEXT NOT NULL DEFAULT '', ms INTEGER NOT NULL DEFAULT 0);""")
+    now = time.time()
+    db.execute("INSERT INTO calls VALUES ('a', ?, 'assistant', '', 'get_quotes', '[\"read\"]', 1, 'fine', '', 3)", (now - 9,))
+    db.execute("INSERT INTO calls VALUES ('b', ?, 'external', 'x', 'run_backtest', '[\"read\"]', 0, 'bad', '', 5)", (now - 8,))
+    db.commit()
+    db.close()
+    log = calls.CallLog(path)
+    log.add(origin="external", tool="update_watchlist", effects=["write"], ok=False, summary="没批准", state="not_run")
+    assert [(r["tool"], r["state"]) for r in log.list()] == [
+        ("update_watchlist", "not_run"), ("run_backtest", "error"), ("get_quotes", "ok")]
+    assert [r["id"] for r in log.list(state="error")] == ["b"]
+    assert log.summary()["by_state"] == {"ok": 1, "error": 1, "not_run": 1}
+    log.close()
+    log = calls.CallLog(path)                                       # 再开一次不会再补（也不报错）
+    assert len(log.list()) == 3
+    log.close()
+
+
+def test_what_counts_as_not_run(client):
+    """没执行：调用方说了 not_run，或者助手模块没批准时给的结果（带 approval）；别的不成功都算出错。"""
+    calls.record(origin="assistant", tool="update_watchlist", effects=["write"], args={"add": ["600519"]},
+                 result=tools.ToolResult({"error": "用户拒绝了这一步，没有执行。", "approval": "denied"}, is_error=True), ms=0)
+    calls.record(origin="assistant", tool="update_watchlist", effects=["write"], args={},
+                 result=tools.ToolResult({"error": "计划模式下不执行"}, is_error=True), ms=0, not_run=True)
+    calls.record(origin="assistant", tool="get_quotes", effects=["read"], args={},
+                 result=tools.ToolResult({"error": "取不到行情"}, is_error=True), ms=12)
+    rows = client.get("/api/calls").json()
+    assert [r["state"] for r in rows["calls"]] == ["error", "not_run", "not_run"] and rows["more"] is False
+    assert rows["calls"][2]["summary"] == "用户拒绝了这一步，没有执行。"
+    page = client.get("/api/calls", params={"limit": 1, "state": "not_run"}).json()
+    assert len(page["calls"]) == 1 and page["more"] is True
+    rest = client.get("/api/calls", params={"limit": 5, "state": "not_run", "before": page["calls"][0]["id"]}).json()
+    assert len(rest["calls"]) == 1 and rest["more"] is False
+    assert client.get("/api/calls", params={"state": "bogus"}).json()["calls"] == rows["calls"]     # 认不出的不筛
+    sm = client.get("/api/calls/summary").json()
+    assert sm["total"] == 3 and sm["by_state"] == {"ok": 0, "error": 1, "not_run": 2} and sm["retention_days"] == 30
+    assert sm["tools"][0] == {"tool": "update_watchlist", "calls": 2, "error": 0, "not_run": 2, "last": sm["tools"][0]["last"]}
+
+
 def test_records_are_kept_30_days(tmp_path):
     log = calls.CallLog(tmp_path / "c.db")
     now = time.time()
@@ -326,6 +413,7 @@ def test_changes_need_approval(client, monkeypatch):
 
     rows = client.get("/api/calls", params={"tool": "update_watchlist"}).json()["calls"]
     assert [r["ok"] for r in rows] == [True, False, False, False, False]
+    assert [r["state"] for r in rows] == ["ok", "not_run", "not_run", "not_run", "not_run"]     # 没批准的记成没执行
     assert all(r["origin"] == "external" and r["effects"] == ["write"] for r in rows)
 
 
@@ -488,6 +576,7 @@ def test_words():
     class Req:
         base_url = "http://localhost:8000/"
     _no_recommending(json.dumps(mcp_info(Req(), _settings_stub()), ensure_ascii=False))
+    _no_recommending(json.dumps(catalog.labels(), ensure_ascii=False))
 
 
 def _settings_stub():

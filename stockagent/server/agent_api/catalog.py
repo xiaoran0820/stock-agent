@@ -35,6 +35,23 @@ MAX_CHARS = 20_000          # 给 AI 的每个回答最多这么多字符（紧�
 EFFECTS = ("read", "write", "delete", "code", "external", "funds")
 EFFECT_NAMES = {"read": "只读", "write": "改数据", "delete": "删数据", "code": "跑代码", "external": "往外发送",
                 "funds": "动用资金"}
+# 给人看的说明（「工具和调用记录」页、设置页取 GET /api/tools 的 labels，页面上不另写一份）
+EFFECT_NOTES = {
+    "read": "查行情、算指标、跑回测这类，不改你的数据。回测、选股会顺手存一份结果（回测卡片、选股记录），外部 AI 调的时候不存",
+    "write": "改你的东西，比如把股票加进或移出自选、建一条警报",
+    "delete": "删了就回不来的。模块报了认不出的标签，也按这个算",
+    "code": "运行你或模型写的 Python（运行环境、笔记本、Python 写的指标）",
+    "external": "往这台电脑以外发东西，比如发通知到手机",
+    "funds": "只留着定义，没有工具用它：这个软件不下单",
+}
+ACCESS = ("open", "approval", "closed")
+ACCESS_NAMES = {"open": "外部 AI 直接能调", "approval": "调用前要批准", "closed": "不对外"}
+ACCESS_NOTES = {
+    "open": "只读的自带工具：外部 AI 经 MCP 直接能调，不存结果、不改数据",
+    "approval": "会改东西的，或者你从文件装的模块的：外部 AI 调用前要你在看盘助手里批准，没批准不执行",
+    "closed": "动用资金的：不对外列出，也不执行",
+}
+SOURCE_SHARED = "共用工具"
 
 LEGACY_EFFECTS: dict[str, list[str]] = {
     "search_stock": ["read"], "get_quotes": ["read"], "get_market_overview": ["read"],
@@ -78,6 +95,7 @@ class Entry:
     undo: Callable[[dict, Any], Any] | None = None      # 模块工具自己带的撤销 / 重做钩子（助手的"撤销这一轮"用）
     redo: Callable[[dict, Any], Any] | None = None
     builtin: bool = True                    # 共用工具、自带模块的；用户从文件装的模块是 False（标签核对不了）
+    source_name: str = ""                   # 给人看的来源：共用工具 / 模块的名字（价格行为、行情……）
 
     @property
     def read_only(self) -> bool:
@@ -98,7 +116,23 @@ class Entry:
     def public(self) -> dict:
         return {"name": self.name, "title": self.title, "description": self.description, "effects": list(self.effects),
                 "input_schema": self.input_schema, "source": self.source, "saves_result": self.saves_result,
-                "undoable": self.undo is not None, "mcp": self.mcp_access, "builtin": self.builtin}
+                "undoable": self.undo is not None, "mcp": self.mcp_access, "builtin": self.builtin,
+                "source_name": self.source_name or self.source}
+
+
+def labels() -> dict:
+    """标签、来源、结果的名字和说明（GET /api/tools 的 labels）：页面照这里显示，不另写一份。"""
+    from . import calls                                 # calls 不依赖这里，放在函数里免得以后成环
+    return {
+        "effects": [{"id": e, "name": EFFECT_NAMES[e], "note": EFFECT_NOTES[e]} for e in EFFECTS],
+        "access": [{"id": a, "name": ACCESS_NAMES[a], "note": ACCESS_NOTES[a]} for a in ACCESS],
+        "origins": [{"id": o, "name": calls.ORIGIN_NAMES[o]} for o in calls.ORIGINS],
+        "states": [{"id": s, "name": calls.STATE_NAMES[s], "note": calls.STATE_NOTES[s]} for s in calls.STATES],
+        "saves_result": "会顺手存一份结果（回测卡片、选股记录）；外部 AI 调用时不存",
+        "undoable": "助手的「撤销这一轮」能把它做的改动撤回",
+        "installed": "你从文件装的模块：标签是它自己报的，核对不了。外部 AI 调用前一律要你批准，不问你的那条路也不给它",
+        "assistant": "助手调这些工具之前要不要先问你，看助手设置里的权限档",
+    }
 
 
 def _legacy_run(name: str) -> Callable[[dict, legacy.ToolContext], legacy.ToolResult]:
@@ -125,7 +159,7 @@ def entries(registry: Any = None) -> list[Entry]:
     out: dict[str, Entry] = {}
     for t in legacy.TOOLS:
         out[t.name] = Entry(t.name, t.title, t.description, t.input_schema, list(LEGACY_EFFECTS.get(t.name, ["write"])),
-                            "shared", t.name in SAVES_RESULT, _legacy_run(t.name))
+                            "shared", t.name in SAVES_RESULT, _legacy_run(t.name), source_name=SOURCE_SHARED)
     for state in getattr(registry, "states", None) or []:
         if not getattr(state, "ok", False):
             continue
@@ -139,7 +173,8 @@ def entries(registry: Any = None) -> list[Entry]:
                               clean_effects(spec.get("effects")), f"module:{state.id}",
                               bool(spec.get("saves_result")), _module_run(spec),
                               undo if callable(undo) else None, redo if callable(redo) else None,
-                              builtin=getattr(state, "builtin", True) is not False)
+                              builtin=getattr(state, "builtin", True) is not False,
+                              source_name=str(getattr(state, "name", "") or state.id))
     return list(out.values())
 
 

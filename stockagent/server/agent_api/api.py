@@ -2,7 +2,9 @@
 
 - `GET /api/tools`：一份工具目录（助手和外部 AI 用的是同一份），每个工具带副作用标签、外部 AI 能不能直接调；
   另给 MCP 的地址和接入命令（设置页显示）。
-- `GET /api/calls?limit=&origin=&tool=`：助手和外部 AI 的调用记录（留 30 天，存在 `data/agent_api.db`）。
+- `GET /api/calls?limit=&origin=&tool=&state=&before=`：助手和外部 AI 的调用记录（留 30 天，存在 `data/agent_api.db`）；
+  `more` 说还有没有更早的，下一页把这一页最后一条的 id 放进 `before`。
+- `GET /api/calls/summary`：这 30 天里的计数（一共、各种结果、助手和外部 AI、每个工具）。
 - `POST /mcp`：给外部 AI 的 MCP 接口（见 `mcp.py`）。
 - `tools.set_extra_tools`：电脑版的助手（`tools.assistant_tools()` / `tools.execute()`）调得到各模块的工具；
   `tools.set_call_observer`：助手每调一次工具记一条。
@@ -59,12 +61,18 @@ def register(deps) -> dict:
     @app.get("/api/tools")
     def tool_catalog(request: Request):
         return {"limit_chars": catalog.MAX_CHARS, "tools": [e.public() for e in catalog.entries(deps.registry)],
-                "mcp": mcp_info(request, deps.settings)}
+                "labels": catalog.labels(), "mcp": mcp_info(request, deps.settings)}
 
     @app.get("/api/calls")
     def call_records(limit: int = Query(100, ge=1, le=500), origin: str | None = Query(None, max_length=20),
-                     tool: str | None = Query(None, max_length=80)):
-        return {"calls": log.list(limit, origin or None, tool or None), "retention_days": calls.RETENTION_DAYS}
+                     tool: str | None = Query(None, max_length=80), state: str | None = Query(None, max_length=20),
+                     before: str | None = Query(None, max_length=40)):
+        rows = log.list(limit + 1, origin or None, tool or None, state if state in calls.STATES else None, before or None)
+        return {"calls": rows[:limit], "more": len(rows) > limit, "retention_days": calls.RETENTION_DAYS}
+
+    @app.get("/api/calls/summary")
+    def call_summary():
+        return {**log.summary(), "retention_days": calls.RETENTION_DAYS}
 
     mcp.mount(app, deps)
 

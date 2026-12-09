@@ -263,7 +263,7 @@ class McpEndpoint:
                         f"这次没有批准（{reason}）。")
                 result = legacy.ToolResult({"error": text}, is_error=True)
                 calls.record(origin="external", tool=name, effects=entry.effects, args=args, result=result,
-                             ms=(time.perf_counter() - t0) * 1000, client=client, error=text)
+                             ms=(time.perf_counter() - t0) * 1000, client=client, error=text, not_run=True)
                 return _rpc_result(mid, {"content": [{"type": "text", "text": catalog.compact(result.data)}],
                                          "isError": True})
             ctx = legacy.ToolContext(self.deps.store)          # 批准了：和助手一样用真的库
