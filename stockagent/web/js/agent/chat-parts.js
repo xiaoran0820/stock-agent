@@ -46,8 +46,16 @@ const DECIDED = {
   interrupted: "这一轮停止了，没有执行",
 };
 
+/**
+ * 用键盘在卡片上点了按钮：按钮随即被换掉，焦点会掉回 body，下一次 Tab 得从页面最上面走起。交给对话的输入框。
+ * 只在 :focus-visible（键盘过来的）时这样做：鼠标、触屏点的不动，免得手机上弹出键盘。
+ */
+function byKeys(btn) {
+  return btn.matches(":focus-visible");
+}
+
 /** 批准卡片（kind "approval"）：要先问的那一步停在这里，点了才接着走。代码全文照样给人看，写明没有沙箱。 */
-export function approvalCard(msg) {
+export function approvalCard(msg, chat) {
   const c = msg.content || {};
   const waiting = c.state === "waiting";
   const head = h("div", { class: "ap-head" }, icon(waiting ? "alert" : c.state === "allowed" ? "check" : "close"),
@@ -67,15 +75,18 @@ export function approvalCard(msg) {
   }
   const buttons = [];
   const decide = async (decision, btn) => {
+    const keys = byKeys(btn);
     buttons.forEach((b) => { b.disabled = true; });
     btn.dataset.busy = "true";
     try {
       await agentApi.decide(c.approval_id, decision);
       // 结果随这一轮的事件推回来（卡片换成批准后的样子）；推回来之前先写一句
       fill(foot, h("p", { class: "ap-done" }, decision === "deny" ? "拒绝了，没有执行" : "批准了，正在执行"));
+      if (keys && chat) chat.input.focus({ preventScroll: true });
     } catch (e) {
       buttons.forEach((b) => { b.disabled = false; });
       delete btn.dataset.busy;
+      if (keys) btn.focus();
       toast(e.message);
     }
   };
@@ -104,16 +115,19 @@ export function planCard(msg, chat) {
     fill(el, h("p", { class: "plan-done" }, icon("flag"), PLAN_DONE[c.state] || c.state));
     return el;
   }
-  const answer = async (accept, instruction, buttons) => {
+  const answer = async (accept, instruction, buttons, from) => {
     if (chat.running) { toast("等这一轮做完再决定"); return; }
+    const keys = byKeys(from);
     buttons.forEach((b) => { b.disabled = true; });
     try {
       const res = await agentApi.plan(chat.convId, accept, instruction);
       chat.upsert({ ...msg, content: { ...c, state: res.state } });
+      if (keys) chat.input.focus({ preventScroll: true });
       if (res.state === "accepted") chat.kit.setSettings({ plan_mode: false });
       if (res.sent) chat.afterSend(res.sent);
     } catch (e) {
       buttons.forEach((b) => { b.disabled = false; });
+      if (keys) from.focus();
       toast(e.message);
     }
   };
@@ -121,8 +135,8 @@ export function planCard(msg, chat) {
   const change = h("button", { class: "btn btn-small", type: "button" }, "提修改意见");
   const later = h("button", { class: "btn btn-quiet btn-small", type: "button" }, "先不做");
   const all = [go, change, later];
-  go.addEventListener("click", () => answer(true, "", all));
-  later.addEventListener("click", () => answer(false, "", all));
+  go.addEventListener("click", () => answer(true, "", all, go));
+  later.addEventListener("click", () => answer(false, "", all, later));
   const box = h("textarea", { class: "textarea", rows: "2", maxlength: "8000", "aria-label": "修改意见",
     placeholder: "哪里要改？比如：先别动自选股，只列出来" });
   const send = h("button", { class: "btn btn-primary btn-small", type: "button" }, "发出修改意见");
@@ -134,7 +148,7 @@ export function planCard(msg, chat) {
   send.addEventListener("click", () => {
     const text = box.value.trim();
     if (!text) { box.focus(); return; }
-    answer(false, text, [send, cancel]);
+    answer(false, text, [send, cancel], send);
   });
   fill(el, h("p", { class: "plan-head" }, icon("flag"), "计划写好了，照着做吗？"),
     h("p", { class: "plan-hint" }, "照着做会关掉计划模式；动手时仍按这段对话的权限档，该问的照样问。"),
@@ -709,17 +723,20 @@ export class ExternalAsks {
     const risks = (a.risks || []).map((r) => (this.risks && this.risks[r]) || r).join("、");
     const args = JSON.stringify(a.args || {});
     const buttons = [];
-    const decide = async (decision) => {
+    const decide = async (decision, btn) => {
+      const keys = byKeys(btn);
       buttons.forEach((b) => { b.disabled = true; });
       try {
         await agentApi.decide(a.id, decision);
         toast(decision === "deny" ? "拒绝了，外部 AI 那边会收到「没有批准」" : "批准了这一次");
       } catch (e) { toast(e.message); }
       this.key = "";
-      this.poll();
+      await this.poll();
+      // 用键盘点的：还有下一个就停在它的第一个按钮上，没有了就回输入框
+      if (keys) (this.el.hidden ? this.chat.input : this.el.querySelector(".ap-actions button:not(:disabled)") || this.chat.input).focus({ preventScroll: true });
     };
     const add = (label, decision, cls) => {
-      const b = h("button", { class: `btn btn-small ${cls}`, type: "button", onClick: () => decide(decision) }, label);
+      const b = h("button", { class: `btn btn-small ${cls}`, type: "button", onClick: () => decide(decision, b) }, label);
       buttons.push(b);
       return b;
     };

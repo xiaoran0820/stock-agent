@@ -273,7 +273,7 @@ export class ChatView {
       if (this.kit && msg.kind === "text") node.append(turnBar(msg, this, question));
       return node;
     }
-    if (msg.kind === "approval") return approvalCard(msg);
+    if (msg.kind === "approval") return approvalCard(msg, this);
     if (msg.kind === "plan") return planCard(msg, this);
     if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
     if (msg.kind === "tool") {
