@@ -49,6 +49,7 @@ export class ChatView {
     this.convId = null;
     this.items = new Map();          // 消息 id -> 节点
     this.msgs = new Map();           // 消息 id -> 消息（重画每一轮下面那一条时用）
+    this.asked = new Map();          // 工具调用的编号 -> 那一步批准卡片的状态（有卡片的那一步，没批准时不画工具行）
     this.running = false;
     this.partialText = "";
     this.partialEl = null;
@@ -163,6 +164,7 @@ export class ChatView {
     this.convId = id;
     this.items.clear();
     this.msgs.clear();
+    this.asked.clear();
     this.lastAsk = null;
     if (this.kit) { this.kit.reset(); this.kit.load(id); }
     fill(this.inner, loading("读取对话"));
@@ -235,9 +237,22 @@ export class ChatView {
     else this.inner.append(node);
     this.items.set(msg.id, node);
     this.msgs.set(msg.id, msg);
+    if (msg.kind === "approval" && msg.content && msg.content.tool_id) this.syncAsked(msg.content);
     if (msg.kind === "text" && msg.role === "assistant") this.clearPartial();
     this.syncWaiting();
     this.toBottom();
+  }
+
+  /**
+   * 有批准卡片的那一步，同一件事不说两遍：等批准、拒绝、过期、停止时不画上面那行工具（卡片上已经写了；等批准时那行会转圈，
+   * 可其实什么都没在跑；拒绝时那行是写给模型的第三人称，还是琥珀色的"留意"）。批准以后照旧画，工具的结果在那一行下面。
+   */
+  syncAsked(card) {
+    if (this.asked.get(card.tool_id) === card.state) return;
+    this.asked.set(card.tool_id, card.state);
+    for (const m of this.msgs.values()) {
+      if (m.kind === "tool" && m.content && m.content.tool_id === card.tool_id) { this.upsert(m, false); break; }
+    }
   }
 
   /** 有的模型开口前要想上十几秒：这段时间给个提示，免得看起来像卡住了。 */
@@ -277,6 +292,10 @@ export class ChatView {
     if (msg.kind === "plan") return planCard(msg, this);
     if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
     if (msg.kind === "tool") {
+      const asked = this.asked.get(c.tool_id);
+      if (asked && asked !== "allowed") {                 // 见 syncAsked：留着节点（等批准时仍算"在跑"），批准了再露出来
+        return h("article", { class: "msg msg-tool", hidden: true, dataset: { status: c.status } });
+      }
       const mark = c.status === "running" ? h("span", { class: "spinner" }) : icon(c.status === "error" ? "alert" : "check");
       const line = h("div", { class: "tool-line" }, mark,
         h("span", {}, c.title || c.name, c.status === "error" && c.error ? `：${c.error}` : ""));
@@ -464,6 +483,7 @@ export class ChatView {
         this.convId = conv.id;
         this.items.clear();
         this.msgs.clear();
+        this.asked.clear();
         fill(this.inner, );
         if (this.kit) await this.kit.flushPending(conv.id);
       }
@@ -505,6 +525,7 @@ export class ChatView {
     this.convId = null;
     this.items.clear();
     this.msgs.clear();
+    this.asked.clear();
     if (this.kit) this.kit.reset();
     this.title.textContent = "新对话";
     this.renderEmpty();

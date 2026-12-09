@@ -58,7 +58,8 @@ function byKeys(btn) {
 export function approvalCard(msg, chat) {
   const c = msg.content || {};
   const waiting = c.state === "waiting";
-  const head = h("div", { class: "ap-head" }, icon(waiting ? "alert" : c.state === "allowed" ? "check" : "close"),
+  // 等批准时用盾牌：是权限档在问你，和输入框下面的权限档按钮同一个图标；警告三角说重了，这一步做什么风险那行写着
+  const head = h("div", { class: "ap-head" }, waiting ? glyph("shield") : icon(c.state === "allowed" ? "check" : "close"),
     h("span", { class: "ap-title" }, waiting ? "要你批准：" : "", c.title || c.tool));
   const risk = h("p", { class: "ap-risk" }, `这一步会：${c.risk_text || "改动本机数据"}`);
   const body = c.code

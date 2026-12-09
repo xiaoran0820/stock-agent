@@ -4,8 +4,9 @@
 
    几个数的来处（都从 app.css 开头的设计语言推出来）
    · 卡片：底色 --card、1px --line-2、圆角 10（--r，"面板和卡片"那一档），和对话里的结果卡片一样
-   · 要你处理的（等批准的卡片、等你决定的计划、外部 AI 的请求）：边换成 --ember-line，左边一条 2px 的橙线
-     —— 橙只用在"要处理的事"上（设计语言的规矩），和表格里选中行的画法一样；处理完了换回中性色
+   · 要你处理的（等批准的卡片、等你决定的计划、外部 AI 的请求）：边换成 --ember-line，和 app.css 的 .error-box 一样只换边；
+     橙只用在"要处理的事"上（设计语言的规矩），处理完了换回中性色。左边 2px 的橙线是"当前选中"的记号，只用在直角的行上
+     （菜单项、表格行），放在圆角卡片上会顺着圆角弯成月牙（界面会话 12-09 逐像素看过，terminal-ui-notes 3.14），所以不用
    · 代码和参数：等宽字 12（--fs-sm）、行高 1.6（--lead-code），底 --b-25、圆角 6（--r-sm）= 对话里的代码块；
      参数最多显示 160 高（约 6 行）、代码 320 高（约 14 行）再滚动：卡片不把对话撑得太长，代码全文都在，滚得到
    · 小签（附件、引用）：照「当前页面」的小签（.ctx-chip）—— 24 高的胶囊、11 号字、图标 12；名字最长 180 再省略
@@ -19,14 +20,12 @@
   display: grid; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-3);
   background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r);
 }
-.msg-approval[data-state="waiting"], .msg-plan[data-state="waiting"] {
-  border-color: var(--ember-line); box-shadow: inset 2px 0 0 var(--ember);
-}
+.msg-approval[data-state="waiting"], .msg-plan[data-state="waiting"] { border-color: var(--ember-line); }
 .ap-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs); font-weight: 600; line-height: 20px; }
 .ap-head svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; color: var(--text-3); }
 .msg-approval[data-state="waiting"] .ap-head svg { color: var(--ember-text); }
 .ap-title { min-width: 0; overflow-wrap: anywhere; }
-.ap-risk { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.ap-risk { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .ap-args, .ap-code {
   margin: 0; padding: var(--sp-2) var(--sp-2h); max-height: 160px; overflow: auto;
   font: var(--fs-sm) / var(--lead-code) var(--font-mono); color: var(--text);
@@ -35,7 +34,7 @@
 }
 .ap-code { max-height: 320px; white-space: pre; overflow-wrap: normal; }
 .ap-code code { font: inherit; }
-.ap-note { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--watch-text); }
+.ap-note { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--watch-text); text-wrap: pretty; }
 .ap-foot { display: grid; gap: var(--sp-1h); }
 .ap-actions, .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h); }
 .ap-time { font-size: var(--fs-xs); color: var(--text-3); }
@@ -48,7 +47,7 @@
 .plan-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs); font-weight: 600; line-height: 20px; }
 .plan-head svg, .plan-done svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; }
 .plan-head svg { color: var(--ember-text); }
-.plan-hint { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.plan-hint { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .plan-revise { display: grid; gap: var(--sp-2); }
 .plan-revise .textarea, .msg-edit .textarea { height: auto; min-height: 60px; padding: var(--sp-1h) var(--sp-2); line-height: var(--lead-note); resize: vertical; }
 .msg-plan:not([data-state="waiting"]) { padding: var(--sp-2) var(--sp-3); }
