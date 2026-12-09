@@ -178,6 +178,16 @@
 /* 全球：几组报价表，宽了并排。登记的数据源那几组插在对应的组后面；贵金属名字下一行小字是买卖价（和「名称 + 代码」同一个样子） */
 .m2-global { display: grid; gap: var(--sp-4); }
 .m2-groups { display: grid; gap: var(--sp-4); grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
+/* 两栏时每栏可能只有 400px 左右（Mac 版默认窗口 1280 宽、开着助手时就是这样）：放不下时名称折行，别把最右边的时间挤到
+   表格外面；放得下就不折（去掉 .m2-name b 通用的 12em 上限）。名称至少留 6 个字宽，两行尽量一样长；买卖价那一行不折。
+   窄屏一栏（手机、Mac 版窗口拉到最窄 420）：有涨跌幅的组藏掉涨跌那一列（.m2-chg，涨跌幅留着），名称最少 5 个字宽 */
+.m2-groups table.data td.m2-name { white-space: normal; }
+.m2-groups td.m2-name b { display: block; min-width: 6em; max-width: none; text-wrap: balance; }
+.m2-groups td.m2-name span { white-space: nowrap; }
+@container stage (max-width: 599px) {
+  .m2-groups td.m2-name b { min-width: 5em; }
+  .m2-groups .m2-chg { display: none; }
+}
 .m2-issues:empty, .m2-cg:empty { display: none; }
 .m2-stack { display: grid; justify-items: start; padding: 3px 0; }
 

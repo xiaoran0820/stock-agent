@@ -670,7 +670,10 @@ export class OverviewPart {
     const p = panel(grp.name);
     p.el.dataset.group = grp.name;
     if (grp.provider) fill(p.aside, h("a", { class: "m2-link", href: sourceHref(grp.provider) }, `数据源：${grp.source_name}`));
-    const when = (it) => (it.symbol && it.symbol.endsWith(".US") ? fmtQuoteTime(it.time, "US") : shortTime(it.time));
+    const isUS = (it) => !!(it.symbol && it.symbol.endsWith(".US"));
+    const live = grp.items.filter((it) => !it.error);
+    const allUS = live.length > 0 && live.every(isUS);       // 一组全是美股时"美东"在表头写一次，不在每一行重复
+    const when = (it) => (isUS(it) ? fmtQuoteTime(it.time, allUS ? "" : "US") : shortTime(it.time));
     const dp = (it) => (isNum(it.dp) ? it.dp : it.price < 10 ? 4 : 2);
     const name = (it) => {
       if (it.symbol) return nameCell(it.symbol, it.name);
@@ -678,15 +681,24 @@ export class OverviewPart {
       return h("td", { class: "text m2-name" }, h("div", { class: "m2-stack" }, h("b", {}, it.name),
         h("span", {}, `买 ${fmtPrice(it.bid, dp(it))} · 卖 ${fmtPrice(it.ask, dp(it))}`)));
     };
+    // 收益率那几组只有基点、没有涨跌幅：一整列都是 "--" 时不放这一列（两栏排的时候每栏只有 400px 左右，省下来给时间）。
+    // 有涨跌幅的组，涨跌那一列带 m2-chg：窄屏一栏时藏掉，只留涨跌幅（market2.css）
+    const withPct = live.some((it) => isNum(it.change_pct));
+    const chg = withPct ? " m2-chg" : "";
     const change = (it) => (it.unit === "%"                 // 收益率的涨跌用基点（1 个基点 = 0.01 个百分点）
-      ? h("td", { class: `num ${dirClass(it.bp)}` }, isNum(it.bp) ? `${fmtSigned(it.bp, 1)} 基点` : "--")
-      : h("td", { class: `num ${dirClass(it.change)}` }, isNum(it.change) ? fmtSigned(it.change, dp(it)) : "--"));
+      ? h("td", { class: `num${chg} ${dirClass(it.bp)}` }, isNum(it.bp) ? `${fmtSigned(it.bp, 1)} 基点` : "--")
+      : h("td", { class: `num${chg} ${dirClass(it.change)}` }, isNum(it.change) ? fmtSigned(it.change, dp(it)) : "--"));
+    const heads = [["名称"], ["最新"], ["涨跌", chg.trim()], ...(withPct ? [["涨跌幅"]] : []), [allUS ? "时间（美东）" : "时间"]];
     fill(p.body, h("div", { class: "table-wrap" }, h("table", { class: "data" },
-      h("thead", {}, h("tr", {}, ...["名称", "最新", "涨跌", "涨跌幅", "时间"].map((x) => h("th", {}, x)))),
+      h("thead", {}, h("tr", {}, ...heads.map(([x, cls]) => h("th", cls ? { class: cls } : {}, x)))),
       h("tbody", {}, ...grp.items.map((it) => it.error
-        ? h("tr", {}, h("td", { class: "text" }, it.name), h("td", { class: "text muted", colspan: "4" }, it.error))
+        // 出错的那行说明跨到最后；有涨跌幅的组把藏得掉的那一格单独放在行尾，窄屏藏掉以后格数还和表头一样
+        ? h("tr", {}, h("td", { class: "text" }, it.name),
+          h("td", { class: "text muted", colspan: String(heads.length - (withPct ? 2 : 1)) }, it.error),
+          ...(withPct ? [h("td", { class: "m2-chg" })] : []))
         : h("tr", {}, name(it), h("td", { class: "num" }, `${fmtPrice(it.price, dp(it))}${it.unit || ""}`), change(it),
-          pctCell(it.change_pct), h("td", { class: "num muted" }, it.source === "binance" ? "24 小时" : when(it))))))));
+          ...(withPct ? [pctCell(it.change_pct)] : []),
+          h("td", { class: "num muted" }, it.source === "binance" ? "24 小时" : when(it))))))));
     return p.el;
   }
 
