@@ -25,6 +25,12 @@
 .pa-run .spinner { width: 12px; height: 12px; border-top-color: var(--ember-text); }
 .pa-bar-hint { margin-top: var(--sp-2); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-bar-hint b { color: var(--text); font-weight: 600; }
+/* 分钟周期的说明（view.js 的 renderTfHint）：窄屏先露两行，点「展开」看全文 */
+.pa-tf-more { display: none; }
+@container stage (max-width: 560px) {
+  .pa-tf-hint:not(.is-open) .pa-tf-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .pa-tf-hint:not(.is-open) .pa-tf-more { display: inline-flex; margin-top: 2px; padding-left: 0; font-size: var(--fs-xs); }
+}
 @container stage (max-width: 599px) {
   .pa-pick { flex: 1 1 100%; max-width: none; }
   .pa-bar-row { gap: var(--sp-2h) var(--sp-3); }
@@ -270,6 +276,9 @@ table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { w
 @media (hover: hover) { .pa-run-main:hover { background: var(--hover); } }
 .pa-run-main > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pa-run-date { grid-area: date; font-size: var(--fs-xs); color: var(--text-2); }
+.pa-run-date small { display: block; font-size: inherit; }
+/* 两行（日期 + 时分）时行高收紧一点，整行不比只有日期的行高（两行 11px × 1.2 ≈ 26，加上下内边距不超过行的最小高度 40） */
+.pa-run-date:has(small) { line-height: 1.2; }
 .pa-run-name { grid-area: name; }
 .pa-run-name b { font-weight: 600; }
 .pa-run-name .code { margin-left: var(--sp-1h); font: var(--fs-xs) var(--font-num); color: var(--text-2); }
@@ -286,6 +295,7 @@ table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { w
 @container stage (max-width: 759px) {
   .pa-run-main { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "name name action" "date cond out"; }
   .pa-run-cyc, .pa-run-when { display: none; }
+  .pa-run-date small { display: inline; margin-left: 0.6ch; }
   .pa-run-action, .pa-run-out { justify-self: end; }
 }
 

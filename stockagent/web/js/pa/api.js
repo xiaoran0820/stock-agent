@@ -20,4 +20,6 @@ export const pa = {
   remove: (rid) => request("DELETE", `/api/pa/runs/${id(rid)}`),
   experience: () => request("GET", "/api/pa/experience"),
   predictionStats: (symbol, timeframe) => request("GET", "/api/pa/predictions/stats?" + qs({ symbol, timeframe })),
+  /** 分钟 K（行情模块的接口，分析分钟周期时后端用的是同一份 ds.get_minute_bars）：只要走完、定下来的。 */
+  minuteBars: (symbol, period) => request("GET", "/api/market/minute-bars?" + qs({ symbol, period, final_only: "true" })),
 };

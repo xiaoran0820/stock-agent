@@ -91,13 +91,25 @@ export const MA_SPEC = [
   { n: 60, key: "ma60", label: "MA60", color: (t) => t.n2, dash: true },
 ];
 
+/** 分钟 K 的时刻（"YYYY-MM-DD HH:MM"，当地时间）⇄ 图表库的时间。图表库不认时区、一律按 UTC 显示，所以把当地的年月日时分
+ *  当成 UTC 算成秒（"假的 UTC"），横轴和十字线上显示的就是当地的时刻。 */
+export function localStamp(label) {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(String(label));
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) / 1000 : NaN;
+}
+export function stampLabel(sec) {
+  return new Date(sec * 1000).toISOString().slice(0, 16).replace("T", " ");
+}
+
 /** K 线图。bars: [[date, open, high, low, close, volume], ...]；onReadout(info) 在十字线移动时回调。
  *  include：() => [价格]，纵轴自动缩放时把这些价格也放进来（价格行为页的入场、止损、止盈线离现价远时也看得到）。
+ *  intraday：分钟 K，bars 的第一项是 localStamp 算出来的秒；横轴显示时分，十字线和读数里的时刻写成 "YYYY-MM-DD HH:MM"。
  *  返回 { destroy, chart, zoom, candles, digits }：candles 是 K 线那个系列，画价位线（levelLines）用。 */
-export function klineChart(container, { bars, visible = 100, onReadout, volume = true, include = null }) {
+export function klineChart(container, { bars, visible = 100, onReadout, volume = true, include = null, intraday = false }) {
   const lc = L();
   const t = tokens(container);
   const chart = lc.createChart(container, baseOptions(t));
+  if (intraday) chart.applyOptions({ timeScale: { timeVisible: true, secondsVisible: false }, localization: { timeFormatter: stampLabel } });
   const closes = bars.map((b) => b[4]);
   const digits = closes.length && closes[closes.length - 1] < 20 ? 3 : 2;   // 低价股、ETF 需要 3 位小数
   const priceFormat = { type: "price", precision: digits, minMove: 1 / 10 ** digits };
@@ -145,7 +157,7 @@ export function klineChart(container, { bars, visible = 100, onReadout, volume =
     const b = bars[i];
     const prev = i > 0 ? bars[i - 1][4] : null;
     return {
-      date: b[0], open: b[1], high: b[2], low: b[3], close: b[4], volume: b[5], digits,
+      date: intraday ? stampLabel(b[0]) : b[0], open: b[1], high: b[2], low: b[3], close: b[4], volume: b[5], digits,
       changePct: prev ? (b[4] / prev - 1) * 100 : null,
       ma: Object.fromEntries(mas.map((m) => [m.key, m.values[i]])),
     };

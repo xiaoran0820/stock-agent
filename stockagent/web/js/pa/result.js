@@ -21,7 +21,11 @@ const lab = (meta, group, code) => (meta.labels[group] && meta.labels[group][cod
 const signed = (v, digits = 2) => (isNum(v) ? `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}` : "--");
 const rate = (v) => (isNum(v) ? `${Math.round(v * 100)}%` : "--");
 const pctCls = (v) => `num ${dirClass(v)}`;
-export const tfName = (meta, id) => (meta.timeframes.find((t) => t.id === id) || {}).label || id;
+/** 全部周期：分钟的（meta.intraday_timeframes，5m~60m）在前，日线、周线、月线在后（和看盘软件的周期列表一样从短到长）。 */
+export const allTimeframes = (meta) => [...(meta.intraday_timeframes || []), ...(meta.timeframes || [])];
+export const tfName = (meta, id) => (allTimeframes(meta).find((t) => t.id === id) || {}).label || id;
+/** 分钟周期几分钟一根（5m → 5）；日线、周线、月线是 0。 */
+export const minutesOf = (meta, id) => ((meta.intraday_timeframes || []).some((t) => t.id === id) && /^\d+m$/.test(id) ? parseInt(id, 10) : 0);
 /** 这次用的模式怎么叫：程序模式、AI 模式；没成的照 labels.mode（"AI 没成，用的是程序的结果"）。short：记录列表、回放条里用的短名。 */
 export const modeName = (meta, mode, short = false) => {
   if (mode === "ai_degraded") return short ? "AI 没成" : lab(meta, "mode", mode);

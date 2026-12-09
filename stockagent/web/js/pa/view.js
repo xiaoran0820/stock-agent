@@ -3,6 +3,8 @@
 // 地址：#/pa（分析）、#/pa/<代码>（带着股票过来，直接分析）、#/pa/run/<记录编号>（打开一条记录回放）、
 //       #/pa/records（记录）、#/pa/experience（经验库）。代码里没有斜杠，所以 run/… 不会和股票代码撞上。
 // 布局照 Talyx 的"图表 + 侧栏"：上面一条工具栏（股票、周期、交易倾向、单笔风险、模式、开始分析），
+// 周期是下拉框：5、15、30、60 分钟（meta.intraday_timeframes）和日线、周线、月线，从短到长；选了分钟周期，工具栏下面
+// 照原样显示后端的 intraday_note（只取得到最近一段、证据少、不年化这些，分析之前就该知道）。
 // 下面左边是大图（K 线 + 关键位 + 计划线），右边一列卡片（result.js）。内容区窄于 940 时排成一列，结论在图的上面。
 //
 // 分析会存成记录（同一只股票、同一天、同样的条件只留一条，再分析是更新那一条），所以带着股票进来就直接分析：
@@ -17,8 +19,8 @@ import { emptyState, errorBox, fill, fmtAgo, fmtNum, footnotes, h, haptic, icon,
          swap, tabRow, term, toast, writePref } from "../ui.js";
 import { pa } from "./api.js";
 import { paChart } from "./chart.js";
-import { aiCard, checksCard, conclusionCard, diagnosisCard, evidenceCard, levelsCard, modeName, pathCard, planCard, predictionCard,
-         previousCard, replayBar, tfName, trackCard } from "./result.js";
+import { aiCard, allTimeframes, checksCard, conclusionCard, diagnosisCard, evidenceCard, levelsCard, minutesOf, modeName, pathCard, planCard,
+         predictionCard, previousCard, replayBar, tfName, trackCard } from "./result.js";
 
 const PREF = { stance: "sa-pa-stance", tf: "sa-pa-tf", risk: "sa-pa-risk" };
 const TABS = [["analyze", "分析"], ["records", "记录"], ["experience", "经验库"]];
@@ -110,8 +112,8 @@ export default class PaView {
     const stances = (m.stances || []).map((s) => s.id);
     const def = (m.stances || []).find((s) => s.default);
     this.stance = stances.includes(readPref(PREF.stance)) ? readPref(PREF.stance) : (def ? def.id : stances[0]);
-    const tfs = (m.timeframes || []).map((t) => t.id);
-    this.tf = tfs.includes(readPref(PREF.tf)) ? readPref(PREF.tf) : (tfs[0] || "1d");
+    const tfs = allTimeframes(m).map((t) => t.id);
+    this.tf = tfs.includes(readPref(PREF.tf)) ? readPref(PREF.tf) : ((m.timeframes || [])[0] || {}).id || "1d";
     this.risk = this.clampRisk(Number(readPref(PREF.risk)) || m.risk_pct.default);
     this.mode = "program";
     this.renderBar();
@@ -133,9 +135,9 @@ export default class PaView {
       this.analyze();                       // 选了股票就分析（条件用工具栏上现在的）
     } });
     this.search = search;
-    const tf = segmented((m.timeframes || []).map((t) => [t.id, t.label]), this.tf, (v) => {
-      this.tf = v; writePref(PREF.tf, v); this.markStale();
-    }, "周期");
+    const tf = h("select", { class: "select pa-tf", "aria-label": "周期", onChange: (e) => {
+      this.tf = e.target.value; writePref(PREF.tf, this.tf); this.renderTfHint(); this.markStale();
+    } }, ...allTimeframes(m).map((t) => h("option", { value: t.id, selected: t.id === this.tf }, t.label)));
     const stance = h("select", { class: "select", "aria-label": "交易倾向", onChange: (e) => {
       this.stance = e.target.value; writePref(PREF.stance, this.stance); this.renderStanceHint(); this.markStale();
     } }, ...(m.stances || []).map((s) => h("option", { value: s.id, selected: s.id === this.stance }, s.label)));
@@ -151,16 +153,18 @@ export default class PaView {
     this.renderMode();
     this.runBtn = h("button", { class: "btn btn-primary pa-run", type: "button", onClick: () => this.analyze() }, "开始分析");
     this.stanceHint = h("p", { class: "pa-bar-hint" });
+    this.tfHint = h("p", { class: "pa-bar-hint pa-tf-hint", hidden: true });
     fill(this.bar,
       h("div", { class: "pa-bar-row" },
         h("div", { class: "pa-pick" }, search.el),
-        h("div", { class: "pa-field" }, h("span", {}, "周期"), tf.el),
+        h("label", { class: "pa-field" }, h("span", {}, "周期"), tf),
         h("label", { class: "pa-field" }, h("span", {}, "倾向"), stance),
         h("label", { class: "pa-field" }, h("span", {}, "单笔风险"), h("span", { class: "pa-risk" }, risk, h("i", {}, "%"))),
         this.modeField,
         this.runBtn),
-      this.stanceHint);
+      this.stanceHint, this.tfHint);
     this.renderStanceHint();
+    this.renderTfHint();
     this.syncSearch();
   }
 
@@ -194,6 +198,20 @@ export default class PaView {
   renderStanceHint() {
     const s = (this.meta.stances || []).find((x) => x.id === this.stance);
     fill(this.stanceHint, s ? h("b", {}, `${s.label}：`) : null, s ? s.summary : "");
+  }
+
+  /** 选了分钟周期：照原样显示后端的说明（meta.intraday_note）；日线、周线、月线不显示。窄屏（内容区 ≤ 560）它有七八行，
+   *  先露两行、后面一个「展开」（全文一直在页面里，读屏照样念全；样式见 pa.css 的 .pa-tf-hint）。 */
+  renderTfHint() {
+    if (!this.tfHint) return;
+    const show = Boolean(minutesOf(this.meta, this.tf) && this.meta.intraday_note);
+    this.tfHint.hidden = !show;
+    this.tfHint.classList.remove("is-open");
+    const more = h("button", { class: "text-btn pa-tf-more", type: "button", "aria-expanded": "false", onClick: () => {
+      this.tfHint.classList.add("is-open");
+      more.setAttribute("aria-expanded", "true");
+    } }, "展开");
+    fill(this.tfHint, ...(show ? [h("span", { class: "pa-tf-text" }, this.meta.intraday_note), more] : []));
   }
 
   syncSearch() {
@@ -247,7 +265,7 @@ export default class PaView {
       r = await pa.analyze({ symbol: target.symbol, stance: this.stance, timeframe: this.tf, risk_pct: this.risk, mode: this.mode });
     } catch (e) {
       if (mine !== this.seq) return;
-      this.error = e.message;
+      this.failed(e, () => this.analyze());
       haptic("error");
     }
     if (mine !== this.seq) return;
@@ -276,6 +294,14 @@ export default class PaView {
     if (r) this.loadStats(mine);
   }
 
+  /** 出错了：记下原因；重试只给再试一次可能成的（网络断了、服务端出错、超时、限流）。4xx（分钟线根数不够、代码不对、记录删了）
+   *  再试也是同样的回答，原因里已经说了下一步，不放点了没用的「重试」。 */
+  failed(e, retry) {
+    this.error = e.message;
+    const s = e.status;
+    this.retry = !s || s >= 500 || s === 408 || s === 429 ? retry : null;
+  }
+
   async openRun(rid) {
     const mine = (this.seq += 1);
     this.busy = true;
@@ -287,7 +313,7 @@ export default class PaView {
       r = await pa.run(rid);
     } catch (e) {
       if (mine !== this.seq) return;
-      this.error = e.message;
+      this.failed(e, () => this.openRun(rid));
     }
     if (mine !== this.seq) return;
     this.busy = false;
@@ -354,7 +380,7 @@ export default class PaView {
     const r = this.result;
     if (!r) {
       if (this.busy) { fill(this.body, this.loadingLayout()); return; }
-      fill(this.body, this.error ? errorBox(this.error, () => this.analyze()) : null, this.emptyLayout());
+      fill(this.body, this.error ? errorBox(this.error, this.retry) : null, this.emptyLayout());
       this.head.setStatus("按写明的规则看最后一根已经定下来的 K 线");
       return;
     }
@@ -385,7 +411,7 @@ export default class PaView {
         this.slots.predict,
         checksCard(r, m, fn)));
     const top = [
-      this.error ? errorBox(this.error, () => this.analyze()) : null,
+      this.error ? errorBox(this.error, this.retry) : null,
       this.replay ? replayBar(r, m, { onRerun: () => this.rerun(),
         onLatest: this.latest && this.latest !== r ? () => this.app.go(`#/pa/${encodeURIComponent(this.latest.symbol)}`) : null }) : null,
       this.staleSlot,
@@ -464,7 +490,8 @@ export default class PaView {
     const stance = (m.stances.find((s) => s.id === run.stance) || {}).label || run.stance || "";
     const li = h("li", { class: "pa-run-item" },
       h("a", { class: "pa-run-main", href: `#/pa/run/${encodeURIComponent(run.id)}` },
-        h("span", { class: "pa-run-date num" }, run.as_of),
+        // 分钟周期的记录写到分钟（"2026-12-08 16:00"）：时分另起一行（宽的列表里日期那一列只有 84 宽），窄屏排在同一行
+        h("span", { class: "pa-run-date num" }, ...String(run.as_of || "").split(" ").map((x, i) => (i ? h("small", {}, x) : x))),
         h("span", { class: "pa-run-name" }, h("b", {}, run.name || run.symbol), h("span", { class: "code" }, run.symbol)),
         h("span", { class: "pa-run-cond" }, `${tfName(m, run.timeframe)} · ${stance}${run.mode && run.mode !== "program" ? ` · ${modeName(m, run.mode, true)}` : ""}`),
         h("span", { class: `pa-run-action is-${run.action}` }, action),
@@ -547,16 +574,18 @@ export default class PaView {
     const label = `价格行为 · ${r.name} ${r.symbol} · ${tfName(this.meta, r.timeframe)}`;
     const p = r.plan || r.draft;
     const nb = r.next_bar || {};
+    const asOf = (r.notes || [])[0];
     const parts = [
       label,
-      `截至 ${r.as_of} 收盘`,
+      asOf && asOf.startsWith("截至") ? asOf : `截至 ${r.as_of} 收盘`,
       `结论：${lab.action[d.action]}${d.action === "trade" ? `（${lab.direction[d.direction]}，${lab.order_type[d.order_type]}）` : ""}`,
       r.tree.reason,
       `交易倾向：${(r.stance || {}).label || ""}，单笔风险 ${r.risk_pct}%`,
       `周期位置：${lab.cycle_position[r.diagnosis.cycle_position] || r.diagnosis.cycle_position}`,
       p ? `${r.plan ? "计划" : "草案（没成立）"}：入场 ${p.entry}，止损 ${p.stop_loss}，止盈 ${p.take_profit}，盈亏比 ${p.rr_ratio}，仓位上限 ${p.position_size_pct}%` : null,
       `证据达标 ${(r.evidence || []).filter((e) => e.qualified).length}/${(r.evidence || []).length}`,
-      `下一根：${nb.unpredictable || !nb.probabilities ? "看不出来" : `${lab.next_bar[nb.direction]} ${nb.probabilities[nb.direction]}%（历史频率）`}`,
+      `下一根：${nb.unpredictable || !nb.probabilities ? "看不出来"
+        : `${lab.next_bar[nb.direction]} ${nb.probabilities[nb.direction]}%（${(nb.basis || {}).method === "ai" ? "模型的估计" : "历史频率"}）`}`,
       this.replay ? "这是从记录里打开的一次" : null,
       `记录编号 ${r.record_id}`,
     ];

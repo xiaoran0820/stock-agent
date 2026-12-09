@@ -1,11 +1,15 @@
 // 价格行为页左边的大图：分析用的那段 K 线 + 关键位 + 计划线（方案 4.4）。
-// K 线和行情页取的是同一个接口（/api/history，和分析用的 ds.get_history 是同一份数据），只画到分析的那根（as_of）为止：
+// 日线、周线、月线和行情页取的是同一个接口（/api/history，和分析用的 ds.get_history 是同一份数据），只画到分析的那根（as_of）为止：
 // 今天还没定下来的那根、这周 / 这个月还没过完的那根，分析里没有，图上也不画，线和 K 线才对得上。
+// 分钟周期取 /api/market/minute-bars（final_only，和分析用的 ds.get_minute_bars 同一份），按"这根走完的时刻"对齐 as_of
+// （后端分钟线的时刻标签就是走完的时刻，看盘软件的分钟 K 也这样标）。
 
 import { api } from "../api.js";
 import { renderReadout, zoomControls } from "../cards.js";
-import { klineChart, levelLines } from "../charts.js";
+import { klineChart, levelLines, localStamp } from "../charts.js";
 import { errorBox, fadeIn, fill, fmtPrice, h, skeleton } from "../ui.js";
+import { pa } from "./api.js";
+import { minutesOf, tfName } from "./result.js";
 
 export const PERIOD = { "1d": "day", "1w": "week", "1M": "month" };
 const BARS = 520;                 // 取多少根：日 K 约两年，和行情页的 K 线面板一样
@@ -38,7 +42,8 @@ export function paChart(result, meta) {
     "aria-label": `${result.name} ${result.symbol} K 线图，画了关键位${(result.plan || result.draft) ? "和计划线" : ""}` });
   const note = h("p", { class: "chart-note" });
   const zoom = zoomControls();
-  const tf = (meta.timeframes.find((t) => t.id === result.timeframe) || {}).label || result.timeframe;
+  const tf = tfName(meta, result.timeframe);
+  const mins = minutesOf(meta, result.timeframe);
   const lines = planLines(result);
   const key = h("div", { class: "legend pa-keys" },
     h("span", {}, h("i", { class: "dash", style: { borderTopColor: "var(--text-3)" } }), "关键位"),
@@ -60,19 +65,37 @@ export function paChart(result, meta) {
     if (handle) { try { handle.destroy(); } catch (e) { /* 已经拆了 */ } handle = null; }
   };
 
+  const sentence = (s) => (s && !/[。.！？]$/.test(s) ? `${s}。` : s || "");
+
+  /** 日线、周线、月线：K 线的日期是 "YYYY-MM-DD"，画到 as_of 那根。 */
+  async function loadDays() {
+    const data = await api.history(result.symbol, PERIOD[result.timeframe] || "day", BARS);
+    const adj = data.quality === "total_return" ? "价格为涨跌幅复权价（分红、拆股已折算）。"
+      : data.kind === "index" ? "" : (data.note || "当前为未复权价格。");
+    return { bars: data.bars.filter((b) => b[0] <= result.as_of),
+             note: `${sentence(adj)}画到 ${result.as_of} 收盘为止，和分析用的是同一段 K 线。阳线空心、阴线实心。` };
+  }
+
+  /** 分钟周期：[开始, 走完, ts, 开, 高, 低, 收, 量] → [走完的时刻, 开, 高, 低, 收, 量]。时刻是 "YYYY-MM-DD HH:MM"，
+   *  同样的写法直接比大小；接口的说明（哪家的、不复权、哪里的时间、港股是合成的）照原样放在图下面。 */
+  async function loadMinutes() {
+    const data = await pa.minuteBars(result.symbol, mins);
+    return { bars: data.bars.filter((b) => b[1] <= result.as_of).map((b) => [localStamp(b[1]), b[3], b[4], b[5], b[6], b[7]])
+               .filter((b) => Number.isFinite(b[0])),
+             note: `${sentence(data.note) || "分钟 K 是不复权价。"}画到 ${result.as_of} 走完的那根为止，和分析用的是同一份分钟 K；`
+               + "横轴上是每根走完的时刻。阳线空心、阴线实心。" };
+  }
+
   async function draw() {
     const mine = (ticket += 1);
     destroy();
     if (!bars) {
       fill(chartEl, skeleton("chart"));
       try {
-        const data = await api.history(result.symbol, PERIOD[result.timeframe] || "day", BARS);
+        const got = await (mins ? loadMinutes() : loadDays());
         if (mine !== ticket) return;
-        bars = data.bars.filter((b) => b[0] <= result.as_of);
-        const adj = data.quality === "total_return" ? "价格为涨跌幅复权价（分红、拆股已折算）。"
-          : data.kind === "index" ? "" : (data.note || "当前为未复权价格。");
-        const lead = adj && !/[。.！？]$/.test(adj) ? `${adj}。` : adj;
-        note.textContent = `${lead}画到 ${result.as_of} 收盘为止，和分析用的是同一段 K 线。阳线空心、阴线实心。`;
+        bars = got.bars;
+        note.textContent = got.note;
       } catch (e) {
         if (mine !== ticket) return;
         fill(chartEl, errorBox(e.message, () => draw()));
@@ -84,7 +107,7 @@ export function paChart(result, meta) {
     fill(chartEl);
     if (!bars.length) { fill(chartEl, errorBox("这段时间没有 K 线可画")); zoom.bind(null); return; }
     const narrow = chartEl.clientWidth < 520;
-    handle = klineChart(chartEl, { bars, visible: narrow ? 70 : 120, include: () => lines.map((l) => l.price),
+    handle = klineChart(chartEl, { bars, visible: narrow ? 70 : 120, include: () => lines.map((l) => l.price), intraday: Boolean(mins),
                                    onReadout: (info) => renderReadout(readout, legend, info) });
     overlay = levelLines(handle, chartEl, {
       levels: result.levels.slice(0, NEAREST).map((lv) => ({ price: lv.price, label: `${levelName(lv, labels)} ${fmtPrice(lv.price, handle.digits)}` })),
