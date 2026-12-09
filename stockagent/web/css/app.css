@@ -711,10 +711,11 @@ details[open]::details-content { block-size: auto; }
 .input[type="search"] { -webkit-appearance: none; appearance: none; }       /* iOS 会给搜索框套上自己的圆角样式 */
 .input::-webkit-date-and-time-value { text-align: left; }                   /* iOS 的日期框默认居中 */
 @media (hover: hover) { .input:hover:not(:focus), .select:hover:not(:focus), .bt-form textarea:hover:not(:focus) { border-color: var(--line-3); } }
-/* 透明的 outline 是留给 Windows 高对比度模式的，那里它会变成系统色 */
+/* 透明的 outline 是留给 Windows 高对比度模式的，那里它会变成系统色。只换底色：写成 background 简写会连 .select 的
+   background-image（下拉箭头）一起清掉——这一条比 .select 多一个伪类、优先级高，下拉框一获得焦点箭头就没了（tx-agent 12-09 发现的） */
 .input:focus, .select:focus, .bt-form textarea:focus {
   outline: 2px solid transparent; outline-offset: -1px;
-  border-color: var(--ember-40); background: var(--field-focus);
+  border-color: var(--ember-40); background-color: var(--field-focus);
 }
 .select { appearance: none; -webkit-appearance: none; padding-right: 24px;
   background-image: var(--select-arrow); background-repeat: no-repeat; background-position: right 6px center; background-size: 12px; }
@@ -1400,7 +1401,7 @@ table.data tr.rare td { opacity: .55; }
 .set-row { display: flex; align-items: center; gap: var(--sp-3); min-height: calc(var(--row) + var(--sp-4)); padding: var(--sp-2) var(--pad); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .set-row:last-child { border-bottom: 0; }
 .set-row .label { flex: 1; min-width: 140px; font-size: var(--fs); font-weight: 500; }
-.set-row .label small { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lead-note); }
+.set-row .label small { display: block; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lead-note); text-wrap: pretty; }
 /* 接入状态（它的 .tx-status）：6px 的点 + 文字；接上了是实心点，没接是空心点 */
 .set-row .state { display: inline-flex; align-items: center; gap: var(--sp-1h); font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
 .set-row .state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--text-3); }

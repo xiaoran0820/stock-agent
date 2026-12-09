@@ -54,6 +54,20 @@ function localServer(u) {
   return host.includes(":") && (host === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(host) || /^fe[89ab][0-9a-f]?:/.test(host));
 }
 
+/** 「助手」一组：tx-agent 的「助手设置」页（#/agent/<栏>，registry 里 nav: false，不进导航）每栏一行。名字和那一页的标签一样
+ *  （web/js/agent/view.js 的 TABS，那边改了这里跟着改）；小字照那一栏里分的几块写，现状不在这里重复（概况那栏的「各项」有）。 */
+const AGENT_TABS = [
+  ["", "概况", "接没接上、各栏的现状、新对话默认的权限档"],
+  ["bots", "Bot", "定时或图表警报触发时醒来做事，还有群组"],
+  ["tasks", "定时任务", "到点调只读工具、把结果发到渠道，不用模型"],
+  ["notify", "通知", "渠道、订阅（什么事发到哪）、发送记录"],
+  ["memory", "个性化", "称呼和风格、记忆"],
+  ["knowledge", "知识库", "文件夹和文档，助手按关键词在里面查"],
+  ["skills", "技能", "把常做的事写成几步，打「/名字」照着做"],
+  ["search", "联网搜索", "接哪家搜索服务、搜索记录"],
+  ["usage", "用量", "每月的请求、token 和花费，每月上限、价格"],
+];
+
 export class SettingsView {
   constructor(app) {
     this.app = app;
@@ -95,11 +109,17 @@ export class SettingsView {
     // 外部 AI：只在后端有工具接口（features 里有 tools）时出现，iPhone 版的后端没有
     this.toolsBox = h("div", { class: "set-tools" });
     this.toolsGroup = this.app.has("tools") ? h("div", { class: "set-group" }, h("h2", {}, "外部 AI"), this.toolsBox) : null;
+    // 助手：接在「AI 接口」后面（先接上接口，再定助手做什么）；后端没有 agent 这个功能（iPhone 版）时不出现
+    const agentGroup = this.app.has("agent") ? h("div", { class: "set-group set-agent" }, h("h2", {}, "助手"),
+      h("div", { class: "panel" }, ...AGENT_TABS.map(([tab, label, what]) =>
+        h("a", { class: "set-row set-link", href: tab ? `#/agent/${tab}` : "#/agent" },
+          h("div", { class: "label" }, label, h("small", {}, what)), icon("forward"))))) : null;
     fill(this.el,
       head.bar, head.intro,
       this.attnGroup,
       this.lookGroup,
       this.aiGroup,
+      agentGroup,
       this.toolsGroup,
       h("div", { class: "set-group" }, h("h2", {}, "上手与更新"),
         h("div", { class: "panel" },
