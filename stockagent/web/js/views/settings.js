@@ -1,4 +1,4 @@
-// 设置：外观、涨跌配色、AI 接口（接入自己的 API）、新功能和上手引导、退出登录、关于。
+// 设置：显示（外观、涨跌配色）、AI 接口（接入自己的 API）、助手和外部 AI 的入口、新功能和上手引导、退出登录、关于。
 
 import { api } from "../api.js";
 import { copyText, fill, fmtAgo, h, icon, inApp, loading, pageHead, scrollToSection, segmented, toast } from "../ui.js";
@@ -9,10 +9,6 @@ import { overrides, SCOPED } from "../workspace/settings.js";
 const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（看盘助手自己的存储里）" : "密钥保存在运行看盘助手的电脑上（data 文件夹）";
 
 const LIST_ROWS = 200;       // 模型列表一次最多画多少行，再多就请用户筛选
-const CALL_ROWS = 20;        // 外部 AI：最近的调用列几条
-// 工具的副作用标签的中文名：和后端 server/agent_api/catalog.py 的 EFFECT_NAMES 一样（/api/tools 只给英文标签）
-const EFFECT_NAMES = { read: "只读", write: "改数据", delete: "删数据", code: "跑代码", external: "往外发送", funds: "动用资金" };
-const ACCESS_NAMES = { open: "外部 AI 直接能调", approval: "调用前要批准", closed: "不对外" };
 
 
 function fmtSaved(ts) {
@@ -20,6 +16,16 @@ function fmtSaved(ts) {
   const d = new Date(ts * 1000);
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 设置行小字里的一句现状：头一段、冒号后面逗号隔开的几段、分号后面的尾巴。每段不折开（「11 分钟前」「调用前要批准 6 个」折在
+ *  中间难读，390 宽时两样都折到过），窄屏上只在段和段之间换行。 */
+function phrase(head, parts = [], tail = "") {
+  const nw = (t) => h("span", { class: "nowrap" }, t);
+  const out = [nw(head)];
+  parts.forEach((t, i) => out.push(i ? "，" : "：", nw(t)));
+  if (tail) out.push("；", nw(tail));
+  return out;
 }
 
 /** 两个接口地址是不是同一个服务器（已保存的密钥只对原来的服务器有效）。 */
@@ -68,6 +74,16 @@ const AGENT_TABS = [
   ["usage", "用量", "每月的请求、token 和花费，每月上限、价格"],
 ];
 
+/** 「外部 AI」一组：后端会话的「工具和调用记录」页（#/tools/<栏>，registry 里 nav: false）每栏一行，名字和那一页的标签一样
+ *  （web/js/agentapi/view.js）。原来这里自己画了接入、最近的调用、工具目录三块，那一页有了更全的同一套（筛选、翻页、标签的说明），
+ *  这里只留入口，免得两份对不上。接入排在最前：在设置里找「外部 AI」多半是要接上它，调用记录、工具目录是查的（那一页反过来，
+ *  打开它多半是想看刚才调了什么）。小字是取不到现状时的说法，取到了换成现状（loadTools）。 */
+const TOOLS_TABS = [
+  ["mcp", "外部 AI 接入", "MCP 地址、接入 Claude Code 的命令"],
+  ["calls", "调用记录", "助手和外部 AI 每调一次工具记一条"],
+  ["catalog", "工具目录", "每个工具会做什么、外部 AI 能不能直接调"],
+];
+
 export class SettingsView {
   constructor(app) {
     this.app = app;
@@ -106,9 +122,14 @@ export class SettingsView {
 
     const head = pageHead({ title: "设置" });
     this.aiGroup = h("div", { class: "set-group" }, h("h2", {}, "AI 接口"), this.aiBox);
-    // 外部 AI：只在后端有工具接口（features 里有 tools）时出现，iPhone 版的后端没有
-    this.toolsBox = h("div", { class: "set-tools" });
-    this.toolsGroup = this.app.has("tools") ? h("div", { class: "set-group" }, h("h2", {}, "外部 AI"), this.toolsBox) : null;
+    // 外部 AI：只在后端有工具接口（features 里有 tools）时出现，iPhone 版的后端没有。小字先写这一栏有什么，取到现状再换（loadTools）
+    this.toolsSmall = {};
+    const toolRow = ([tab, label, what]) => {
+      const small = (this.toolsSmall[tab] = h("small", {}, what));
+      return h("a", { class: "set-row set-link", href: `#/tools/${tab}` }, h("div", { class: "label" }, label, small), icon("forward"));
+    };
+    this.toolsGroup = this.app.has("tools") ? h("div", { class: "set-group set-tools" }, h("h2", {}, "外部 AI"),
+      h("div", { class: "panel" }, ...TOOLS_TABS.map(toolRow))) : null;
     // 助手：接在「AI 接口」后面（先接上接口，再定助手做什么）；后端没有 agent 这个功能（iPhone 版）时不出现
     const agentGroup = this.app.has("agent") ? h("div", { class: "set-group set-agent" }, h("h2", {}, "助手"),
       h("div", { class: "panel" }, ...AGENT_TABS.map(([tab, label, what]) =>
@@ -232,67 +253,34 @@ export class SettingsView {
   }
 
   // ------------------------------------------------------------ 外部 AI ----
-  /** 外部 AI（终端版方案 5.8）：先是怎么接（MCP 地址、接入命令），再是最近谁调了什么，最后是工具目录（收起来）。只读。 */
+  /** 外部 AI 那几行的小字换成现状：调用记录写这 30 天调了几次（说法和「工具和调用记录」页头的状态句一样，view.js 的 paintStatus；
+   *  那里用「·」隔开，这里是会折行的小字，「最近一次」前面用分号，免得读成前面那串次数里的一项），
+   *  工具目录写几个工具、外部 AI 直接能调和调用前要批准的各几个。名字取 GET /api/tools 的 labels，和那一页同一份；取不到（旧的后端）
+   *  才用这里的写法。接口没取到就留着原来的小字，几行照样点得进去，那一页自己会说没取到、给重试。 */
   async loadTools() {
     if (!this.toolsGroup) return;
     const mine = (this.toolsSeq = (this.toolsSeq || 0) + 1);
-    if (!this.toolsBox.firstChild) fill(this.toolsBox, h("div", { class: "panel" }, h("div", { class: "set-row" }, loading("读取工具目录"))));
-    let cat;
-    let calls;
-    try {
-      [cat, calls] = await Promise.all([api.tools(), api.calls(CALL_ROWS).catch((e) => ({ error: e.message }))]);
-    } catch (e) {
-      if (mine !== this.toolsSeq) return;
-      fill(this.toolsBox, h("div", { class: "panel" }, h("div", { class: "set-row" },
-        h("div", { class: "label" }, "工具目录没取到", h("small", {}, e.message)),
-        h("button", { class: "btn btn-line btn-small", type: "button", onClick: () => this.loadTools() }, "重试"))));
-      return;
-    }
+    const [cat, sum] = await Promise.all([api.tools().catch(() => null), api.callsSummary().catch(() => null)]);
     if (mine !== this.toolsSeq) return;
-    this.renderTools(cat, calls);
-  }
-
-  renderTools(cat, calls) {
-    const mcp = cat.mcp || {};
-    const tools = cat.tools || [];
-    const byName = new Map(tools.map((t) => [t.name, t]));
-    // mcp：open = 外部 AI 直接能调（只读的）；approval = 列出来，调用前要批准；closed = 不对外（动用资金的）
-    const access = (t) => (t.mcp === true ? "open" : t.mcp || "closed");
-    const open = tools.filter((t) => access(t) === "open").length;
-    const gated = tools.filter((t) => access(t) === "approval").length;
-    const closed = tools.length - open - gated;
-    const copy = (text, what) => h("button", { class: "icon-btn", type: "button", "aria-label": `复制${what}`, title: `复制${what}`,
-      onClick: () => copyText(text, `已复制${what}`) }, icon("copy"));
-    const connect = h("div", { class: "panel" },
-      h("div", { class: "set-row" },
-        h("div", { class: "label" }, "MCP 地址", h("small", {}, `支持 MCP 的程序（比如 Claude Code）连这个地址：只读的 ${open} 个工具直接能调`
-          + `${gated ? `，会改东西的 ${gated} 个调用前要你批准` : ""}`)),
-        h("div", { class: "set-copy" }, h("code", {}, mcp.url || ""), copy(mcp.url || "", "地址"))),
-      h("div", { class: "set-row set-row-stack" },
-        h("div", { class: "label" }, "接入 Claude Code", h("small", {}, mcp.auth === "bearer"
-          ? "在终端里运行一次。先把命令里的「<你的访问口令>」换成这台设备的访问口令"
-          : "在终端里运行一次")),
-        h("div", { class: "set-copy set-cmd" }, h("code", {}, mcp.command || ""), copy(mcp.command || "", "命令"))),
-      (mcp.notes || []).length ? h("ul", { class: "set-notes" }, ...mcp.notes.map((t) => h("li", {}, t))) : null);
-    const list = calls && Array.isArray(calls.calls) ? calls.calls : [];
-    const recent = h("div", { class: "panel" },
-      h("div", { class: "set-row" },
-        h("div", { class: "label" }, "最近的调用", h("small", {}, `助手和外部 AI 每调用一次工具记一条，留 ${(calls && calls.retention_days) || 30} 天`)),
-        h("button", { class: "btn btn-line btn-small", type: "button", onClick: () => this.loadTools() }, "刷新")),
-      calls && calls.error ? h("p", { class: "set-empty" }, `调用记录没取到：${calls.error}`)
-        : list.length ? h("ul", { class: "call-list" }, ...list.map((c) => callRow(c, byName)))
-          : h("p", { class: "set-empty" }, "还没有调用。"));
-    const catalog = h("details", { class: "panel set-catalog" },
-      h("summary", { class: "set-row" }, h("div", { class: "label" }, "工具目录",
-        h("small", {}, `${tools.length} 个工具：外部 AI 直接能调 ${open} 个，调用前要批准 ${gated} 个${closed ? `，不对外 ${closed} 个` : ""}；`
-          + `每个回答最多 ${cat.limit_chars} 字符，超了会报错`))),
-      h("ul", { class: "tool-list" }, ...tools.map((t) => h("li", {},
-        h("div", { class: "tool-top" }, h("b", {}, t.title || t.name), t.title && t.title !== t.name ? h("code", {}, t.name) : null,
-          ...(t.effects || []).map((e) => h("span", { class: "tag" }, EFFECT_NAMES[e] || e)),
-          t.undoable && access(t) !== "open" ? h("span", { class: "tag" }, "能撤销") : null,
-          h("span", { class: `tag ${{ open: "tag-ok", approval: "tag-watch" }[access(t)] || ""}` }, ACCESS_NAMES[access(t)])),
-        t.description ? h("p", { title: t.description }, t.description) : null))));
-    fill(this.toolsBox, connect, recent, catalog);
+    const name = (kind, id, fallback) => ((((cat && cat.labels) || {})[kind] || []).find((x) => x.id === id) || {}).name || fallback;
+    if (sum && this.toolsSmall.calls) {
+      const days = sum.retention_days || 30;
+      const by = sum.by_state || {};
+      const bad = [["error", "出错"], ["not_run", "没执行"]].filter(([id]) => by[id])
+        .map(([id, fallback]) => `${name("states", id, fallback)} ${by[id]} 次`);
+      const last = sum.last ? Date.parse(sum.last) / 1000 : NaN;
+      fill(this.toolsSmall.calls, ...(sum.total
+        ? phrase(`${days} 天里调用 ${sum.total} 次`, bad, Number.isFinite(last) ? `最近一次 ${fmtAgo(last)}` : "")
+        : phrase(`${days} 天里没有调用`)));
+    }
+    if (cat && this.toolsSmall.catalog) {
+      const tools = cat.tools || [];
+      // mcp：open = 外部 AI 直接能调（只读的）；approval = 列出来，调用前要批准；closed = 不对外（动用资金的）。true 是旧后端的写法
+      const access = (t) => (t.mcp === true ? "open" : t.mcp || "closed");
+      const parts = [["open", "外部 AI 直接能调"], ["approval", "调用前要批准"], ["closed", "不对外"]]
+        .map(([id, fallback]) => [name("access", id, fallback), tools.filter((t) => access(t) === id).length]).filter(([, n]) => n);
+      fill(this.toolsSmall.catalog, ...phrase(`${tools.length} 个工具`, parts.map(([l, n]) => `${l} ${n} 个`)));
+    }
   }
 
   // ------------------------------------------------------------ AI 接口 ----
@@ -547,16 +535,3 @@ export class SettingsView {
   }
 }
 
-/** 一条调用记录：什么时候、谁（助手 / 外部 AI 和它报的名字）、哪个工具、成没成、花了多久，下面一行是摘要。 */
-function callRow(c, byName) {
-  const t = byName.get(c.tool);
-  const ts = Date.parse(c.at) / 1000;
-  const who = c.origin === "assistant" ? "助手" : `外部 AI${c.client ? ` · ${c.client}` : ""}`;
-  return h("li", { class: c.ok ? "" : "is-fail" },
-    h("span", { class: "call-when num", title: c.at }, Number.isFinite(ts) ? fmtAgo(ts) : ""),
-    h("span", { class: "call-who" }, who),
-    h("span", { class: "call-tool" }, h("b", {}, t ? t.title : c.tool), t && t.title !== c.tool ? h("code", {}, c.tool) : null),
-    h("span", { class: "call-ok" }, c.ok ? "成功" : "出错"),
-    h("span", { class: "call-ms num" }, Number.isFinite(c.ms) ? `${Math.round(c.ms)} ms` : ""),
-    c.summary ? h("p", { class: "call-sum" }, c.summary) : null);
-}

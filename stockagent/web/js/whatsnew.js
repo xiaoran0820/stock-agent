@@ -31,8 +31,8 @@ export const EDITION = {
     {
       id: "tools", title: "外部 AI",
       items: [
-        { id: "mcp", needs: "tools", title: "让 Claude Code 这类外部 AI 调用看盘助手", go: "#/settings/tools", action: "去设置",
-          text: "设置里有 MCP 地址和一行接入命令。对外只开放只读的工具；助手和外部 AI 每调用一次都记下来，在同一处能看到。" },
+        { id: "mcp", needs: "tools", title: "让 Claude Code 这类外部 AI 调用看盘助手", go: "#/tools/mcp", action: "看怎么接",
+          text: "「工具和调用记录」页里有 MCP 地址和一行接入命令。只读的工具外部 AI 直接能调，会改东西的要你先批准；助手和外部 AI 每调用一次都记下来，在同一处能看到。" },
       ],
     },
     {

@@ -872,7 +872,7 @@ function commands() {
   if (app.has("runtime")) go("装模块、管模块", "#/runtime/modules", "module", "zmk module 模块 安装 卸载 停用 启用 社区 install 运行环境");
   go("设置", "#/settings", "settings", "sz settings 外观 主题");
   go("接入 AI 接口", "#/settings/ai", "plug", "ai api 模型 key 密钥 接入 设置");
-  if (app.has("tools")) go("让外部 AI 调用（MCP）", "#/settings/tools", "link", "mcp claude code 外部 工具 调用记录 接入");
+  if (app.has("tools")) go("让外部 AI 调用（MCP）", "#/tools/mcp", "link", "mcp claude code 外部 接入 连接");
   go("新功能", "#/whatsnew", "spark", "xgn whatsnew 更新");
   out.push({ group: "去哪儿", label: "从这里开始（上手引导）", icon: "flag", keywords: "guide 引导 上手",
     run: () => { app.guide.reset(); location.hash = "#/market"; } });

@@ -90,7 +90,7 @@ export const api = {
 
   // 工具目录和调用记录（设置 → 外部 AI；后端 server/agent_api，iPhone 版没有）
   tools: () => request("GET", "/api/tools"),
-  calls: (limit = 20) => request("GET", "/api/calls?" + qs({ limit })),
+  callsSummary: () => request("GET", "/api/calls/summary"),         // 设置页「外部 AI」那几行的小字；调用记录本身在「工具和调用记录」页
 
   conversations: () => request("GET", "/api/conversations"),
   createConversation: () => request("POST", "/api/conversations"),
