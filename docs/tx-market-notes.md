@@ -218,8 +218,8 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 ## 9. 还没做的
 
 - 浏览器里按 1440 / 1024 / 390、深浅两套的截图还没做完（第 10 节的"验到哪里"）。
-- 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（第 11 节）做了不要密钥的三家和要密钥的四家，
-  MT5 / IB Gateway / 富途 OpenD、看板里用上这些数据源、美股热力图按行业分组还在做。
+- 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（第 11 节）做了不要密钥的三家、要密钥的四家、
+  本机程序的三家；看板里用上这些数据源、美股热力图按行业分组还在做。
 
 ## 10. 看板页（前端，2026-12-09）
 
@@ -285,6 +285,9 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 | Alpaca | 美股 1、5、15 分钟和日线（2016 年起） | 没有用真实密钥验证过 |
 | Sharadar（Nasdaq Data Link） | 美股日线（SHARADAR/SEP，含退市股，按拆股调整） | 没有用真实密钥验证过 |
 | Databento | 美股 1 分钟和日线，按量计费 | 没有用真实密钥验证过 |
+| MetaTrader 5 | 你的 MT5 券商给的品种的 K 线和买卖价 | 没有在真实环境里验证过（只有 Windows 版，这台是 Mac） |
+| IB Gateway / TWS | 美股、港股的 K 线 | 没有在真实环境里验证过 |
+| 富途 OpenD | 港股、美股、A 股的 K 线和快照报价 | 没有在真实环境里验证过 |
 
 要密钥的四家只对本机的模拟服务测过（`tests/test_market2_providers_keyed.py`）。接口的依据，2026-12-09 查：
 
@@ -306,3 +309,34 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
   `metadata.list_datasets`。
 - 时间段超过一家一次能取的天数时截短，结果里写明"一次最多取 N 天，从哪天起"。
 - 数据源页的「试一下」是为了让人在打开之前就看到这家给的数据长什么样，结果只显示、不存。
+
+### 11.4 本机程序（MT5、IB Gateway / TWS、富途 OpenD）
+
+- 只读行情，不下单。三家的 Python 包（MetaTrader5、ib_async、futu-api）不在必装的依赖里，没装、系统不对（MT5 只有
+  Windows 版）、在安装包里（包没打进去）时，页面上说用不了的原因和怎么装，「打开」「测试」都灰掉。
+  包名、要求照 PyPI：MetaTrader5 只有 Windows 64 位的安装文件；ib_async 要 Python 3.11 以上；futu-api 装上叫 `futu`。
+- 包只在工作进程里用：主进程要用时起 `python -u -m stockagent.data.providers.local_worker <mt5|ib|futu>`，
+  一问一答走标准输入输出（一行一个 JSON），代码怎么认、时间怎么换算都在主进程做，工作进程只是薄薄一层。
+  - 关掉这一家、换了设置、看盘助手退出、十分钟没用：停掉工作进程。停掉的只是它自己的连接。
+  - 过时不回（默认：测试 25 秒、K 线 60 秒）就停掉它，下次重新起；工作进程退出时，说退出码和它最后一行错误输出。
+  - 工作进程一开始就把 socket 的连接和域名解析限制在本机；第三方包往标准输出打印的东西改去标准错误。
+  - 工作进程的环境里去掉名字像凭据的变量（只看名字）。
+- MT5：官方文档说 `initialize()` 在终端没开时会把它打开，所以先找正在运行的 terminal64.exe（Windows 上用 PowerShell 查
+  进程的路径和命令行），只连找得到的那一个，找不到就说"先自己打开它"。不传账号密码，用终端里登录着的那个；
+  退出时 `shutdown()` 只断开连接（官方文档）。不改 MT5 的任何设置：Talyx 会把品种加进「市场报价」窗口，
+  这里不加，没显示的品种请用户自己加。查进程和找终端到连上之间有一小段空当，终端恰好在这时关掉的话
+  `initialize()` 还是会把它打开（Talyx 也一样）。
+- MT5 的时间：官方文档说给的是 UTC，Talyx 的实测是券商服务器的时间、按 UTC 的样子存。设置里选服务器时区：
+  「纽约下午 5 点 = 0 点」（默认，很多外汇券商这样，也是 Talyx 推断不出来时的默认）、「UTC+2，欧洲夏令时 +3」、「UTC」。
+  分钟级换成真正的 UTC，日 K 记成服务器日期的 0 点（不挪，免得日期错一天）。没有成交量的品种给 tick 数，结果里写明。
+  Talyx 会拿几个品种的 1 小时 K 线推断时区，这里没做，让用户选。
+- IB：`connect(readonly=True, fetchFields=0)`，只读、不拉账户持仓委托；`reqHistoricalData(whatToShow="TRADES",
+  useRTH=True, formatDate=2)`；一次最多的天数照 Talyx（分钟级最多 2000 根、180 天，日线 365 天）折算成
+  1 分钟 5 天、5 分钟 25 天、15 分钟 75 天、1 小时 180 天、日线 365 天。没做报价（Talyx 也只做了 K 线）。
+  默认端口 4001（IB Gateway），TWS 是 7497，照 ib_async 的说明；IB 自己的文档没读到。
+- 富途：只用 `OpenQuoteContext`（行情），连之前先试端口；`request_history_kline` 不复权、一页 1000 根、最多翻 10 页，
+  分钟级的 time_key 是那根结束的时刻（Talyx 实测），换成开始的时刻；快照一次最多 20 只（数据源页的上限）。
+  历史 K 线有额度（最近 7 天每取一只新的股票占 1 个，基础额度 100），所以富途不给助手用（`NO_ASSISTANT`），只能在页面上点。
+- 测试：`tests/test_market2_providers_local.py` 用 `tests/fake_local/` 里的替身包（假的 MetaTrader5、ib_async、futu），
+  起真的工作进程走一遍；替身记下每次调用，核对没在运行时不调 `initialize`、IB 是只读连接、OpenD 没开时不建
+  `OpenQuoteContext`、卡住和退出时怎么说。代码里不许出现下单、撤单、解锁交易、读持仓这类函数名（逐字检查）。

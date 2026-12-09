@@ -26,6 +26,7 @@ _CACHE_MAX = 200
 # 助手的工具不替用户取这几家（按量收费的，取一次花一次钱；页面上用户自己点才取）
 NO_ASSISTANT: dict[str, str] = {
     "databento": "Databento 按量收费，取一次花一次钱：助手不替你取，要看的话在看板「数据源」页自己点「试一下」",
+    "futu": "富途的历史 K 线有额度（最近 7 天里每取一只新的股票占 1 个）：助手不替你用，要看的话在看板「数据源」页自己点「试一下」",
 }
 
 
@@ -153,6 +154,8 @@ class Hub:
                 self._drop_cache(pid)
             self._state[pid] = e
             self._save()
+        if changed or enabled is False:
+            p.release()                                            # 本机程序：停掉工作进程，下次按新设置连
         return self.view(pid)
 
     # ------------------------------------------------------------ 测试和取数 ----

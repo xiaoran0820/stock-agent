@@ -197,6 +197,9 @@ class Provider:
     def close(self) -> None:
         self._session.close()
 
+    def release(self) -> None:
+        """关掉了、或者换了设置：放掉手上的连接（本机程序的工作进程）。下次要用时按新设置再连。"""
+
     def unavailable(self) -> str | None:
         """这台电脑上用不了的原因（缺 Python 包、系统不对）；能用返回 None。"""
         return None

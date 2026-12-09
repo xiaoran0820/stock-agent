@@ -9,14 +9,14 @@ import { errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, 
 import { m2 } from "./api.js";
 
 const MARKET = { US: "美股", HK: "港股", CN: "A 股", INDEX: "指数", FX: "汇率", FUTURES: "期货", RATES: "利率",
-  METAL: "贵金属", CRYPTO: "加密货币", OPTIONS: "期权" };
+  METAL: "贵金属", CRYPTO: "加密货币", OPTIONS: "期权", CFD: "差价合约" };
 const GROUP_NOTE = {
   public: "不要密钥，打开就能用",
   key: "要在那一家注册、拿自己的密钥；只发往那一家的主机",
   local: "连这台电脑上开着的程序，只读行情，不下单",
 };
 const TRY_CODE = { yahoo: "AAPL", precious: "XAUUSD", coingecko: "bitcoin", tushare: "600519.SH", mt5: "XAUUSD",
-  futu: "00700.HK" };
+  ib: "AAPL", futu: "00700.HK" };
 const INTERVAL_NAME = { "1m": "1 分", "5m": "5 分", "15m": "15 分", "1h": "1 小时", "1d": "日" };
 
 /** 名字以西文、数字结尾时，后面接中文空一格（「CoinGecko 打开了」「贵金属现货打开了」）。 */
@@ -167,7 +167,7 @@ export class ProvidersBox {
       ["这次的次数", st.ok_count || st.fail_count ? `成功 ${st.ok_count} · 失败 ${st.fail_count}${st.last_error ? `（上一次的错：${st.last_error}）` : ""}` : "这次启动以来还没取过"],
     ];
     return h("div", { class: "m2-prov-body" },
-      p.unavailable && p.install ? h("p", { class: "m2-prov-install" }, icon("alert"), p.unavailable, " ", p.install) : null,
+      p.unavailable && p.install ? h("p", { class: "m2-prov-install" }, icon("alert"), `${p.unavailable}。${p.install}`) : null,
       h("div", { class: "m2-row-btns" }, toggle, test, tryBtn),
       result,
       p.fields.length ? this.form(p) : null,
