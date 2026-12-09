@@ -275,6 +275,9 @@
   .q-check { padding-left: var(--sp-3); padding-right: var(--sp-3); }
   .q-tools { margin-left: 0; }
   .q-tools > .q-wide-only { display: none; }   /* 收进「更多」菜单里了（library.js） */
+  /* 扫描的一个参数：参数名和去掉按钮一行，取哪几个值另起一行占满（375 宽时挤在一行只剩七十来像素，"3, 5, 8, 10" 看不全） */
+  .q-axis { grid-template-columns: 2.5em minmax(0, 1fr) auto; }
+  .q-axis > input { grid-column: 2 / -1; grid-row: 2; }
 }
 @media (pointer: coarse) {
   .q-choice { padding: var(--sp-3); }

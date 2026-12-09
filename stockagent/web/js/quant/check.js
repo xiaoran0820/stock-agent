@@ -7,7 +7,7 @@
 import { emptyState, fill, h, icon, isNum, segmented, swap } from "../ui.js";
 import { qa } from "./api.js";
 import { Charts, heatmap, lineChart } from "./charts.js";
-import { attachRunning, checksTable, errorView, field, fx, int, kv, metrics, noPools, notes, numInput, panel, pct, readNum, recall,
+import { attachRunning, checksTable, errorView, field, fx, int, kv, lastRun, metrics, noPools, notes, numInput, panel, pct, readNum, recall,
   remember, ret, selectInput, spct, table, TaskBox } from "./common.js";
 import { dataLine, holdoutLine, lookaheadBox } from "./results.js";
 
@@ -303,11 +303,33 @@ export class CheckPart {
           walk: "把整段切成「训练段 + 检验段」往后挪：每段在训练段里挑最好的一组，拿到检验段上跑。检验段的数都是挑参数时没看过的。",
           robust: "八项检查：留出期、滚动验证、邻近参数、不在边上、成本翻倍、打乱交易顺序、最好的五只、按试过的组数折算夏普。及格线事先定好，只给过没过和数值。",
         }[this.sub],
+        action: { label: "看上一次的结果", onClick: () => this.openLast() },
       })));
       this.ctx.setStatus(null);
       return;
     }
     this.status();
+  }
+
+  /** 这个子页最近的一次（运行记录里，先找同一个池的）：底、范围、设置填回表单（loadRun），结果画出来。和别的栏"看上一次的结果"一样。 */
+  async openLast() {
+    const kind = this.sub;
+    try {
+      const cur = this.ctx.pool ? this.ctx.pool() : null;      // 当前的股票池（对象）
+      const run = (cur && await lastRun(kind, cur.id)) || await lastRun(kind);
+      if (!run) {
+        if (kind === this.sub && !this.results[kind]) {
+          fill(this.resultSlot, h("div", { class: "panel q-panel" }, emptyState({ title: "还没有做过这一项", text: "运行记录里还没有这一类。" })));
+        }
+        return;
+      }
+      const full = await qa.run(run.id);
+      if (!full.result) return;
+      await this.loadRun(kind, full.spec, full.result);
+      this.showResult(kind, full.result, full.id);
+    } catch (e) {
+      if (kind === this.sub) fill(this.resultSlot, errorView(e, () => this.openLast()));
+    }
   }
 
   async run(id) {

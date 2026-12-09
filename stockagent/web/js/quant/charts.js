@@ -114,8 +114,13 @@ export function lineChart({ dates, lines, scale = "num", zero = false, height = 
       show(i === undefined ? dates.length - 1 : i);
     });
   };
-  // 放进页面以后才画（图表库要量容器的大小、往上找底色）
-  const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) { io.disconnect(); draw(); } });
+  // 放进页面以后才画（图表库要量容器的大小、往上找底色）。画成了才停止观察：回调到的时候这一栏可能已经切走了
+  // （整块从页面上拿下来，box 不在页面里，draw 直接返回），先停了观察的话切回来也不会再画，图一直是空的。
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    draw();
+    if (chart || disposed) io.disconnect();
+  });
   queueMicrotask(() => { if (!disposed) io.observe(box); });
   return {
     el,
