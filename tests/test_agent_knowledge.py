@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from stockagent.server.agent import inputs as inputs_mod
 from stockagent.server.agent import knowledge as kb_mod
 from stockagent.server.agent.knowledge import DATA_NOTE, READ_TOOLS, WRITE_TOOLS, KnowledgeError, split_chunks
 from stockagent.server.agent.service import HIDDEN_REFUSED
@@ -228,6 +229,8 @@ def test_undo_does_not_put_documents_back_into_a_deleted_folder(one):
     undone = one.svc.undo(cid, str(gone))
     assert undone["undone"] == 0 and "「复盘」原来所在的文件夹已经删了" in undone["failed"][0]["error"]
     assert kb.docs() == [] and table_rows(one, "kb_chunks") == 0 and table_rows(one, "kb_terms") == 0
+    said = inputs_mod.run_command(one.svc, cid, "undo", "")            # 用 /undo 撤：也写清几处没撤成、为什么
+    assert said["message"] == "撤销了 0 处改动，1 处没撤成：" + undone["failed"][0]["error"]
 
 
 def test_the_words_people_see_do_not_recommend_stocks(one):

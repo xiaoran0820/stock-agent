@@ -483,7 +483,8 @@ def run_command(service: Any, cid: str, name: str, arg: str) -> dict:
             return {"command": name, "message": "这段对话里没有可以撤销的改动", "settings": settings}
         latest = max(candidates, key=lambda t: int(t) if str(t).isdigit() else 0)
         report = service.undo(cid, latest)
-        message = f"撤销了 {report['undone']} 处改动" + (f"，{report['failed']} 处没撤成" if report.get("failed") else "")
+        failed = report.get("failed") or []
+        message = f"撤销了 {report['undone']} 处改动" + (f"，{len(failed)} 处没撤成：{failed[0]['error']}" if failed else "")
     return {"command": name, "message": message, "settings": service.view(cid)["settings"]}
 
 
