@@ -1,3 +1,300 @@
 /* 助手（tx-agent）的样式：对话页（views/chat.js）、批准卡片、计划卡片、助手的设置类页面。
    2026-12-09 界面会话交接 chat.js 时建的空文件，index.html 一开始就载入（助手面板在外壳里一直都在）；之后归 tx-agent。
-   用 app.css 的令牌（颜色、字号、间距、圆角、--t-* 的节奏），不另写颜色值；app.css 里原来「对话」那一段也可以照这里的规矩挪过来。 */
+   用 app.css 的令牌（颜色、字号、间距、圆角、--t-* 的节奏），不另写颜色值；app.css 里原来「对话」那一段也可以照这里的规矩挪过来。
+
+   几个数的来处（都从 app.css 开头的设计语言推出来）
+   · 卡片：底色 --card、1px --line-2、圆角 10（--r，"面板和卡片"那一档），和对话里的结果卡片一样
+   · 要你处理的（等批准的卡片、等你决定的计划、外部 AI 的请求）：边换成 --ember-line，左边一条 2px 的橙线
+     —— 橙只用在"要处理的事"上（设计语言的规矩），和表格里选中行的画法一样；处理完了换回中性色
+   · 代码和参数：等宽字 12（--fs-sm）、行高 1.6（--lead-code），底 --b-25、圆角 6（--r-sm）= 对话里的代码块；
+     参数最多显示 160 高（约 6 行）、代码 320 高（约 14 行）再滚动：卡片不把对话撑得太长，代码全文都在，滚得到
+   · 小签（附件、引用）：照「当前页面」的小签（.ctx-chip）—— 24 高的胶囊、11 号字、图标 12；名字最长 180 再省略
+   · 输入框下面的工具条：图标按钮 28（--button）、文字胶囊 24（--button-sm）；触屏上图标按钮 44、胶囊 36（app.css 末尾的规矩）
+   · 候选（/ 命令、@ 引用）：照下拉菜单（.menu）—— 玻璃、内边距 5、圆角 10、每项至少 30 高、圆角 6；
+     最高 320（约 8 项）再滚动；当前项和菜单里的当前项一样，橙底 + 左边 2px 橙线（键盘焦点用橙，设计语言的规矩）
+   · 每一轮下面那一条：11 号字、第三级颜色（只是附带的信息）；「⋯」在有鼠标的设备上悬停或聚焦时才出来，触屏上一直在 */
+
+/* ------------------------------------------------------------ 批准卡片 ---- */
+.msg-approval, .msg-plan {
+  display: grid; gap: var(--sp-2); padding: var(--sp-2h) var(--sp-3);
+  background: var(--card); border: 1px solid var(--line-2); border-radius: var(--r);
+}
+.msg-approval[data-state="waiting"], .msg-plan[data-state="waiting"] {
+  border-color: var(--ember-line); box-shadow: inset 2px 0 0 var(--ember);
+}
+.ap-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs); font-weight: 600; line-height: 20px; }
+.ap-head svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; color: var(--text-3); }
+.msg-approval[data-state="waiting"] .ap-head svg { color: var(--ember-text); }
+.ap-title { min-width: 0; overflow-wrap: anywhere; }
+.ap-risk { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.ap-args, .ap-code {
+  margin: 0; padding: var(--sp-2) var(--sp-2h); max-height: 160px; overflow: auto;
+  font: var(--fs-sm) / var(--lead-code) var(--font-mono); color: var(--text);
+  background: var(--b-25); border: 1px solid var(--line); border-radius: var(--r-sm);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ap-code { max-height: 320px; white-space: pre; overflow-wrap: normal; }
+.ap-code code { font: inherit; }
+.ap-note { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--watch-text); }
+.ap-foot { display: grid; gap: var(--sp-1h); }
+.ap-actions, .plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h); }
+.ap-time { font-size: var(--fs-xs); color: var(--text-3); }
+.ap-done { font-size: var(--fs-sm); color: var(--text-2); }
+.msg-approval:not([data-state="waiting"]) { padding-block: var(--sp-2); }
+.msg-approval:not([data-state="waiting"]) .ap-head { font-weight: 500; }
+.btn[data-busy="true"] { opacity: .7; }
+
+/* ------------------------------------------------------------ 计划卡片 ---- */
+.plan-head { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs); font-weight: 600; line-height: 20px; }
+.plan-head svg, .plan-done svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; }
+.plan-head svg { color: var(--ember-text); }
+.plan-hint { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.plan-revise { display: grid; gap: var(--sp-2); }
+.plan-revise .textarea, .msg-edit .textarea { height: auto; min-height: 60px; padding: var(--sp-1h) var(--sp-2); line-height: var(--lead-note); resize: vertical; }
+.msg-plan:not([data-state="waiting"]) { padding: var(--sp-2) var(--sp-3); }
+.plan-done { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
+.plan-done svg { color: var(--text-3); }
+
+/* ------------------------------------------------------- Bot 醒来的那一行 ---- */
+.msg-wake { display: grid; gap: var(--sp-1); }
+.wake-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.wake-head svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; color: var(--text-3); }
+.wake-head span { min-width: 0; overflow-wrap: anywhere; }
+.wake-time { margin-left: auto; flex: none; font-size: var(--fs-xs); color: var(--text-3); }
+.wake-more { padding-left: calc(var(--icon-sm) + var(--sp-2)); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); white-space: pre-wrap; }
+.msg-wake .turn-bar { justify-content: flex-start; padding-left: calc(var(--icon-sm) + var(--sp-2) - var(--sp-3)); }
+
+/* ---------------------------------------------------- 附件和引用的小签 ---- */
+.msg-extras { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-1h); max-width: 100%; }
+.x-chip {
+  display: inline-flex; align-items: center; gap: var(--sp-1h); max-width: 100%; min-width: 0;
+  height: var(--button-sm); padding: 0 var(--sp-2); border: 1px solid var(--line-2); border-radius: var(--r-pill);
+  background: var(--w-04); font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; text-decoration: none;
+}
+.x-chip svg { width: 12px; height: 12px; flex: none; color: var(--text-3); }
+.x-chip > span:not(.spinner) { min-width: 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.x-chip .spinner { width: 11px; height: 11px; }
+a.x-chip { color: var(--text-2); }
+@media (hover: hover) { a.x-chip:hover { color: var(--text); border-color: var(--line-3); } }
+.x-chip button { display: grid; place-items: center; width: 20px; height: 20px; flex: none; margin-right: -6px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); }
+.x-chip button svg { width: 11px; height: 11px; }
+@media (hover: hover) { .x-chip button:hover { background: var(--hover); color: var(--text); } }
+
+/* ------------------------------------------------------ 每一轮下面那一条 ---- */
+.turn-bar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0 var(--sp-1); min-height: var(--button-sm); font-size: var(--fs-xs); color: var(--text-3); }
+.turn-sum { white-space: nowrap; }
+.turn-bar .turn-act { padding-left: var(--sp-2); font-size: var(--fs-xs); color: var(--text-2); }
+.turn-bar .turn-act svg { width: 12px; height: 12px; }
+.turn-bar .turn-more { width: var(--button-sm); height: var(--button-sm); color: var(--text-3); }
+.turn-bar .turn-more svg { width: var(--icon-sm); height: var(--icon-sm); }
+@media (hover: hover) {
+  .msg-user .turn-more { opacity: 0; }
+  .msg-user:hover .turn-more, .msg-user:focus-within .turn-more, .turn-more[aria-expanded="true"] { opacity: 1; }
+}
+.turn-err { max-width: 100%; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--watch-text); text-align: right; }
+.msg-user.editing { align-self: stretch; max-width: 100%; align-items: stretch; }
+.msg-edit { display: grid; gap: var(--sp-2); }
+.msg-edit .check { font-size: var(--fs-sm); }
+
+/* ------------------------------------------------------------ 输入框 ---- */
+.composer { position: relative; }
+.cmp-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-1h); margin-left: calc(-1 * var(--sp-1h)); }
+.cmp-chips[hidden] { display: none; }
+.cmp-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--sp-half); margin: calc(-1 * var(--sp-1)) 0 0 calc(-1 * var(--sp-2)); }
+.cmp-tools .icon-btn svg { width: var(--icon-sm); height: var(--icon-sm); }
+.cmp-gap { flex: 1; }
+.cmp-pill {
+  display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--button-sm); padding: 0 var(--sp-2);
+  border: 1px solid transparent; border-radius: var(--r-pill); background: none; color: var(--text-2); font-size: var(--fs-sm); white-space: nowrap;
+  transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.cmp-pill svg { width: 13px; height: 13px; flex: none; }
+.cmp-pill svg:last-child:not(:first-child) { width: 11px; height: 11px; margin-right: -2px; color: var(--text-3); }
+@media (hover: hover) { .cmp-pill:hover { background: var(--hover); color: var(--text); } }
+.cmp-pill[hidden] { display: none; }
+.cmp-plan[aria-pressed="true"] { color: var(--ember-text); background: var(--ember-select); border-color: var(--ember-line); }
+.cmp-perm[data-level="full"] { color: var(--watch-text); }      /* 什么都不问：留意 */
+.chat[data-drop="true"] .composer-box { border-style: dashed; border-color: var(--ember-40); }
+
+/* / 命令和 @ 引用的候选：开在输入框上面，照下拉菜单的样子 */
+.cmp-pop {
+  position: absolute; z-index: 5; left: var(--sp-3); right: var(--sp-3); bottom: calc(100% - var(--sp-1));
+  max-width: 780px; margin: 0 auto; max-height: min(320px, 46vh); overflow-y: auto; padding: 5px; border-radius: var(--r);
+  background: linear-gradient(180deg, var(--glass-sheen), transparent 40%), var(--glass-fill);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  animation: drop-in var(--slow) var(--ease);
+}
+.cmp-pop[hidden] { display: none; }
+.cmp-opt { display: grid; gap: 1px; min-height: 30px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-sm); cursor: default; }
+.cmp-opt[aria-selected="true"] { background: var(--ember-select); box-shadow: inset 2px 0 0 var(--ember); }
+@media (hover: hover) { .cmp-opt:hover { background: var(--w-07); } }
+.cmp-opt-label { font-size: var(--fs); color: var(--text); overflow-wrap: anywhere; }
+.cmp-opt-args { font: var(--fs-xs) var(--font-mono); color: var(--text-3); }
+.cmp-opt-sub { font-size: var(--fs-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmp-group { padding: var(--sp-1h) var(--sp-2) var(--sp-half); font-size: var(--fs-2xs); color: var(--text-3); }
+.cmp-empty { padding: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
+
+/* ------------------------------------------------- 外部 AI 等你批准的请求 ---- */
+.ext-asks { flex: none; padding: var(--sp-2) var(--sp-3) 0; }
+.ext-asks[hidden] { display: none; }
+.ext-ask { max-width: 780px; margin: 0 auto; }
+.ext-more { margin-left: auto; flex: none; font-size: var(--fs-xs); font-weight: 400; color: var(--text-3); }
+
+/* ------------------------------------------------------- 浮层里的小表单 ---- */
+.ag-sheet-form { display: grid; gap: var(--sp-2h); }
+.ag-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h); }
+.ag-rows { display: grid; }
+.ag-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); }
+.ag-row:last-child { border-bottom: 0; }
+.ag-row-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ag-row-main b { font-size: var(--fs); font-weight: 500; overflow-wrap: anywhere; }
+.ag-row-main small { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.ag-dim { color: var(--text-3); font-weight: 400; }
+
+/* ---------------------------------------------------------------- 触屏 ---- */
+@media (pointer: coarse) {
+  .cmp-pill { height: 36px; padding: 0 var(--sp-3); }
+  .turn-bar .turn-more { width: 36px; height: 36px; }
+  .turn-bar .turn-act { padding-block: 10px; margin-block: -10px; }
+  .x-chip button { width: 32px; height: 32px; }
+  .cmp-opt { min-height: 44px; align-content: center; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .cmp-pop { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--glass-solid); }
+}
+
+/* ======================================================== 助手的设置页 ====
+   #/agent/<栏>（js/agent/view.js 和各栏）。照「设置」页：小标题 + 卡片 + 一行一项（app.css 的 .set-group / .set-row / .panel），
+   页面最宽 1040（同 .view-settings），卡片最宽 760（同运行环境的设置、对话的 780 一档）：一行字不拉得太长。
+   · 一项（Bot、渠道、文档…）：名字是可点的字（点了打开「改」），下面一两行状态（定时、下一次、最近一次的结果）；右边开关、
+     主要的那一下（现在跑一次、试发一条）、「⋯」。要处理的（没发出去、到了上限）那一句用琥珀 = 留意（同 .tag-watch）
+   · 表单在浮层里（ui.openSheet，最宽 560）：一项一段，间距 10；两个短的并排（预算 / 模型、输入 / 输出价格）
+   · 定时：一条一行——「每天 / 每隔」+ 时间 + 星期几的小签（照 .chip，选中是橙 = 选中，同分段选择）+ 去掉
+   · 运行记录：一次一行，状态签 + 谁 + 为什么醒 + 多久前，下面一行结论的开头；点整行打开那次的对话 */
+.view-agent { max-width: 1040px; margin: 0 auto; }
+.ag-tab { max-width: 760px; }
+.ag-tab > .set-group:last-child { margin-bottom: 0; }
+.ag-tab > .ag-notice { margin-bottom: var(--sp-4); }
+.ag-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text); }
+.ag-empty .hint { flex: 1 1 260px; }
+.set-row .label small.ag-attn, small.ag-attn, .ag-bad { color: var(--watch-text); }
+.ag-dim { color: var(--text-3); font-weight: 400; }
+.ag-mono { font-family: var(--font-mono); }
+
+/* 一项：名字（可点）+ 状态行；开关、按钮、⋯ 在右边 */
+.ag-item .label { min-width: 0; }
+.ag-name {
+  display: inline; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 500; text-align: left;
+  overflow-wrap: anywhere; cursor: pointer;
+}
+@media (hover: hover) { .ag-name:hover { text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; } }
+.ag-lines { display: grid; gap: 1px; }
+.ag-toggle { min-height: 0; font-size: var(--fs-sm); color: var(--text-2); }
+.ag-row-acts { display: flex; align-items: center; gap: 0; }
+.ag-row-acts .text-btn { padding-left: var(--sp-3); }
+.ag-mem-text { white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }
+
+/* 一行里的表单（个性化、搜索服务）：字段一段一段往下排，左边线对齐 */
+.set-row.ag-form { display: grid; gap: var(--sp-2h); align-items: stretch; padding-top: var(--sp-3); padding-bottom: var(--sp-3); }
+.set-row.ag-inline { flex-wrap: nowrap; gap: var(--sp-2); }
+.set-row.ag-inline > .input { flex: 1 1 auto; min-width: 0; }
+.set-row.ag-inline > .field { flex: 1 1 0; min-width: 0; }
+.set-row.ag-inline > .btn { flex: none; align-self: flex-end; }
+.ag-field { display: grid; gap: 5px; min-width: 0; }
+.ag-field > span { margin-bottom: 0; }
+.ag-field > .seg { justify-self: start; }      /* 分段按钮按内容宽，别被网格拉满一行 */
+.ag-field-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); }
+.ag-help { display: block; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-3); }
+.ag-form-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2h) var(--sp-3); }
+.ag-sheet-form .textarea, .set-row.ag-form .textarea { height: auto; min-height: 64px; padding: var(--sp-1h) var(--sp-2); line-height: var(--lead-note); resize: vertical; }
+.textarea.ag-code { font: var(--fs-sm) / var(--lead-code) var(--font-mono); }
+.ag-form-msg { margin: 0; }
+.ag-form-msg[hidden] { display: none; }
+.ag-presets { display: grid; gap: var(--sp-1h); padding-bottom: var(--sp-2); border-bottom: 1px solid var(--line); }
+.ag-sheet-form .set-notes { padding: 0; border-top: 0; }
+.ag-file { font-size: var(--fs-sm); color: var(--text-2); }
+.ag-add { align-self: flex-start; justify-self: start; margin: 0; padding: var(--sp-1) 0; }
+.ag-add svg { width: 13px; height: 13px; }
+
+/* 定时：一条一行 */
+.ag-sched-edit { display: grid; gap: var(--sp-1h); }
+.ag-scheds { display: grid; gap: var(--sp-1h); }
+.ag-sched {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h) var(--sp-3); padding: var(--sp-1h) var(--sp-1h) var(--sp-1h) var(--sp-2);
+  border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--w-025);
+}
+.ag-sched-when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h); }
+.ag-sched-when .select { width: auto; }
+.ag-sched-part { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h); font-size: var(--fs-sm); color: var(--text-2); }
+.ag-sched-part[hidden] { display: none; }
+.ag-sched-part .input { width: auto; }
+.ag-sched-part .input[type="number"] { width: 64px; }
+.ag-days { gap: var(--sp-1); }
+.chip.ag-day { min-width: var(--button-sm); justify-content: center; padding: 0 var(--sp-1h); }
+.ag-sched-x { margin-left: auto; }
+.ag-members { display: grid; gap: var(--sp-1h); }
+.ag-member { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: var(--sp-1h); align-items: center; }
+
+/* 运行记录 */
+.ag-runs { display: grid; }
+.ag-run {
+  display: grid; gap: 2px; width: 100%; padding: var(--sp-2) var(--pad); border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: var(--text); font: inherit; text-align: left;
+}
+.ag-run:last-child { border-bottom: 0; }
+.ag-run-link { cursor: pointer; }
+@media (hover: hover) { .ag-run-link:hover { background: var(--w-025); } }
+.ag-run-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); font-size: var(--fs-sm); min-width: 0; }
+.ag-run-head .tag { align-self: center; }
+.ag-run-head b { font-weight: 500; }
+.ag-run-time { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); }
+.ag-run-text { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); overflow-wrap: anywhere; }
+
+/* 表格：发送记录、搜索记录、用量 */
+table.data.ag-log td.wrap, table.data.ag-usage td.text { white-space: normal; overflow-wrap: anywhere; }
+table.data.ag-log th, table.data.ag-log td { text-align: left; }          /* 记录表全是字（时间、名字、结果），都靠左 */
+table.data.ag-log td.wrap { min-width: 120px; }
+/* 表里点得开的名字（按对话的用量表）：一行放不下就省略，全名在鼠标提示里，别把一行撑成四行。
+   .text-btn 是 inline-flex，省略号要块级盒子才出得来，这里改成 block */
+table.data .ag-cell-link { display: block; max-width: 22em; padding: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+
+/* 用量：几个数并排 */
+.set-row.ag-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); align-items: start; }
+.ag-stat { display: grid; gap: 2px; min-width: 0; }
+.ag-stat-k { font-size: var(--fs-xs); color: var(--text-3); }
+.ag-stat-v { font: 400 var(--fs-lg) / 1.35 var(--font-num); letter-spacing: var(--track-tight); color: var(--text); }
+.ag-stat small { font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+
+/* 知识库：搜索结果、文档全文 */
+.set-row.ag-kb-out:has(.ag-kb-results:empty) { display: none; }
+.ag-kb-results { display: grid; gap: var(--sp-2); width: 100%; }
+.ag-kb-hit { display: block; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; }
+button.ag-kb-hit { cursor: pointer; }
+.ag-kb-hit p { margin-top: 2px; color: var(--text-2); line-height: var(--lead-note); overflow-wrap: anywhere; }
+@media (hover: hover) { button.ag-kb-hit:hover b { text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; } }
+.ag-doc { display: grid; gap: var(--sp-2); }
+.ag-doc-lines { margin: 0; padding: 0 0 0 3.2em; font: var(--fs-sm) / var(--lead-code) var(--font-mono); color: var(--text); }
+.ag-doc-lines li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ag-doc-lines li::marker { color: var(--text-4); font-size: var(--fs-2xs); }
+.ag-doc-lines li.is-hit { background: var(--ember-select); box-shadow: inset 2px 0 0 var(--ember); }
+
+/* 窄屏（手机、窄面板）：右边的开关和按钮折到下面一行，和名字左对齐；表单的并排变成上下 */
+@container stage (max-width: 560px) {
+  /* 带分段按钮的一行（概况的「权限档」）：字放上面一整行，按钮换到下面，别把说明挤成一窄条 */
+  .view-agent .set-row:has(> .seg) { flex-wrap: wrap; }
+  .view-agent .set-row:has(> .seg) > .label { flex: 1 1 100%; }
+  table.data .ag-cell-link { max-width: 7em; }
+  .ag-item > .label { flex: 1 1 100%; }
+  .set-row.ag-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ag-form-2 { grid-template-columns: minmax(0, 1fr); }
+  .set-row.ag-inline { flex-wrap: wrap; }
+  .set-row.ag-inline > .field { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .chip.ag-day { min-width: 36px; height: 36px; }
+  .ag-row-acts .text-btn { padding-block: 12px; margin-block: -12px; }
+  .ag-sched-part .input[type="number"] { width: 72px; }
+}

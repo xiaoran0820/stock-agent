@@ -2,6 +2,10 @@
 // 断线或换设备打开时，按序号续上即可。
 // 宽屏时它在右侧的助手面板里（main.js），窄屏时是单独一页。
 //
+// 后端有助手模块（app.has("agent")，iPhone 版的后端没有）时多出这些，都在 ../agent/chat-parts.js：批准卡片、计划卡片、
+// Bot 醒来的那一行、每一轮的改动和撤销、从这里改 / 分叉、附件、@ 引用、/ 命令、这段对话的权限档和计划模式，
+// 以及外部 AI（MCP）等你批准的请求（对话上方一条）。发消息走 /api/agent/conversations/{id}/send；没有助手模块时照旧。
+//
 // 当前页面的上下文（registry.js 里说的 context()）：输入框上方一个小签显示它（可以点 × 去掉），
 // 发消息时作为最后一行带上：「（当前页面：<text>）」。后端的消息接口只有一段文字，放在末尾是因为
 // 对话的标题取第一条消息的前 24 个字。显示历史消息时把这一行拆出来，变回气泡上方的小签。
@@ -9,6 +13,8 @@
 import { api, subscribe } from "../api.js";
 import { renderCard } from "../cards.js";
 import { renderMarkdown } from "../md.js";
+import { agentApi } from "../agent/api.js";
+import { AgentKit, approvalCard, ExternalAsks, planCard, sentExtras, turnBar, wakeLine } from "../agent/chat-parts.js";
 import { brandMark, fmtAgo, fill, h, icon, loading, openSheet, toast } from "../ui.js";
 
 const CTX_MARK = "（当前页面：";
@@ -42,6 +48,7 @@ export class ChatView {
     this.app = app;
     this.convId = null;
     this.items = new Map();          // 消息 id -> 节点
+    this.msgs = new Map();           // 消息 id -> 消息（重画每一轮下面那一条时用）
     this.running = false;
     this.partialText = "";
     this.partialEl = null;
@@ -66,12 +73,15 @@ export class ChatView {
     new ResizeObserver(() => { height = this.scroll.clientHeight; this.toBottom(); }).observe(this.scroll);
     // 提示要在一行里放下：360 宽的安卓上输入框里大约 16 个字（16px）
     const asks = [app.has("screen") ? "选股" : null, app.has("signals") ? "看信号" : null].filter(Boolean);
-    this.input = h("textarea", { rows: "1", "aria-label": "输入消息",
-      placeholder: asks.length ? `问行情新闻，或${asks.join("、")}、回测` : "问行情、新闻，或让它回测策略",
-      enterkeyhint: "send", onInput: () => this.fitInput(), onKeydown: (e) => {
+    this.placeholder = asks.length ? `问行情新闻，或${asks.join("、")}、回测` : "问行情、新闻，或让它回测策略";
+    this.input = h("textarea", { rows: "1", "aria-label": "输入消息", placeholder: this.placeholder,
+      enterkeyhint: "send", onInput: () => { this.fitInput(); if (this.kit) this.kit.onInput(); }, onKeydown: (e) => {
+        if (this.kit && this.kit.onKey(e)) return;          // / 和 @ 的候选开着：上下键、回车、Esc 归候选
         // 输入法还在组字时按回车是确认输入，不是发送（Safari 这时 isComposing 是 false，要看 keyCode 229）
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); this.submit(); }
-      } });
+      },
+      onPaste: (e) => { if (this.kit && this.kit.takePaste(e.clipboardData)) e.preventDefault(); },
+      onBlur: () => { if (this.kit) this.kit.closePop(); } });
     this.sendBtn = h("button", { class: "send", type: "button", "aria-label": "发送", dataset: { mode: "send" },
       onClick: () => this.submit() }, icon("send", { width: "2" }));
     this.ctxText = h("span", {});
@@ -79,16 +89,32 @@ export class ChatView {
       icon("link"), this.ctxText,
       h("button", { type: "button", "aria-label": "这条消息不带上当前页面", title: "不带上当前页面",
         onClick: () => { this.ctxDropped = this.ctx && this.ctx.label; this.syncContext(); this.input.focus(); } }, icon("close", { width: "2" })));
-    this.el = h("section", { class: "chat" },
+    this.kit = app.has("agent") ? new AgentKit(this) : null;
+    this.asks = this.kit && app.has("tools") ? new ExternalAsks(this) : null;      // 外部 AI 等你批准的请求
+    // 别的页面要打开某段对话（助手设置里的 Bot、运行记录、用量）：发 agent:open-conversation 事件（agent/forms.js），不经 main.js
+    window.addEventListener("agent:open-conversation", (e) => {
+      const id = e.detail && e.detail.id;
+      if (!id) return;
+      this.loaded = true;                      // 别让 ensureLoaded 再去打开最近的那段
+      this.open(id);
+      app.openAssist({ focus: false });
+    });
+    this.el = h("section", { class: "chat",
+      onDragover: (e) => { if (this.kit && [...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); this.el.dataset.drop = "true"; } },
+      onDragleave: (e) => { if (!this.el.contains(e.relatedTarget)) delete this.el.dataset.drop; },
+      onDrop: (e) => { delete this.el.dataset.drop; if (this.kit && this.kit.takeTransfer(e.dataTransfer)) e.preventDefault(); } },
       h("header", { class: "chat-head" },
         h("button", { class: "icon-btn", type: "button", "aria-label": "历史对话", title: "历史对话", onClick: () => this.openList() }, icon("list")),
         this.title,
         h("button", { class: "icon-btn", type: "button", "aria-label": "新对话", title: "新对话", onClick: () => this.newConversation() }, icon("plus")),
         h("button", { class: "icon-btn chat-close", type: "button", "aria-label": "收起助手", title: "收起助手",
           onClick: () => this.app.closeAssist() }, icon("close"))),
+      this.asks ? this.asks.el : null,
       this.scroll,
       h("footer", { class: "composer" },
-        h("div", { class: "composer-box" }, this.ctxChip, this.input, this.sendBtn),
+        this.kit ? this.kit.popEl : null,
+        h("div", { class: "composer-box" }, this.ctxChip, this.kit ? this.kit.chips : null, this.input, this.sendBtn,
+          this.kit ? this.kit.tools : null),
         h("p", { class: "composer-hint" }, "内容仅供研究参考，不构成投资建议")));
   }
 
@@ -136,7 +162,9 @@ export class ChatView {
     this.detach();
     this.convId = id;
     this.items.clear();
+    this.msgs.clear();
     this.lastAsk = null;
+    if (this.kit) { this.kit.reset(); this.kit.load(id); }
     fill(this.inner, loading("读取对话"));
     let view;
     try {
@@ -186,6 +214,7 @@ export class ChatView {
   /** 在设置页接上或断开了 AI 接口：空白页上的提示要跟着换。 */
   onAgentChange() {
     if (this.inner.querySelector(".chat-empty")) this.renderEmpty();
+    if (this.kit) this.kit.syncControls();
   }
 
   // ---------------------------------------------------------------- 渲染 ----
@@ -205,6 +234,7 @@ export class ChatView {
     else if (tail && msg.role !== "user") this.inner.insertBefore(node, tail);
     else this.inner.append(node);
     this.items.set(msg.id, node);
+    this.msgs.set(msg.id, msg);
     if (msg.kind === "text" && msg.role === "assistant") this.clearPartial();
     this.syncWaiting();
     this.toBottom();
@@ -227,13 +257,24 @@ export class ChatView {
 
   build(msg) {
     const c = msg.content || {};
+    if (msg.role === "user" && c.wake) {                 // Bot 醒来时发的那条：一行说明，不是"你说的话"
+      this.lastAsk = null;
+      const line = wakeLine(msg);
+      if (this.kit) line.append(turnBar(msg, this, "", { menu: false }));
+      return line;
+    }
     if (msg.role === "user") {
       this.lastAsk = c.text;
       const { question, context } = splitContext(c.text);
-      return h("article", { class: "msg msg-user" },
+      const node = h("article", { class: "msg msg-user" },
         context ? h("div", { class: "msg-ctx", title: `带上的页面：${context}` }, icon("link"), h("span", {}, ctxLabel(context))) : null,
+        this.kit ? sentExtras(c) : null,
         h("div", { class: "bubble" }, question));
+      if (this.kit && msg.kind === "text") node.append(turnBar(msg, this, question));
+      return node;
     }
+    if (msg.kind === "approval") return approvalCard(msg);
+    if (msg.kind === "plan") return planCard(msg, this);
     if (msg.kind === "text") return h("article", { class: "msg msg-ai" }, renderMarkdown(c.text));
     if (msg.kind === "tool") {
       const mark = c.status === "running" ? h("span", { class: "spinner" }) : icon(c.status === "error" ? "alert" : "check");
@@ -281,7 +322,9 @@ export class ChatView {
   }
 
   setRunning(on) {
+    const changed = this.running !== on;
     this.running = on;
+    if (changed && this.kit) this.renderTurnBars();      // 一轮在跑时不给撤销、从这里改
     const mode = on ? "stop" : "send";
     if (this.sendBtn.dataset.mode !== mode) {             // 发送 ⇄ 停止：换图标时转一下（样式里输入框空着时发送键会淡下去）
       const glyph = icon(mode, { width: "2" });
@@ -333,6 +376,7 @@ export class ChatView {
       this.clearPartial();
       this.setRunning(false);
       this.unsub = null;
+      if (this.kit) this.kit.load(id);                  // 这一轮改了什么、计划模式变了没有
       const u = ev.usage;
       if (u && (u.input_tokens || u.output_tokens)) {
         this.inner.append(h("div", { class: "usage msg-in" }, `本轮用量：输入 ${u.input_tokens.toLocaleString()}、输出 ${u.output_tokens.toLocaleString()} tokens`));
@@ -348,6 +392,53 @@ export class ChatView {
     this.retry = setTimeout(() => { if (id === this.convId) this.open(id); }, 1200);
   }
 
+  // ------------------------------------------------- 助手模块（chat-parts） ----
+  /** 每条用户消息下面的那一条（改了几处、撤销、⋯）：各轮的改动、在不在跑变了时重画。 */
+  renderTurnBars() {
+    if (!this.kit) return;
+    for (const [id, node] of this.items) {
+      const msg = this.msgs.get(id);
+      if (!msg || msg.role !== "user" || msg.kind !== "text" || node.classList.contains("editing")) continue;
+      const wake = Boolean(msg.content && msg.content.wake);
+      const bar = turnBar(msg, this, wake ? "" : splitContext(msg.content.text).question, { menu: !wake });
+      const old = node.querySelector(":scope > .turn-bar");
+      if (old) old.replaceWith(bar);
+      else node.append(bar);
+    }
+  }
+
+  /** 一条用户消息带着的当前页面（从这里改时照样带上）。 */
+  contextOf(msg) {
+    return splitContext((msg.content || {}).text).context;
+  }
+
+  /** 从这里改：那条消息和它后面的都从页面上去掉（后端已经删了）。 */
+  dropFrom(id) {
+    const node = this.items.get(id);
+    if (!node) return;
+    for (let el = node; el;) { const next = el.nextElementSibling; el.remove(); el = next; }
+    for (const mid of [...this.items.keys()]) if (mid >= id) { this.items.delete(mid); this.msgs.delete(mid); }
+  }
+
+  /** 开始了新的一轮（发消息、从这里改、照计划做）：显示那条消息，订阅这一轮的事件。 */
+  afterSend(sent) {
+    this.pinned = true;
+    this.setRunning(true);
+    this.upsert(sent.message, true);
+    this.attach(sent.seq);
+  }
+
+  /** / 命令就地执行完：设置跟上；/help 列出来，别的说一句。 */
+  onCommand(res) {
+    if (res.settings) this.kit.applySettings(res.settings);
+    if (res.command === "undo") this.kit.load(this.convId);
+    if (res.command !== "help") { toast(res.message); return; }
+    openSheet("可用的命令", h("div", { class: "ag-rows" }, ...(res.commands || []).map((c) => h("div", { class: "ag-row" },
+      h("div", { class: "ag-row-main" }, h("b", { class: "num" }, c.name, c.args ? h("span", { class: "ag-dim" }, ` ${c.args}`) : null),
+        h("small", {}, c.text)),
+      h("button", { class: "btn btn-small", type: "button", onClick: (e) => { e.currentTarget.closest(".overlay")?.querySelector(".sheet-head .icon-btn")?.click(); this.ask(`${c.name} `); } }, "填进输入框")))));
+  }
+
   // ---------------------------------------------------------------- 操作 ----
   async submit(preset) {
     if (this.running && !preset) {
@@ -355,19 +446,36 @@ export class ChatView {
       return;
     }
     const text = (preset ?? this.input.value).trim();
-    if (!text || this.running) return;
+    const kit = preset === undefined ? this.kit : null;   // 「再问一次」、建议的问题不带附件和引用
+    if ((!text && !(kit && kit.hasInputs())) || this.running || this.sending) return;
     const agent = this.app.status.agent;
     if (!agent || !agent.ready) { toast("还没有接入 AI 模型，请先到设置里填写你的 API"); return; }
+    if (kit && !kit.ready()) return;
+    // 软件自己的 / 命令就地执行，不带当前页面（带了就认不出是命令）
+    const command = Boolean(kit) && !kit.hasInputs() && kit.isCommand(text);
     // 带上当前页面（「再问一次」原样重发的那句已经带着，不再加）。发之前再取一次：价格这类会变的取发的那一刻的
     this.setContext(this.app.pageContext());
-    const ctx = splitContext(text).context ? null : this.activeContext();
+    const ctx = command || !text || splitContext(text).context ? null : this.activeContext();
     const body = ctx ? `${text}\n\n${CTX_MARK}${ctx.text}）` : text;
+    this.sending = true;
     try {
       if (!this.convId) {
         const conv = await api.createConversation();
         this.convId = conv.id;
         this.items.clear();
+        this.msgs.clear();
         fill(this.inner, );
+        if (this.kit) await this.kit.flushPending(conv.id);
+      }
+      if (this.kit) {
+        const ids = kit ? await kit.upload(this.convId) : [];
+        const res = await agentApi.send(this.convId, body, ids, kit ? kit.refsForSend() : []);
+        if (!preset || this.input.value.trim() === text) { this.input.value = ""; this.fitInput(); }
+        if (res.command) { this.onCommand(res); return; }
+        if (kit) kit.clearInputs();
+        if (this.title.textContent === "助手" || this.title.textContent === "新对话") this.title.textContent = (splitContext(text).question || "附件").slice(0, 24);
+        this.afterSend(res.sent);
+        return;
       }
       this.setRunning(true);
       const res = await api.sendMessage(this.convId, body);
@@ -379,6 +487,8 @@ export class ChatView {
     } catch (e) {
       this.setRunning(false);
       toast(e.message);
+    } finally {
+      this.sending = false;
     }
   }
 
@@ -394,6 +504,8 @@ export class ChatView {
     this.detach();
     this.convId = null;
     this.items.clear();
+    this.msgs.clear();
+    if (this.kit) this.kit.reset();
     this.title.textContent = "新对话";
     this.renderEmpty();
     this.input.focus();
