@@ -240,6 +240,19 @@ def test_minute_predictions_that_scrolled_out_cannot_be_checked(tmp_path):
     assert ps["unresolvable"] == 2 and ps["next_bar"]["resolved"] == 0
     assert any(n.startswith("2 条分钟周期的预测核对不了") for n in ps["notes"])
     assert any("滚出去以后就核对不了" in n for n in ps["notes"])
+    assert not any("还没到对答案的时候" in n for n in ps["notes"])               # 两条都对不了答案：不再说"还都没到时候"
+    some = pl.prediction_stats(store, "600519.SH", "5m", unresolvable=1)           # 一条对不了、一条还能等
+    assert "其余 1 条还没到对答案的时候" in some["notes"]
+    assert "记下的预测还都没到对答案的时候" in pl.prediction_stats(store, "600519.SH", "5m", unresolvable=0)["notes"]
+    # AI 模式下模型给的预测分开数：不算进按历史数的那 2 条，另记在 ai 里
+    store.save_prediction(symbol="600519.SH", timeframe="5m", as_of=r["as_of"], kind="next_bar", method="ai", horizon=1,
+                          unpredictable=False, predicted="up", probabilities={"up": 0.6, "down": 0.4},
+                          base_rate={"up": 0.5, "down": 0.5})
+    assert pl.unresolvable_predictions(store, "600519.SH", "5m", later) == 2
+    assert pl.unresolvable_predictions(store, "600519.SH", "5m", later, method="ai") == 1
+    both = pl.prediction_stats(store, "600519.SH", "5m", unresolvable=2, unresolvable_ai=1)
+    assert both["recorded"] == 2 and both["ai"]["recorded"] == 1 and both["ai"]["unresolvable"] == 1
+    assert any("另有 1 条核对不了" in n for n in both["notes"])
     assert pl.unresolvable_predictions(store, "600519.SH", "1d", later) == 0     # 日线找不到不算这一种
     assert pl.prediction_stats(store)["unresolvable"] is None                     # 不带 symbol 查时没数
     store.close()

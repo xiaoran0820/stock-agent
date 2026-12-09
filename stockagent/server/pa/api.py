@@ -117,16 +117,18 @@ def register(deps) -> dict:
     @app.get("/api/pa/predictions/stats")
     def pa_prediction_stats(symbol: str | None = Query(None, max_length=40), timeframe: str | None = Query(None, max_length=8)):
         tf = _run(pipeline.normalize_timeframe, timeframe) if timeframe else None
-        sym, lost = None, None
+        sym, lost, lost_ai = None, None, None
         if symbol:
-            sym, lost = pipeline.ds.resolve(symbol).canonical, 0
+            sym, lost, lost_ai = pipeline.ds.resolve(symbol).canonical, 0, 0
             for t in ([tf] if tf else pipeline.TIMEFRAME_IDS):
                 if store.pending_predictions(sym, t):
                     bars = _run(pipeline.load_bars, sym, t)
                     feats = pipeline.KlineFeatures(bars.df, bars.unit)
                     pipeline.resolve_predictions(store, sym, t, feats)
-                    lost += pipeline.unresolvable_predictions(store, sym, t, feats)    # 分钟周期滚出去的，核对不了
-        return pipeline.prediction_stats(store, sym, tf, unresolvable=lost)
+                    # 分钟周期滚出去的，核对不了；按历史数的、模型给的分开数
+                    lost += pipeline.unresolvable_predictions(store, sym, t, feats)
+                    lost_ai += pipeline.unresolvable_predictions(store, sym, t, feats, method="ai")
+        return pipeline.prediction_stats(store, sym, tf, unresolvable=lost, unresolvable_ai=lost_ai)
 
     @app.get("/api/evidence")
     def evidence(symbol: str = Query(..., min_length=1, max_length=40), stance: str | None = Query(None, max_length=20),

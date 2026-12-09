@@ -415,13 +415,16 @@ def resolve_predictions(store: PaStore, symbol: str, timeframe: str, feats: Klin
             base_brier=stats.brier(base, actual))
 
 
-def unresolvable_predictions(store: PaStore, symbol: str, timeframe: str, feats: KlineFeatures) -> int:
+def unresolvable_predictions(store: PaStore, symbol: str, timeframe: str, feats: KlineFeatures,
+                             method: str = "history") -> int:
     """分钟周期：分析的那根已经滚出能取到的那一段（比现在取得到的第一根还早），这些预测再也对不了答案，一直算没对过的。
-    日线、周线、月线不算：那里找不到多半是停牌或者数据源改了，不是取不到。"""
+    日线、周线、月线不算：那里找不到多半是停牌或者数据源改了，不是取不到。
+    按方法分开数（按历史数的 history、AI 模式下模型给的 ai），和 `prediction_stats` 里两份命中率各自的条数对得上。"""
     if timeframe not in INTRADAY or not feats.n:
         return 0
     first = feats.dates[0]
-    return sum(1 for p in store.pending_predictions(symbol, timeframe) if str(p["as_of"]) < first)
+    return sum(1 for p in store.pending_predictions(symbol, timeframe)
+               if (p.get("method") or "history") == method and str(p["as_of"]) < first)
 
 
 def _hit_stats(rows: list[dict]) -> dict:
@@ -443,9 +446,10 @@ def _hit_stats(rows: list[dict]) -> dict:
 
 
 def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str | None = None,
-                     unresolvable: int | None = None) -> dict:
+                     unresolvable: int | None = None, unresolvable_ai: int | None = None) -> dict:
     """预测的命中率。按历史数的（history）放在最外层；AI 模式下模型给的（ai）单独算一份放在 `ai` 里，不混在一起。
-    unresolvable：分钟周期里核对不了的条数（`unresolvable_predictions`，带 symbol 查的时候才数得出来，没数就是 None）。"""
+    unresolvable / unresolvable_ai：分钟周期里核对不了的条数，两种方法分开数（`unresolvable_predictions`，
+    带 symbol 查的时候才数得出来，没数就是 None）。"""
     rows = store.resolved_predictions(symbol, timeframe)
     hist = [r for r in rows if r.get("method", "history") == "history"]
     by_ai = [r for r in rows if r.get("method") == "ai"]
@@ -458,12 +462,16 @@ def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str |
         notes.append("分钟周期的预测要趁分析的那根还在能取到的那一段里对答案（分钟 K 只取得到最近一段），滚出去以后就核对不了")
     if unresolvable:
         notes.append(f"{unresolvable} 条分钟周期的预测核对不了：分析的那根已经滚出能取到的那一段，一直算没对过答案的，不进命中率")
-    if total and not hist:
-        notes.append("记下的预测还都没到对答案的时候")
+    # 还能对答案、只是还没到时候的：记下的减去对过的、再减去核对不了的（都核对不了时就没有这一句，免得和上一句对不上）
+    waiting = total - len(hist) - (unresolvable or 0)
+    if waiting > 0 and not hist:
+        notes.append(f"其余 {waiting} 条还没到对答案的时候" if unresolvable else "记下的预测还都没到对答案的时候")
     if total_ai:
         notes.append("AI 模式下模型给的预测单独算，和按历史数的分开对照")
+    if unresolvable_ai:
+        notes.append(f"AI 模式下模型给的另有 {unresolvable_ai} 条核对不了（也是分析的那根滚出去了）")
     return {"symbol": symbol, "timeframe": timeframe, "recorded": total, "unresolvable": unresolvable, **_hit_stats(hist), "notes": notes,
-            "ai": {"recorded": total_ai, **_hit_stats(by_ai)} if total_ai else None}
+            "ai": {"recorded": total_ai, "unresolvable": unresolvable_ai, **_hit_stats(by_ai)} if total_ai else None}
 
 
 # --------------------------------------------------------------- 上一次 ----
