@@ -177,8 +177,10 @@ def test_export_csv_and_json(market, store):
     name, body, media = extras.export(req, "json", store, now=AFTER)
     doc = json.loads(body)
     assert doc["columns"][:2] == ["date", "open"] and len(doc["rows"]) == 30 and "定下来" in doc["note"]
-    with pytest.raises(ChartError, match="Parquet"):
+    with pytest.raises(extras.ParquetMissing, match="pyarrow"):          # 测试的环境里没有 pyarrow（test_chart_export.py）
         extras.export(req, "parquet", store, now=AFTER)
+    with pytest.raises(ChartError, match="CSV、JSON 或 Parquet"):
+        extras.export(req, "xlsx", store, now=AFTER)
 
 
 # ------------------------------------------------------------------ 对比 ----

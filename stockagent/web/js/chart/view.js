@@ -387,6 +387,7 @@ export default class ChartView {
     openMenu(anchor, [
       { label: "导出 CSV（K 线 + 指标）", icon: "copy", onClick: () => this.exportData("csv") },
       { label: "导出 JSON", icon: "copy", onClick: () => this.exportData("json") },
+      { label: "导出 Parquet（要 pyarrow）", icon: "copy", onClick: () => this.exportData("parquet") },
     ], "导出");
   }
 
@@ -400,7 +401,8 @@ export default class ChartView {
       saveBlob(blob, filename);
       toast(`已导出 ${filename}（只含已经定下来的 K 线）`);
     } catch (e) {
-      toast(`导出没成功：${e.message}`);
+      if (e.data && e.data.code === "pyarrow") P.parquetHelp(this, e.message, e.data.link);
+      else toast(`导出没成功：${e.message}`);
     }
   }
 

@@ -54,7 +54,7 @@ e5f382f、3f27809、ecdf0ce（页面里逐项点过以后修的）→ bce5364（
   关着的那段不补；触发时先写日志（留 90 天）再发 `chart.alert_fired` 事件，页面弹提示、响一声。
 - **回放**：在图上点一根开始，前进、后退（← →）、播放、暂停、结束；"往后还有几根"由后端算（`replay.left`）。
 - **对比**（最多 5 只，按百分比叠加）、**模板**（图表类型 + 指标 + 样式）、**截图**（几格图拼成一张 PNG）、
-  **导出**（CSV、JSON，含指标列）、**图上标记**（分红除权、笔记、策略信号、财报、解禁）、**按条件扫一遍**（自选股或给定的
+  **导出**（CSV、JSON、Parquet，含指标列）、**图上标记**（分红除权、笔记、策略信号、财报、解禁）、**按条件扫一遍**（自选股或给定的
   最多 30 只，在最新一根定下来的 K 线上判断）、**盘口**（A 股五档）和画在价格轴里的**盘口梯**、**笔记**。
 - **订单流**：足迹图（格子里显示 买 × 卖 / Delta / 成交量分布 / Delta 分布；POC、70% 价值区、斜着比的失衡、连续失衡）、
   Delta 和 CVD（没有分笔的 K 线推算，推算的画淡一些）、流动性热力图（只有示例数据，见第 7 节）、订单流的警报条件。
@@ -177,6 +177,7 @@ Talyx 的三个内置指标都取它 Market 模块的永续合约数据：资金
 | `modules/chart/README.md` | 模块有哪些功能：图表类型、指标、画线、警报、回放、多图联动、对比、模板、导出；不按时间的图的规矩 |
 | `modules/chart/backend/builtin/`（44 个脚本） | 内置指标的清单和定义；还没做的在 `library.NOT_DONE`（资金费率、未平仓合约量、期现基差要行情模块给币安合约的数据，见第 7 节） |
 | `modules/chart/backend/builtin/session_volume_profile.py`、`modules/chart/backend/pine/volume_profile.py` | 交易时段成交量分布：每天一段（`timeframe.change("D")`）、小 K 线的量按重叠摊、阳线 / 阴线量、控制点（量最大一格，一样大取第一格）、价值区（往量大的一边扩，一样大往上）、从当天开始画、宽 70%、价值区透明度深一档、控制点线横贯当天、24 格 / 70%；小周期的选法 `lower_timeframe`（TradingView 的规则） |
+| `modules/chart/backend/exports.py` | 导出 Parquet 用 pyarrow：`pa.table({列: pa.array(值, 类型)})`，时间列 int64、其余 float64，媒体类型 `application/vnd.apache.parquet`（这里日期按文字，和 CSV 一样） |
 | `modules/chart/backend/projection.py` | 砖形、卡吉、点数、新价线、范围线的换算（格子没填时取 ATR(14)、高低价的走法） |
 | `modules/chart/backend/alert_rules.py` | 警报的操作数和运算；"穿过"要有上一次的值，刚建好的第一次检查只记值不提醒 |
 | `modules/chart/backend/orderflow.py` | Delta = 主动买 − 主动卖；没有逐笔时用小周期推算、再没有用这根自己的涨跌（`_bar_polarity_delta`）；CVD 遇到空的那根照旧往下接 |
@@ -197,7 +198,12 @@ Talyx 的三个内置指标都取它 Market 模块的永续合约数据：资金
 - 警报的描述：线名里已经有指标名的不再重复（"RSI6 下穿 30"，不写"RSI RSI6"；"MACD DIF"照旧）。
 - 选足迹图当条件时，右边要是还停在股价、运算是"上穿"，自动换成"大于 0"（数的是段数）。
 - 上限：一层画线 500 条、警报 200 个、模板 100 个、公式 200 个、笔记 2000 条、布局 60 KB、对比 5 只、扫一遍 30 只。
-- 导出只有 CSV、JSON：Parquet 要装 pyarrow，这一轮不加新的第三方依赖。
+- 导出 Parquet（12-09）：安装包里不加 pyarrow。跑服务的 Python import 得到就在服务里写；import 不到就借运行环境的工作进程
+  （用户在「运行环境 → 装包」里装的包只在那里 import 得到），和运行环境自己的接口一个门槛（`rt.check`：本机或允许了的设备、
+  核对来源、带口令），代码是写死的一小段（`extras.PARQUET_CODE`），60 秒上限；哪里都没有时回 409 `{error, code: "pyarrow",
+  link}`，页面弹一个说明，按钮一步过去（运行环境没开 → `#/runtime/settings`；开了没装 → `#/runtime/packages`；安装包版装不了包，
+  只说改导 CSV），另有「改成导出 CSV」。列的类型照 Talyx 的 `exports.py`：数值列 float64（空值 null），日期是文字（和 CSV 一样）；
+  股票、周期、复权、说明放进文件的 schema 元数据。
 
 ## 6. 验证
 
@@ -220,7 +226,9 @@ Talyx 的三个内置指标都取它 Market 模块的永续合约数据：资金
   12-09 白天补的六项：加密货币（真的币安公开行情）：搜索框输 btcusdt 回车换成 BTC/USDT 日线、切 5 分钟、XRPUSDT 的价格小数位
   4 位；交易时段成交量分布：BTC 5 分钟（1 分钟线只有最近 1000 根，更早的 120 根用 5 分钟线自己摊，图例停留说明写着）、茅台
   30 分钟（摊量用 5 分钟线，每天一个分布、控制点虚线横贯当天，浅色）、茅台日线（60 分钟线只盖住最近几十天，图例写"420 根
-  没画"），没有脚本错误。
+  没画"），没有脚本错误。导出 Parquet：菜单第三项；本机没有 pyarrow、运行环境关着时弹出说明（「去打开运行 Python」指到
+  `#/runtime/settings`），点「改成导出 CSV」照常导出。经运行环境写 Parquet 的整条路只在测试里走过（`tests/test_chart_export.py`：
+  照「装包」的目录放一个替身 pyarrow，工作进程 import 得到、过门槛、带回文件）；真的 pyarrow 这台机器上没装，没试。
   截图在 `docs/progress-report-2026-12-08/chart/`。
 - 页面里点出来、已经修掉的：分钟图成交量图例显示成 84500.00；CVD 报错把指标名说两遍；回放"往后还有"不对；日线足迹图把没录到的
   K 线也变透明；同样的指标重新取数后线没对到新数上、图例丢了；关页面 800 毫秒内的布局没存；Python 示例画不出东西；对比时
@@ -229,7 +237,6 @@ Talyx 的三个内置指标都取它 Market 模块的永续合约数据：资金
 
 ## 7. 没做的
 
-- Parquet 导出（不加 pyarrow）。
 - 资金费率、未平仓合约量、期现基差（加密货币永续合约的数据，要的东西写在 3.5，等行情模块给）。
 - Python 写的指标不能当警报、扫一遍的条件（后台定时跑别人的代码，要先想清楚权限）；公式可以。
 - 流动性热力图没有真实数据：A 股、港股公开接口没有逐档快照；美股等要数据层的 `get_book_snapshots`，现在只有示例。
@@ -252,7 +259,7 @@ Talyx 的三个内置指标都取它 Market 模块的永续合约数据：资金
 - 12-09 白天加密货币那次提交后的全量测试：1918 过、1 条没过——`tests/test_server.py::test_no_api_is_connected_by_default`
   还按 15 个 AI 预设数，助手会话加了 Ollama、LM Studio（92aef35）以后是 17 个。不是图表的文件，没去改。交易时段成交量分布
   那次提交前的一轮：1940 过，除了这条还有 `tests/test_agent_bots.py::test_waking_a_busy_bot_merges_into_one_more_run`
-  （Agent 模块正在写的），也没去动。
+  （Agent 模块正在写的），也没去动。Parquet 那次提交前的一轮（1949 过）这两条都过了（fefdf07 改了预设的个数）。
 
 - 12-09 凌晨几轮全量测试里见过别人的：`tests/test_research_colab.py` 的两条（`stockagent/server/research/colab_entry.py`
   当时还没提交）。07:50 前后那一轮只有图表自己一条旧期望没过（改了警报描述以后的 `test_chart_series.py`），已改。

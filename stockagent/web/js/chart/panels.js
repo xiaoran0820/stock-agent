@@ -1122,6 +1122,21 @@ export function orderflowSheet(view, cell) {
   close = sheet("订单流", body, { wide: true });
 }
 
+/** 导出 Parquet 卡住了（哪里都 import 不到 pyarrow）：说清原因，给一步过去的地方（去装包 / 去打开运行环境），或者改导 CSV。
+ *  text、link 是后端回的（server/chart/api.py 的 parquet_writer）。 */
+export function parquetHelp(view, text, link) {
+  let close = null;
+  const go = link ? h("a", { class: "btn btn-small btn-primary", href: link, onClick: () => close() },
+    link.endsWith("/packages") ? "去装 pyarrow" : "去打开运行 Python") : null;
+  const body = h("div", { class: "ct-panel" },
+    h("p", { class: "ct-desc" }, text),
+    h("div", { class: "ct-actions" }, h("span", { class: "grow" }),
+      h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: () => close() }, "关上"),
+      h("button", { class: "btn btn-small", type: "button", onClick: () => { close(); view.exportData("csv"); } }, "改成导出 CSV"),
+      go));
+  close = sheet("导出 Parquet 要 pyarrow", body);
+}
+
 /** 刚换成足迹图：没有逐笔成交时说一声（图按普通蜡烛画，免得以为坏了）。 */
 export function footprintHint(view, cell) {
   const of = view.meta.orderflow;

@@ -72,7 +72,7 @@ def test_meta_lists_everything_and_wording(client):
     assert len(m["indicators"]) == 48 and len(m["chart_types"]) == 16          # 12-09 加了交易时段成交量分布
     assert {p["id"] for p in m["periods"]} >= {"day", "week", "month", "5m"}
     assert m["drawings"]["undo_steps"] == 100 and len(m["drawings"]["kinds"]) == 13
-    assert m["alerts"]["check_seconds"] == 30 and m["export"]["formats"] == ["csv", "json"]
+    assert m["alerts"]["check_seconds"] == 30 and m["export"]["formats"] == ["csv", "json", "parquet"]
     assert "ma_cross" in {s["id"] for s in m["markers"]["strategies"]}
     no_recommending(json.dumps(m, ensure_ascii=False))
 
@@ -222,7 +222,9 @@ def test_export_compare_markers_scan_profile(client):
     r = client.post("/api/chart/export", params={"format": "csv"}, json={"symbol": "600000.SH", "count": 20})
     assert r.status_code == 200 and 'attachment; filename="600000.SH_day_qfq_' in r.headers["content-disposition"]
     assert r.content.decode("utf-8").lstrip("﻿").count("\n") == 21
-    assert client.post("/api/chart/export", params={"format": "parquet"}, json={"symbol": "600000.SH"}).status_code == 400
+    pq = client.post("/api/chart/export", params={"format": "parquet"}, json={"symbol": "600000.SH"})
+    assert pq.status_code == 409 and pq.json()["code"] == "pyarrow"          # 测试的环境里没有 pyarrow（test_chart_export.py）
+    assert client.post("/api/chart/export", params={"format": "xlsx"}, json={"symbol": "600000.SH"}).status_code == 400
     c = client.post("/api/chart/compare", json={"symbol": "600000.SH", "count": 30, "symbols": ["000001.SZ"]}).json()
     assert len(c["series"][0]["close"]) == 30
     m = client.get("/api/chart/markers", params={"symbol": "600000.SH", "kinds": "signal", "strategy": "ma_cross",

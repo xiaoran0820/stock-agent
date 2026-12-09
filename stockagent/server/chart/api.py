@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from fastapi import Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -52,6 +53,8 @@ def _guard(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except StaleError as exc:
         return JSONResponse({"error": str(exc), "current": exc.current}, status_code=409)
+    except extras.ParquetMissing as exc:          # 页面据 code 给「去装包」这类一步过去的按钮
+        return JSONResponse({"error": str(exc), "code": "pyarrow", "link": exc.link}, status_code=409)
     except (ChartError, strat.StrategyError) as exc:
         raise HTTPException(400, str(exc)) from None
 
@@ -478,10 +481,51 @@ def register(deps):
     def compare(payload: dict = Body(...)):
         return _guard(extras.compare, payload)
 
+    def parquet_writer(request: Request):
+        """写 Parquet：本机的 Python 有 pyarrow 就在这里写；没有就借运行环境的工作进程（用户在「运行环境 → 装包」里装的
+        pyarrow 只在那里 import 得到），和运行环境自己的接口一个门槛（只认本机或允许了的设备、核对来源、带口令）；
+        都不行时说清去哪装（ParquetMissing，页面给一步过去的按钮）。"""
+        def write(columns: dict, meta: dict) -> bytes:
+            got = extras.parquet_local(columns, meta)
+            if got is not None:
+                return got
+            rt = runtime()
+            if rt is None:
+                raise extras.ParquetMissing("本机的 Python 里没有 pyarrow，运行环境模块也没起来，导不了 Parquet。"
+                                            "可以先导出 CSV。")
+            why = rt.why_not()
+            if why and not rt.enabled:
+                raise extras.ParquetMissing("本机的 Python 里没有 pyarrow，要借运行环境转，运行环境还没打开。在「运行环境 → 设置」"
+                                            "里打开运行 Python，再在「装包」里装上 pyarrow，就能导出 Parquet。", "#/runtime/settings")
+            if why:
+                raise extras.ParquetMissing(f"本机的 Python 里没有 pyarrow，要借运行环境转，可现在跑不了：{why.rstrip('。')}。"
+                                            "可以先导出 CSV。")
+            rt.check(request)
+            try:
+                res = rt.run(extras.PARQUET_CODE, {"columns": columns, "meta": meta}, returns=("data",), timeout=60,
+                             label="chart.export")
+            except rt.Problem as exc:
+                raise ChartError(str(exc)) from None
+            if not res.ok:
+                err = res.error or {}
+                if err.get("ename") in ("ModuleNotFoundError", "ImportError"):
+                    if getattr(sys, "frozen", False):
+                        raise extras.ParquetMissing("运行环境里没有 pyarrow，安装包版装不了包（没有 pip）。可以先导出 CSV，"
+                                                    "或者从源码运行时在「运行环境 → 装包」里装 pyarrow。")
+                    raise extras.ParquetMissing("还没装 pyarrow：在「运行环境 → 装包」里装上 pyarrow 以后就能导出 Parquet"
+                                                "（导出 CSV、JSON 不用装）。", "#/runtime/packages")
+                raise ChartError(f"转成 Parquet 没成功：{(err.get('text') or res.status)[:300]}")
+            data = res.values.get("data")
+            if not isinstance(data, (bytes, bytearray)):
+                raise ChartError("转成 Parquet 没成功：运行环境没有给回文件")
+            return bytes(data)
+        return write
+
     @app.post("/api/chart/export")
     def export(request: Request, payload: dict = Body(...), format: str = Query("csv", max_length=8)):  # noqa: A002
         py = py_run if python_gate(request, payload) else None
-        got = _guard(extras.export, payload, format, store, None, py)
+        writer = parquet_writer(request) if format == "parquet" else None
+        got = _guard(extras.export, payload, format, store, None, py, writer)
         if isinstance(got, Response):
             return got
         name, body, media = got

@@ -29,8 +29,46 @@ from .library import ChartError
 
 MAX_COMPARE = 5
 SCAN_MAX = 30                # 一次最多扫几只（A 股逐只取复权日 K，一天一次，见 alerts.Feed）
-EXPORT_FORMATS = ("csv", "json")
-PARQUET_NOTE = "Parquet 要装 pyarrow，这一轮不加新的第三方依赖，所以只有 CSV 和 JSON。"
+EXPORT_FORMATS = ("csv", "json", "parquet")
+PARQUET_NOTE = ("Parquet 要 pyarrow：软件不带它（安装包里不加），本机的 Python 装了就能导；在「运行环境 → 装包」里装的也行，"
+                "那样转换在运行环境的工作进程里做，要先打开运行 Python。")
+PARQUET_MEDIA = "application/vnd.apache.parquet"
+# 运行环境的工作进程里写 Parquet 的代码（本机的 Python 没有 pyarrow、运行环境里装了的时候用）。列的类型照 Talyx 的
+# exports.py：数值列一律 float64（空值是 null）；日期这里是文字（和 CSV 一样，"2024-05-06" 或 "2024-05-06 10:30"）。
+PARQUET_CODE = '''
+import io
+import pyarrow as pa
+import pyarrow.parquet as pq
+table = pa.table({name: pa.array(values, type=pa.string() if name == "date" else pa.float64())
+                  for name, values in columns.items()})
+table = table.replace_schema_metadata({str(k): str(v) for k, v in meta.items()})
+buf = io.BytesIO()
+pq.write_table(table, buf)
+data = buf.getvalue()
+'''
+
+
+class ParquetMissing(ChartError):
+    """导不了 Parquet：哪里都 import 不到 pyarrow。link 是页面上能一步过去的地方（装包、打开运行环境），没有就是 None。"""
+
+    def __init__(self, text: str, link: str | None = None):
+        super().__init__(text)
+        self.link = link
+
+
+def parquet_local(columns: dict, meta: dict) -> bytes | None:
+    """本机的 Python（跑服务的这个）import 得到 pyarrow 就在这里写，import 不到返回 None。"""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        return None
+    table = pa.table({name: pa.array(values, type=pa.string() if name == "date" else pa.float64())
+                      for name, values in columns.items()})
+    table = table.replace_schema_metadata({str(k): str(v) for k, v in meta.items()})
+    buf = io.BytesIO()
+    pq.write_table(table, buf)
+    return buf.getvalue()
 MARKER_KINDS = ("dividend", "note", "signal", "earnings", "lockup")
 
 
@@ -61,10 +99,12 @@ def compare(req: dict, now: datetime | None = None) -> dict:
 
 # ------------------------------------------------------------------ 导出 ----
 
-def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=None) -> tuple[str, bytes, str]:
-    """定下来的 K 线 + 指标列。返回 (文件名, 内容, 类型)。"""
+def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=None,
+           parquet=None) -> tuple[str, bytes, str]:
+    """定下来的 K 线 + 指标列。返回 (文件名, 内容, 类型)。
+    parquet：写 Parquet 的函数 (列, 说明) -> bytes（路由给，本机没有 pyarrow 时借运行环境）；不给就只试本机的。"""
     if fmt not in EXPORT_FORMATS:
-        raise ChartError("只能导出 CSV 或 JSON（" + PARQUET_NOTE + "）")
+        raise ChartError("只能导出 CSV、JSON 或 Parquet")
     b, df, entries = series_mod.frame_for(req, store, now)
     shown_from = min(b.shown_from, len(df))
     table = df.iloc[shown_from:].reset_index(drop=True)
@@ -82,6 +122,13 @@ def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=
             cols[f"{res['short']}_{o['label']}"] = o["values"]
     stamp = table["date"].iloc[-1].strftime("%Y%m%d") if len(table) else "empty"
     base = f"{b.sym.canonical}_{b.period}_{b.adjust}_{stamp}"
+    if fmt == "parquet":
+        meta = {"symbol": b.sym.canonical, "name": b.name, "period": b.period, "adjust": b.adjust,
+                "note": "只含已经定下来的 K 线" + (f"；{b.note}" if b.note else "")}
+        data = (parquet or parquet_local)(cols, meta)
+        if data is None:
+            raise ParquetMissing("本机的 Python 里没有 pyarrow，导不了 Parquet。" + PARQUET_NOTE)
+        return base + ".parquet", data, PARQUET_MEDIA
     if fmt == "json":
         body = {"symbol": b.sym.canonical, "name": b.name, "period": b.period, "adjust": b.adjust,
                 "note": "只含已经定下来的 K 线" + (f"；{b.note}" if b.note else ""), "columns": list(cols),

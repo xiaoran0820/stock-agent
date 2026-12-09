@@ -27,9 +27,16 @@ function runtimeToken() {
   return tokenPromise;
 }
 
-/** 发一个要带运行口令的请求。raw：成功时返回 Response（导出文件用）。 */
-async function sendWithToken(method, path, body, raw, retried = false) {
-  const headers = { "X-Requested-With": "stockagent", "Content-Type": "application/json", [TOKEN_HEADER]: await runtimeToken() };
+/** 发一个要带运行口令的请求。raw：成功时返回 Response（导出文件用）。optional：领不到口令也照发（导出 Parquet：本机有
+ *  pyarrow 时不用运行环境，后端只在要借运行环境时才要口令）。 */
+async function sendWithToken(method, path, body, raw, retried = false, optional = false) {
+  let token = null;
+  try {
+    token = await runtimeToken();
+  } catch (e) {
+    if (!optional) throw e;
+  }
+  const headers = { "X-Requested-With": "stockagent", "Content-Type": "application/json", ...(token ? { [TOKEN_HEADER]: token } : {}) };
   let resp;
   try {
     resp = await fetch(path, { method, credentials: "same-origin", headers, body: JSON.stringify(body) });
@@ -41,10 +48,10 @@ async function sendWithToken(method, path, body, raw, retried = false) {
   if (!resp.ok) {
     if (resp.status === 403 && data && data.code === "token" && !retried) {
       tokenPromise = null;
-      return sendWithToken(method, path, body, raw, true);
+      return sendWithToken(method, path, body, raw, true, optional);
     }
     if (resp.status === 401) window.dispatchEvent(new Event("auth-required"));
-    throw new ApiError((data && data.error) || `请求失败（${resp.status}）`, resp.status);
+    throw new ApiError((data && data.error) || `请求失败（${resp.status}）`, resp.status, data);
   }
   return data;
 }
@@ -126,14 +133,14 @@ export const chartApi = {
   async exportFile(body, format, python = false) {
     const path = `/api/chart/export?${qs({ format })}`;
     let resp;
-    if (python) resp = await sendWithToken("POST", path, body, true);
+    if (python || format === "parquet") resp = await sendWithToken("POST", path, body, true, false, !python);
     else {
       resp = await fetch(path, { method: "POST", credentials: "same-origin",
         headers: { "X-Requested-With": "stockagent", "Content-Type": "application/json" }, body: JSON.stringify(body) })
         .catch(() => { throw new ApiError("连不上服务，请检查网络或确认服务还在运行", 0); });
       if (!resp.ok) {
         const d = await resp.json().catch(() => null);
-        throw new ApiError((d && d.error) || `导出没成功（${resp.status}）`, resp.status);
+        throw new ApiError((d && d.error) || `导出没成功（${resp.status}）`, resp.status, d);
       }
     }
     const cd = resp.headers.get("Content-Disposition") || "";
