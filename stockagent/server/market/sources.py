@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import date, datetime, timedelta
 
-from ...data import crypto, eastmoney, health, nasdaq, sina, tencent, wscn
+from ...data import crypto, eastmoney, futures, health, nasdaq, sina, tencent, wscn
 from ...data import news as news_src
 from ...data.http import DataError
 from ...markets import CN_TZ, parse_symbol
@@ -43,6 +43,7 @@ PROBES = {
     "nasdaq": lambda: nasdaq.next_earnings("AAPL"),
     "wscn": lambda: wscn.macro_calendar(_today(), _today()),
     "binance": lambda: crypto.klines("BTCUSDT", "1d", 1),
+    "binance_futures": lambda: futures.funding_rates("BTCUSDT", 1)["items"] or _empty("没有返回比特币永续的资金费率"),
 }
 NOT_TESTED = {
     "eastmoney_article": "要给一篇具体的文章才能测，打开快讯里的文章时会用到它",

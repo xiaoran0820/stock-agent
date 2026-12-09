@@ -88,6 +88,9 @@ SOURCES: tuple[Source, ...] = (
     Source("binance", "Binance 公开行情", "Binance", (("data-api.binance.vision", ""),),
            ("加密货币行情和 K 线", "加密货币成交、盘口的录制（订单流）"),
            "官方文档里的行情专用地址，不要密钥、没有账户接口；按权重限流（每分钟 6000），全部交易对的 24 小时行情一次算 80。"),
+    Source("binance_futures", "Binance 合约公开行情", "Binance", (("fapi.binance.com", ""),),
+           ("图表的资金费率、未平仓合约量、期现基差（U 本位永续）",),
+           "官方的公开行情接口，不要密钥，只用行情、不碰账户；未平仓合约量只有最近 30 天。"),
 )
 
 _BY_ID = {s.id: s for s in SOURCES}

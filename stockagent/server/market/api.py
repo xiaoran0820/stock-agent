@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Optional
 
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from ...data import crypto as crypto_src
 from ...data import health
 from ...data import service as ds
-from ...data import tencent
+from ...data import futures, tencent
 from ...data.http import DataError
 from ...markets import MARKET_TZ, SymbolError
 from ..app import list_field, opt_list_field
@@ -178,6 +179,35 @@ def minute_bars_json(symbol: str, period: int, count: int | None, final_only: bo
 
 # ------------------------------------------------------------ 工具（给助手） ----
 
+DERIVS_TTL = 30.0
+_derivs_cache: dict = {}
+_derivs_lock = threading.Lock()
+
+
+def _derivs_cached(kind: str, args: dict, load):
+    """永续合约的三样：同样的参数 DERIVS_TTL 秒内用上次的结果（图表一张图要三样、助手也可能连着问）。取不到的
+    （DataError，比如这个币没有永续合约）也记 DERIVS_TTL 秒，免得每次刷新都再去碰一次；参数不对的不发请求，不用记。"""
+    key = (kind, tuple(sorted((k, str(v)) for k, v in args.items())))
+    now = time.monotonic()
+    with _derivs_lock:
+        hit = _derivs_cache.get(key)
+    if hit and now - hit[0] < DERIVS_TTL:
+        if isinstance(hit[1], DataError):
+            raise DataError(str(hit[1]))
+        return hit[1]
+    try:
+        value = load()
+    except DataError as exc:
+        value = exc
+    with _derivs_lock:
+        if len(_derivs_cache) > 200:
+            _derivs_cache.clear()
+        _derivs_cache[key] = (now, value)
+    if isinstance(value, DataError):
+        raise value
+    return value
+
+
 def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
            hub: "providers_mod.Hub | None" = None) -> list[dict]:
     def t_overview(args: dict):
@@ -226,6 +256,23 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
         return orderflow.bars(recorder, symbol, int(args.get("period") or 1), int(args.get("count") or 200),
                               None if end is None else int(end), None if step is None else float(step),
                               bool(args.get("levels")))
+
+    # 永续合约的三样（data/futures.py）：图表的资金费率、未平仓合约量、期现基差经 deps.registry.read 调，参数和返回照
+    # docs/tx-chart-notes.md 3.5 定的。参数不对抛 ValueError，取不到抛 DataError。同样的请求 30 秒内用上次的。
+    def opt(args: dict, key: str, default):
+        return default if args.get(key) is None else args[key]        # 给了 null 当没给
+
+    def t_funding(args: dict):
+        return _derivs_cached("funding", args, lambda: futures.funding_rates(
+            str(args.get("symbol") or ""), opt(args, "count", 500), args.get("end")))
+
+    def t_open_interest(args: dict):
+        return _derivs_cached("oi", args, lambda: futures.open_interest(
+            str(args.get("symbol") or ""), opt(args, "period", 60), opt(args, "count", 500), args.get("end")))
+
+    def t_mark_index(args: dict):
+        return _derivs_cached("mark", args, lambda: futures.mark_index(
+            str(args.get("symbol") or ""), opt(args, "period", 60), opt(args, "count", 500), args.get("end")))
 
     def t_provider_bars(args: dict):
         source = str(args.get("source") or "").strip()
@@ -278,6 +325,37 @@ def _tools(wl: Watchlists, recorder: "orderflow.Recorder | None" = None,
              "markets": {"type": "array", "items": {"type": "string", "enum": ["CN", "US", "MACRO"]}},
              "min_importance": {"type": "integer", "minimum": 1, "maximum": 3}}},
          "handler": t_events},
+        {"name": "market_funding_rates", "title": "查永续合约的资金费率",
+         "description": "加密货币 U 本位永续合约（币安）每次结算的资金费率，旧的在前：ts 是结算时刻（unix 秒，UTC），"
+                        "rate 是小数（0.0001 就是 0.01%），mark 是结算时的标记价。symbol 写成 BTCUSDT 这样；count 1~1000；"
+                        "end 是 unix 秒，不给就是到现在。只读行情。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "symbol": {"type": "string", "maxLength": 20, "description": "交易对，如 BTCUSDT（指同名的 U 本位永续）"},
+             "count": {"type": "integer", "minimum": 1, "maximum": futures.FUNDING_MAX},
+             "end": {"type": "integer", "minimum": 0}}, "required": ["symbol"]},
+         "handler": t_funding},
+        {"name": "market_open_interest", "title": "查永续合约的未平仓合约量",
+         "description": "加密货币 U 本位永续合约（币安）的未平仓合约量，旧的在前：ts 是这个点的时刻（unix 秒），oi 折成基础币，"
+                        "value 折成 USDT。period 是分钟：5、15、30、60、240、1440；币安只给最近 30 天；count 1~500。只读行情。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "symbol": {"type": "string", "maxLength": 20, "description": "交易对，如 BTCUSDT"},
+             "period": {"type": "integer", "enum": sorted(futures.OI_PERIODS)},
+             "count": {"type": "integer", "minimum": 1, "maximum": futures.OI_MAX},
+             "end": {"type": "integer", "minimum": 0}}, "required": ["symbol"]},
+         "handler": t_open_interest},
+        {"name": "market_mark_index", "title": "查永续合约的标记价和指数价",
+         "description": "加密货币 U 本位永续合约（币安）每根 K 线收盘时的标记价和指数价，旧的在前：open_time 是这根开始的毫秒（UTC），"
+                        "期现基差 = (标记价 − 指数价) ÷ 指数价。period 是分钟：1、5、15、30、60、240、1440；count 1~1500；"
+                        "last_final 说最后一根走完没有。只读行情。",
+         "effects": ["read"],
+         "input_schema": {"type": "object", "properties": {
+             "symbol": {"type": "string", "maxLength": 20, "description": "交易对，如 BTCUSDT"},
+             "period": {"type": "integer", "enum": sorted(futures.MARK_PERIODS)},
+             "count": {"type": "integer", "minimum": 1, "maximum": futures.MARK_MAX},
+             "end": {"type": "integer", "minimum": 0}}, "required": ["symbol"]},
+         "handler": t_mark_index},
         {"name": "market_watchlist_events", "title": "查自选表的事件",
          "description": "某个自选表（list_id，0 是默认自选）里每只股票最近和接下来的事件：财报、分红送转、限售解禁、已发生的除权除息。",
          "effects": ["read"],
