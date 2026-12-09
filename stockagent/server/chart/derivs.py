@@ -2,8 +2,9 @@
 Derivatives Basis 三个内置指标要的）。
 
 数据归行情模块（`stockagent/data/**`、`server/market/**`），经注册表的只读工具给，约定写在 docs/tx-chart-notes.md 3.5：
-`market_funding_rates`、`market_open_interest`、`market_mark_index`，只用不要密钥的公开接口（币安 U 本位永续）。
-图表这边只取数、按 K 线对齐；工具没登记（行情模块还没做、没起来）时，指标那一行写明，图照常画。
+`market_funding_rates`、`market_open_interest`、`market_mark_index`，只用不要密钥的公开接口（币安 U 本位永续，
+行情模块 12-09 登记，见 docs/tx-market-notes.md 第 13 节）。图表这边只取数、按 K 线对齐；工具调不了（行情模块没起来）、
+取不到、一条都没有时，指标那一行写明原因，图照常画。
 
 对齐（时间一律 UTC；加密货币的分钟线按结束的时刻记，日线按开始那天，周线、月线按这一段最后一天）：
 - 资金费率：每根取结束时刻以前最近的一次结算，也就是从这次结算起一直用到下一次（Talyx 的画法）；
@@ -13,8 +14,9 @@ Derivatives Basis 三个内置指标要的）。
   同样长的，日线用 4 小时，周线、月线用 1 天；币安只给最近 30 天，更早的空着；
 - 标记价、指数价：它们的 K 线按结束的时刻放进 K 线，同一根里有几根时取最后一根（周线、月线用日线）。
 
-同样的请求 60 秒内只取一次：分钟图 30 秒刷新一次，三个指标各取各的；请求的截止时刻取整到分钟，同一分钟里的几次
-刷新是同一个请求。
+截止时刻给最后一根结束和现在里早的那个，取整到分钟；同样的请求 60 秒内只取一次（分钟图 30 秒刷新一次，三个指标各取
+各的，同一分钟里的几次刷新是同一个请求）。给了截止时刻却一条都没有（没有这个永续合约、OI 早于最近 30 天）时，行情模块
+回空列表加一句说明，指标那一行照它的说明写。
 """
 
 from __future__ import annotations
@@ -153,7 +155,7 @@ def _fetch(read, kind: str, args: dict) -> dict:
     try:
         got = read(tool, args)
     except ToolUnavailable:
-        raise ChartError(f"行情模块没给{NAMES[kind]}的数据（还没做，或者没起来），这一项先空着") from None
+        raise ChartError(f"行情模块没给{NAMES[kind]}的数据（它多半没起来，「看板」页上会写原因），这一项先空着") from None
     except (DataError, ValueError) as exc:
         raise ChartError(f"{NAMES[kind]}没取到：{exc}") from None
     except Exception as exc:                    # noqa: BLE001 别的模块出了错不该把整张图拖垮
@@ -174,7 +176,11 @@ def load(kind: str, read, symbol: str, df: pd.DataFrame, period: str, now: float
     if not len(ends):
         return {}
     args = request(kind, symbol, period, starts, ends, time.time() if now is None else now)
-    items = _fetch(read, kind, args)["items"]
+    got = _fetch(read, kind, args)
+    items = got["items"]
+    if not items:                               # 没有这个永续合约、那时还没上市、OI 早于最近 30 天（行情模块给说明）
+        notes = [x for x in got.get("notes") or [] if isinstance(x, str) and x.strip()]
+        raise ChartError(f"{NAMES[kind]}一条都没有" + (f"：{notes[-1].strip()}" if notes else ""))
     if kind == "funding":
         return align_funding(items, starts, ends)
     if kind == "oi":

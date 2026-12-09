@@ -187,7 +187,7 @@ def test_the_indicator_row_says_why_when_there_is_nothing_to_draw():
             raise exc
         return read
 
-    with pytest.raises(ChartError, match="行情模块没给资金费率的数据（还没做，或者没起来）"):
+    with pytest.raises(ChartError, match="行情模块没给资金费率的数据（它多半没起来，「看板」页上会写原因）"):
         lib.compute("funding_rate", {}, df, ctx(raising(ToolUnavailable("没有这个工具"))))
     with pytest.raises(ChartError, match="未平仓合约量没取到：合约接口连不上"):
         lib.compute("open_interest", {}, df, ctx(raising(DataError("合约接口连不上"))))
@@ -195,6 +195,11 @@ def test_the_indicator_row_says_why_when_there_is_nothing_to_draw():
         lib.compute("derivatives_basis", {}, df, ctx(raising(KeyError("items"))))
     with pytest.raises(ChartError, match="格式不对"):
         lib.compute("funding_rate", {}, df, ctx(lambda name, args: {"items": "不是列表"}))
+    with pytest.raises(ChartError, match="资金费率没取到：币安合约没有 XYZUSDT 的资金费率：多半是没有这个永续合约"):
+        lib.compute("funding_rate", {}, df, ctx(raising(DataError("币安合约没有 XYZUSDT 的资金费率：多半是没有这个永续合约"))))
+    with pytest.raises(ChartError, match="未平仓合约量一条都没有：要的时间早于最近 30 天，币安不给。"):     # 回空列表加说明
+        lib.compute("open_interest", {}, df, ctx(lambda name, args: {"items": [], "notes": [
+            "数据来自币安合约的公开行情。", "要的时间早于最近 30 天，币安不给。"]}))
     with pytest.raises(ChartError, match="行情模块没给"):                           # 这条路没接上注册表也这么说
         lib.compute("funding_rate", {}, df, {"period": "day", "derivs": derivs.loader(BTC, "day", None, NOW)})
 

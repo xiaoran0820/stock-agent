@@ -1238,7 +1238,7 @@ INDICATORS: tuple[Indicator, ...] = (
 BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 
 # Talyx 内置而这里没做的，和原因（给 notes 和 /api/chart/meta 用）
-NOT_DONE: tuple = ()          # 资金费率、未平仓合约量、期现基差 12-09 做了图表这边，数据等行情模块给（derivs.py）
+NOT_DONE: tuple = ()          # 资金费率、未平仓合约量、期现基差 12-09 做完：数据经注册表取行情模块的三个工具（derivs.py）
 
 CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流", "衍生品")
 
