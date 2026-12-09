@@ -232,7 +232,7 @@ def validate_decision(
             final_pos_pct = 0.0
             suffix = "；".join(downgrade_reasons)
             prefix = f"{final_notes} | " if final_notes else ""
-            final_notes = f"{prefix}[自动降级为 observe] {suffix}"
+            final_notes = f"{prefix}[自动降成观察] {suffix}"
 
     decision = Decision(
         action=final_action,

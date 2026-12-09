@@ -461,7 +461,7 @@ def prediction_stats(store: PaStore, symbol: str | None = None, timeframe: str |
     if total and not hist:
         notes.append("记下的预测还都没到对答案的时候")
     if total_ai:
-        notes.append("AI 模式下模型给的预测单独算（ai），和按历史数的分开对照")
+        notes.append("AI 模式下模型给的预测单独算，和按历史数的分开对照")
     return {"symbol": symbol, "timeframe": timeframe, "recorded": total, "unresolvable": unresolvable, **_hit_stats(hist), "notes": notes,
             "ai": {"recorded": total_ai, **_hit_stats(by_ai)} if total_ai else None}
 

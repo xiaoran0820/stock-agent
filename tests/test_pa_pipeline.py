@@ -257,7 +257,7 @@ def _pat(scope, n, avg, base, win=0.6, name="沪深300"):
             "detail": {"pool": {"id": "hs300", "name": name}} if scope != "single" else {}}
     reasons = []
     if n < 30:
-        reasons.append(f"sample_size={n} < 30")
+        reasons.append(f"样本只有 {n} 笔，不到 30 笔")
     if base is None or avg < base:
         reasons.append("平均每笔低于对照")
     item["qualified"] = not reasons
@@ -299,7 +299,7 @@ def test_gate_three_prefers_the_stock_itself_and_explains_failures():
 
     thin = _pat("single", 12, 2.0, 0.1)
     ok, note, cited, _ = pl.evidence_gate([thin], DEFAULT_THRESHOLD, 2.5, True, st)
-    assert not ok and cited is None and "没达标" in note and "12 < 30" in note
+    assert not ok and cited is None and "没达标" in note and "样本只有 12 笔，不到 30 笔" in note and "sample_size" not in note
 
     ok, note, cited, edge = pl.evidence_gate([single], DEFAULT_THRESHOLD, 2.5, False, st)
     assert not ok and "没有计划" in note and edge is None

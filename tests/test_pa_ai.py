@@ -139,7 +139,8 @@ def test_both_stages_pass_and_usage_goes_into_the_record(llm, tmp_path, patterns
 
     assert r["mode"] == "ai" and r["decision"]["action"] == "trade"
     assert r["usage"] == {"input_tokens": 2400, "output_tokens": 100, "model": "test-model", "provider": "other",
-                          "calls": 2}
+                          "provider_name": "其他服务", "calls": 2}
+    assert r["ai"]["provider"] == "other" and r["ai"]["provider_name"] == "其他服务"    # 编号记账用，名字给人看
     assert r["plan"]["source"] == "ai" and r["plan"]["entry"] == base["plan"]["entry"]
     assert set(r["plan"]["basis"]) == {"entry", "stop_loss", "take_profit", "position"}
     assert all(c["ok"] for c in r["checks"]), [c for c in r["checks"] if not c["ok"]]
@@ -148,7 +149,7 @@ def test_both_stages_pass_and_usage_goes_into_the_record(llm, tmp_path, patterns
     assert problems(r, "diagnosis") == [[]] and problems(r, "decision") == [[]]
     assert r["tree"]["stopped_at"] is None and "模型选的" in r["tree"]["reason"]
     assert r["ai"]["overrides"] == [] and r["ai"]["program"]["action"] == "trade"
-    assert r["notes"][1].startswith("AI 模式（other · test-model）")
+    assert r["notes"][1].startswith("AI 模式（其他服务 · test-model）")          # 写服务的名字，不写预设编号
     assert "策略是纪律，不是预测：每个结论都附上了证据、对照和局限" in r["notes"]
     assert r["next_bar"]["basis"]["method"] == "ai" and r["next_bar"]["probabilities"] == {"up": 50, "down": 30, "flat": 20}
     assert r["next_phase"]["unpredictable"] is True and r["next_phase"]["phase"] is None

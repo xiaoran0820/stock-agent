@@ -184,7 +184,8 @@ class _Session:
     profiles: object
     deadline: float
     model: str = ""
-    provider: str = ""
+    provider: str = ""                  # 预设编号（other、deepseek……），记账用
+    provider_name: str = ""             # 给人看的名字（其他服务、DeepSeek……）
     input_tokens: int = 0
     output_tokens: int = 0
     calls: int = 0
@@ -197,6 +198,7 @@ class _Session:
         except oneshot.NotConnected as exc:
             raise _Degrade(str(exc)) from None
         self.model, self.provider = profile.model, profile.provider
+        self.provider_name = str(getattr(profile, "provider_name", "") or "")
 
     def ask(self, system: str, user: str) -> dict:
         from ...brain import oneshot
@@ -247,7 +249,7 @@ class _Session:
         if not self.calls:
             return None
         return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "model": self.model,
-                "provider": self.provider, "calls": self.calls}
+                "provider": self.provider, "provider_name": self.provider_name, "calls": self.calls}
 
 
 # ------------------------------------------------------------------ 第一阶段 ----
@@ -542,7 +544,8 @@ def _degraded(base: dict, session: _Session, reason: str) -> dict:
     notes = list(base["notes"])
     notes.insert(1, f"AI 模式没用上：{reason}。下面是程序模式的结果")
     return {**base, "mode": "ai_degraded", "notes": notes, "usage": session.usage(),
-            "ai": {"model": session.model, "provider": session.provider, "stages": session.stages, "reason": reason}}
+            "ai": {"model": session.model, "provider": session.provider, "provider_name": session.provider_name,
+                   "stages": session.stages, "reason": reason}}
 
 
 def _run(session: _Session, base: dict, bars: pl.Bars, feats: KlineFeatures, snap: Snapshot, st: Stance, risk: float,
@@ -573,7 +576,7 @@ def _run(session: _Session, base: dict, bars: pl.Bars, feats: KlineFeatures, sna
             notes_extra.append(f"模型给的{'下一根' if kind == 'next_bar' else '下一段'}预测没过程序核对，这一块用的是按历史数的频率")
             continue
         public = {"unpredictable": p["unpredictable"], pick_key: p[pick_key], "probabilities": p["probabilities"],
-                  "reasoning": p["reasoning"], "basis": {**base[kind]["basis"], "method": "ai"}, "note": texts.PREDICTION_NOTE}
+                  "reasoning": p["reasoning"], "basis": {**base[kind]["basis"], "method": "ai"}, "note": texts.AI_PREDICTION_NOTE}
         ai_preds[kind] = public
         if kind == "next_bar":
             next_bar = public
@@ -737,7 +740,7 @@ def _run(session: _Session, base: dict, bars: pl.Bars, feats: KlineFeatures, sna
                               "决策引用的证据重新核对没过，结论降成观察：" + "；".join(verdict.downgrade_reasons))}])
 
     notes = list(base["notes"])
-    head = (f"AI 模式（{session.provider} · {session.model}）：诊断和决策由模型填写，程序逐条核对；"
+    head = (f"AI 模式（{session.provider_name or session.provider} · {session.model}）：诊断和决策由模型填写，程序逐条核对；"
             "闸门由程序重算，模型说了不算")
     notes[1:1] = [head, *overrides, *notes_extra]
     result = {
@@ -745,8 +748,8 @@ def _run(session: _Session, base: dict, bars: pl.Bars, feats: KlineFeatures, sna
         "plan": plan_public, "draft": draft, "checks": checks,
         "previous": pl._previous_public(prev, decision["action"], decision["direction"], store, bars),
         "next_bar": next_bar, "next_phase": next_phase, "usage": session.usage(),
-        "ai": {"model": session.model, "provider": session.provider, "stages": session.stages,
-               "confidence_used": eff_conf, "proposal": proposal_public, "overrides": overrides,
+        "ai": {"model": session.model, "provider": session.provider, "provider_name": session.provider_name,
+               "stages": session.stages, "confidence_used": eff_conf, "proposal": proposal_public, "overrides": overrides,
                "program": {"trend": snap.trend, "cycle_position": snap.cycle_position, "confidence": snap.confidence,
                            "action": base["decision"]["action"], "direction": base["decision"]["direction"],
                            "order_type": base["decision"]["order_type"], "reason": base["tree"]["reason"]}},

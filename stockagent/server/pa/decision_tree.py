@@ -63,34 +63,34 @@ DECISION_NODES: tuple[TreeNodeSpec, ...] = (
         "g1_trend_alignment",
         7,
         "decision",
-        "闸门一：拟交易方向与第 1 问的趋势同向吗？不同向只许 observe。"
+        "闸门一：拟交易方向与第 1 问的趋势同向吗？不同向只能观察。"
         "（同时要求诊断把握度够这一档倾向的下限、不和上一次还没结束的计划反向；A 股不出做空方向）",
     ),
     TreeNodeSpec(
         "g2_rr_ratio",
         8,
         "decision",
-        "闸门二：按关键位算出的止损距离，对应目标位盈亏比达到 2 吗？不到只许 observe。"
+        "闸门二：按关键位算出的止损距离，对应目标位盈亏比达到 2 吗？不到只能观察。"
         "（2 是保守这一档的下限；均衡 1.5、激进 1.2、极度激进 1.0，1.0 是四档共同的底线）",
     ),
     TreeNodeSpec(
         "g3_evidence_threshold",
         9,
         "decision",
-        "闸门三：量化证据达标吗（sample_size>=30 且 out_of_sample=true）？不达标只许 observe。"
+        "闸门三：量化证据达标吗（样本至少 30 笔、有样本外验证）？不达标只能观察。"
         "（另外要求平均收益不低于对照，交易者方程的余量够这一档倾向的要求）",
     ),
     TreeNodeSpec(
         "g4_risk_budget",
         10,
         "decision",
-        "闸门四：拟开仓位在本策略单笔风险额度内吗？超额则按额度缩放或 skip。",
+        "闸门四：拟开仓位在本策略单笔风险额度内吗？超额就按额度缩小，缩不了就不做。",
     ),
     TreeNodeSpec(
         "g5_entry_method",
         11,
         "decision",
-        "通过全部闸门后选入场方式：回踩关键位未破用限价；放量突破关键位用突破单；信号强且量能扩张可用市价；其余 skip 并写明原因。",
+        "通过全部闸门后选入场方式：回踩关键位未破用限价；放量突破关键位用突破单；信号强且量能扩张可用市价；其余不做，写明原因。",
     ),
 )
 
@@ -191,9 +191,9 @@ def evaluate_decision_tree(
     if g1_ok:
         g1_note = "同向通过"
     elif blockers:
-        g1_note = "；".join(blockers) + "，降级为 observe"
+        g1_note = "；".join(blockers) + "，降成观察"
     else:
-        g1_note = "方向与趋势不同向，降级为 observe"
+        g1_note = "方向与趋势不同向，降成观察"
     records.append(
         NodeRecord(
             "g1_trend_alignment",
@@ -221,7 +221,7 @@ def evaluate_decision_tree(
             "decision",
             rr_ratio,
             rr_ok,
-            rr_note or ("盈亏比达标" if rr_ok else f"盈亏比 {rr_ratio:.2f} < {min_rr:.1f}，降级为 observe"),
+            rr_note or ("盈亏比达标" if rr_ok else f"盈亏比 {rr_ratio:.2f}，不到 {min_rr:.1f}，降成观察"),
         )
     )
     if not rr_ok:
@@ -240,7 +240,7 @@ def evaluate_decision_tree(
             "decision",
             bool(evidence_qualified),
             bool(evidence_qualified),
-            evidence_note or ("量化证据达标" if evidence_qualified else "量化证据未达标，降级为 observe"),
+            evidence_note or ("量化证据达标" if evidence_qualified else "量化证据没达标，降成观察"),
         )
     )
     if not evidence_qualified:
@@ -262,7 +262,7 @@ def evaluate_decision_tree(
             risk_ok,
             risk_note or ("额度内通过"
                           if within_risk_budget
-                          else ("已按额度缩放通过" if scaled_to_budget else "超出单笔风险额度且未缩放，skip")),
+                          else ("已按额度缩放通过" if scaled_to_budget else "超出单笔风险额度又没缩小，不做")),
         )
     )
     if not risk_ok:

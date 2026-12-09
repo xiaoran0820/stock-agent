@@ -211,7 +211,7 @@ def test_decision_trade_auto_downgrades_when_evidence_below_threshold():
     assert res_small.decision.action == "observe"
     assert res_small.decision.order_type == "none"
     assert res_small.decision.position_size_pct == 0.0
-    assert "自动降级为 observe" in res_small.decision.notes
+    assert "自动降成观察" in res_small.decision.notes and "observe" not in res_small.decision.notes
 
     # 案例 2：样本数达标但缺少样本外验证
     ev_in_sample = _make_evidence("ev_insample", sample_size=50, out_of_sample=False)

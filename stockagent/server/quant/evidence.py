@@ -129,9 +129,9 @@ class Evidence:
     def _failures(self, threshold: EvidenceThreshold, context: Mapping[str, object] | None) -> list[str]:
         reasons: list[str] = []
         if self.sample_size < threshold.min_sample_size:
-            reasons.append(f"sample_size={self.sample_size} < {threshold.min_sample_size}")
+            reasons.append(f"样本只有 {self.sample_size} 笔，不到 {threshold.min_sample_size} 笔")
         if threshold.require_out_of_sample and not self.out_of_sample:
-            reasons.append("out_of_sample=False（缺少样本外验证）")
+            reasons.append("缺少样本外验证")
         if threshold.require_beat_baseline:
             base = (context or {}).get("baseline_avg_return_pct")
             if not _is_number(base):
@@ -155,7 +155,7 @@ class Evidence:
         reasons = self._failures(threshold, context)
         if not reasons:
             return None
-        return f"{self.evidence_id} 未达标: " + "，".join(reasons)
+        return f"{self.evidence_id} 没达标：" + "，".join(reasons)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> "Evidence":
