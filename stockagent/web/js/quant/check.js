@@ -346,6 +346,33 @@ export class CheckPart {
     this.ctx.go("check/robust");
   }
 
+  /** 运行记录里看一次扫描、滚动验证、稳健性检查：画法和这里一样，图另起一组（不碰这一栏自己的）。返回 { el, charts }。 */
+  async viewFor(kind, r) {
+    this.bt = this.bt || await this.ctx.load("backtest");
+    const charts = new Charts();
+    const el = kind === "sweep" ? this.sweepView(r) : kind === "walk" ? this.walkView(r, charts) : this.robustView(r, charts);
+    return { el, charts };
+  }
+
+  /** 换成一次运行的规格（运行记录"拿去再算"）：底填回「策略回测」，范围和设置填回那个子栏。
+   *  扫描、滚动验证的规格是 {base, axes, metric, …}；稳健性检查的规格就是底，范围看结果里的 axes（given_axes 时才是给过的）。 */
+  async loadRun(kind, spec, result = {}) {
+    this.bt = this.bt || await this.ctx.load("backtest");
+    const base = kind === "robust" ? spec : spec.base;
+    if (base) this.bt.loadSpec(base);
+    let now = base;
+    try { now = this.bt.readSpec(); } catch (e) { /* 表单没填好时按原来的规格算"现在是" */ }
+    const axes = kind === "robust" ? (result.given_axes ? result.axes : null) : spec.axes;
+    if (axes && axes.length) this.axes[kind].setAxes(now, axes.map((a) => ({ name: a.name, values: a.values })));
+    if (kind === "sweep" && spec.metric) this.metric.value = spec.metric;
+    if (kind === "walk") {
+      if (spec.metric) this.walkMetric.value = spec.metric;
+      if (spec.train_days) this.train.value = spec.train_days;
+      if (spec.test_days) this.test.value = spec.test_days;
+      this.anchored.checked = Boolean(spec.anchored);
+    }
+  }
+
   showResult(id, r, runId) {
     if (this.charts[id]) this.charts[id].clear();
     this.charts[id] = new Charts();

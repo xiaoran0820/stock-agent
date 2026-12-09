@@ -114,10 +114,33 @@ export class AllocPart {
       const run = await lastRun("allocation", this.picker.value()) || await lastRun("allocation");
       if (!run) { fill(this.msg, h("p", { class: "hint q-pad" }, "还没有算过资产配置。")); return; }
       const full = await qa.run(run.id);
-      if (full.result) this.showResult(full.result, full.id);
+      if (full.result) {
+        this.loadSpec(full.spec);
+        this.showResult(full.result, full.id);
+      }
     } catch (e) {
       fill(this.msg, errorView(e));
     }
+  }
+
+  /** 换成一份规格（"看上一次的结果"、运行记录"拿去再算"时用）：池子、选的股票、办法、设置。 */
+  loadSpec(spec) {
+    if (!spec) return;
+    if (spec.pool && spec.pool !== this.picker.value()) {
+      this.ctx.setPool(spec.pool);
+      this.members = [];
+    }
+    this.picked = new Set(spec.symbols || []);
+    if (spec.methods && spec.methods.length) for (const m of this.methodBoxes) m.box.checked = spec.methods.includes(m.id);
+    if (spec.lookback !== undefined) this.lookback.value = spec.lookback;
+    if (spec.rebalance !== undefined) this.rebalance.value = spec.rebalance;
+    if (spec.max_weight !== undefined) this.maxWeight.value = Math.round(spec.max_weight * 1000) / 10;
+    if (spec.risk_aversion !== undefined) this.gamma.value = spec.risk_aversion;
+    if (spec.shrink) this.shrink.value = spec.shrink;
+    this.start.value = spec.start || "";
+    this.end.value = spec.end || "";
+    if (this.members.length) this.paintMembers();
+    else this.loadMembers();
   }
 
   async run() {
@@ -137,50 +160,14 @@ export class AllocPart {
 
   showResult(r, runId) {
     if (this.charts) this.charts.clear();
-    this.charts = new Charts();
+    const view = allocResult(this.ctx, r);
+    this.charts = view.charts;
     this.result = r;
     this.runId = runId;
-    const st = r.settings || {};
+    swap(this.resultSlot, view.el);
     const ms = r.methods || [];
-    const head = panel("资产配置", { aside: dataLine(r, this.ctx) },
-      h("div", { class: "q-pad" },
-        h("p", { class: "q-setting-line" }, `${st.assets} 只 · 回看 ${st.lookback} 天 · 每 ${st.rebalance} 天调整 · 单只上限 ${pct(st.max_weight, 0)} · γ = ${st.risk_aversion} · ${st.shrink === "none" ? "不收缩" : "Ledoit–Wolf 收缩"}`),
-        holdoutLine(r.holdout)),
-      table([
-        { label: "办法", get: (m) => m.name, title: "", cls: "text" },
-        { label: "年化收益", get: (m) => ret(m.summary.annual_return) },
-        { label: "年化波动", get: (m) => pct(m.summary.annual_vol) },
-        { label: "夏普", get: (m) => fx(m.summary.sharpe, 2) },
-        { label: "最大回撤", get: (m) => spct(m.summary.max_drawdown) },
-        { label: "总收益", get: (m) => ret(m.summary.total_return, 0) },
-        { label: "年换手", get: (m) => pct(m.summary.annual_turnover, 0) },
-        { label: "有效只数", get: (m) => fx(m.summary.effective_n, 1), title: "1 / Σ权重²：权重越集中越小" },
-        { label: "最大权重", get: (m) => pct(m.summary.max_weight, 0) },
-      ], ms, { caption: "各办法的结果" }),
-      h("div", { class: "q-pad" }, h("ul", { class: "q-explain" }, ...ms.map((m) => h("li", {}, h("b", {}, m.name), "：", m.explain)))));
-    const equity = r.dates && r.dates.length ? panel("净值", { aside: "按当天收盘价调整，没算成本" },
-      h("div", { class: "q-pad" }, this.charts.add(lineChart({ dates: r.dates, scale: "mult", label: "各办法的净值",
-        lines: ms.map((m) => ({ label: m.name, values: m.equity })) })))) : null;
-    const dd = r.dates && r.dates.length ? panel("回撤", { aside: "离前高跌了多少" },
-      h("div", { class: "q-pad" }, this.charts.add(lineChart({ dates: r.dates, scale: "frac", height: 180, label: "各办法的回撤",
-        lines: ms.map((m) => ({ label: m.name, values: m.drawdown, thin: true })) })))) : null;
-    const latest = r.latest || {};
-    const lm = latest.methods || [];
-    const weights = latest.rows && latest.rows.length ? panel(`最近一次调整的权重（${latest.date}）`, { aside: "括号里是对组合波动的贡献（风险贡献）" },
-      table([
-        { label: "代码", get: (x) => x.symbol, cls: "text" },
-        { label: "名称", get: (x) => x.name || "", cls: "text" },
-        { label: "年化波动", get: (x) => pct(x.vol) },
-        { label: "回看期平均收益（年化）", get: (x) => spct(x.mean_return) },
-        ...lm.map((m) => ({ label: m.name, get: (x) => (x[m.id] ? h("span", {}, pct(x[m.id].weight), h("span", { class: "q-risk" }, `（${pct(x[m.id].risk, 0)}）`)) : "—") })),
-      ], latest.rows, { limit: 30, caption: "最近一次调整的权重" }),
-      metrics(lm.map((m) => ({ k: m.name, v: pct(m.vol), s: `预估年化波动 · 有效 ${fx(m.effective_n, 1)} 只` })))) : null;
-    const corr = latest.correlation && latest.correlation.length ? panel("相关系数（最近的回看窗口）", { aside: "越深越相关；紫色是负相关" },
-      h("div", { class: "q-pad" }, corrTable((latest.rows || []).map((x) => x.symbol), latest.correlation))) : null;
-    const foot = r.notes && r.notes.length ? panel("说明", {}, h("div", { class: "q-pad" }, notes(r.notes))) : null;
-    swap(this.resultSlot, h("div", { class: "q-result" }, head, equity, dd, weights, corr, foot));
     const best = ms.slice().sort((a, b) => (b.summary.sharpe || -9) - (a.summary.sharpe || -9))[0];
-    this.ctx.setStatus(`${ms.length} 种办法 · ${st.assets} 只${best ? ` · 夏普最高的是${best.name}（${fx(best.summary.sharpe, 2)}）` : ""}`);
+    this.ctx.setStatus(`${ms.length} 种办法 · ${(r.settings || {}).assets} 只${best ? ` · 夏普最高的是${best.name}（${fx(best.summary.sharpe, 2)}）` : ""}`);
     this.ctx.changed();
   }
 
@@ -196,4 +183,48 @@ export class AllocPart {
   retheme() {
     if (this.charts) this.charts.redraw();
   }
+}
+
+/** 资产配置的结果（这一栏和运行记录共用）。返回 { el, charts }。 */
+export function allocResult(ctx, r) {
+  const charts = new Charts();
+  const st = r.settings || {};
+  const ms = r.methods || [];
+  const head = panel("资产配置", { aside: dataLine(r, ctx) },
+    h("div", { class: "q-pad" },
+      h("p", { class: "q-setting-line" }, `${st.assets} 只 · 回看 ${st.lookback} 天 · 每 ${st.rebalance} 天调整 · 单只上限 ${pct(st.max_weight, 0)} · γ = ${st.risk_aversion} · ${st.shrink === "none" ? "不收缩" : "Ledoit–Wolf 收缩"}`),
+      holdoutLine(r.holdout)),
+    table([
+      { label: "办法", get: (m) => m.name, title: "", cls: "text" },
+      { label: "年化收益", get: (m) => ret(m.summary.annual_return) },
+      { label: "年化波动", get: (m) => pct(m.summary.annual_vol) },
+      { label: "夏普", get: (m) => fx(m.summary.sharpe, 2) },
+      { label: "最大回撤", get: (m) => spct(m.summary.max_drawdown) },
+      { label: "总收益", get: (m) => ret(m.summary.total_return, 0) },
+      { label: "年换手", get: (m) => pct(m.summary.annual_turnover, 0) },
+      { label: "有效只数", get: (m) => fx(m.summary.effective_n, 1), title: "1 / Σ权重²：权重越集中越小" },
+      { label: "最大权重", get: (m) => pct(m.summary.max_weight, 0) },
+    ], ms, { caption: "各办法的结果" }),
+    h("div", { class: "q-pad" }, h("ul", { class: "q-explain" }, ...ms.map((m) => h("li", {}, h("b", {}, m.name), "：", m.explain)))));
+  const equity = r.dates && r.dates.length ? panel("净值", { aside: "按当天收盘价调整，没算成本" },
+    h("div", { class: "q-pad" }, charts.add(lineChart({ dates: r.dates, scale: "mult", label: "各办法的净值",
+      lines: ms.map((m) => ({ label: m.name, values: m.equity })) })))) : null;
+  const dd = r.dates && r.dates.length ? panel("回撤", { aside: "离前高跌了多少" },
+    h("div", { class: "q-pad" }, charts.add(lineChart({ dates: r.dates, scale: "frac", height: 180, label: "各办法的回撤",
+      lines: ms.map((m) => ({ label: m.name, values: m.drawdown, thin: true })) })))) : null;
+  const latest = r.latest || {};
+  const lm = latest.methods || [];
+  const weights = latest.rows && latest.rows.length ? panel(`最近一次调整的权重（${latest.date}）`, { aside: "括号里是对组合波动的贡献（风险贡献）" },
+    table([
+      { label: "代码", get: (x) => x.symbol, cls: "text" },
+      { label: "名称", get: (x) => x.name || "", cls: "text" },
+      { label: "年化波动", get: (x) => pct(x.vol) },
+      { label: "回看期平均收益（年化）", get: (x) => spct(x.mean_return) },
+      ...lm.map((m) => ({ label: m.name, get: (x) => (x[m.id] ? h("span", {}, pct(x[m.id].weight), h("span", { class: "q-risk" }, `（${pct(x[m.id].risk, 0)}）`)) : "—") })),
+    ], latest.rows, { limit: 30, caption: "最近一次调整的权重" }),
+    metrics(lm.map((m) => ({ k: m.name, v: pct(m.vol), s: `预估年化波动 · 有效 ${fx(m.effective_n, 1)} 只` })))) : null;
+  const corr = latest.correlation && latest.correlation.length ? panel("相关系数（最近的回看窗口）", { aside: "越深越相关；紫色是负相关" },
+    h("div", { class: "q-pad" }, corrTable((latest.rows || []).map((x) => x.symbol), latest.correlation))) : null;
+  const foot = r.notes && r.notes.length ? panel("说明", {}, h("div", { class: "q-pad" }, notes(r.notes))) : null;
+  return { el: h("div", { class: "q-result" }, head, equity, dd, weights, corr, foot), charts };
 }

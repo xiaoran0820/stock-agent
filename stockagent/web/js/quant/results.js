@@ -184,6 +184,34 @@ function snapshotBlock(ctx, result) {
     h("div", { class: "q-form" }, h("div", { class: "q-row" }, h("div", { class: "field q-field" }, h("label", {}, "哪一天"), date), go)), out);
 }
 
+/** 一次运行的一两个关键数（运行记录的列表、成果库里钉住的结果用）：按种类挑，取运行记录的 summary。 */
+export function runLine(run) {
+  const s = (run && run.summary) || {};
+  switch (run && run.kind) {
+    case "factor":
+    case "model":
+      return `IC ${fx(s.ic_mean, 4)} · t ${fx(s.t, 2)}`;
+    case "backtest":
+      return `夏普 ${fx(s.sharpe, 2)} · 年化 ${spct(s.annual_return)}`;
+    case "holdout":
+      return isNum(s.ic_mean) ? `留出期 IC ${fx(s.ic_mean, 4)}` : `留出期夏普 ${fx(s.sharpe, 2)} · 总收益 ${spct(s.total_return)}`;
+    case "allocation": {
+      const best = Object.values(s).filter(isNum).sort((a, b) => b - a)[0];
+      return isNum(best) ? `夏普最高 ${fx(best, 2)}` : "";
+    }
+    case "sweep":
+      return s.best && isNum(s.best.value) ? `${int(s.tries)} 组 · 最好 ${fx(s.best.value, 2)}` : "";
+    case "walk":
+      return `效率 ${fx(s.efficiency, 2)} · 检验段夏普 ${fx(s.mean_oos, 2)}`;
+    case "robust": {
+      const t = s.tally || {};
+      return `过 ${t.pass || 0} · 没过 ${t.fail || 0} · 没跑 ${t.notrun || 0}`;
+    }
+    default:
+      return "";
+  }
+}
+
 /** 两次结果的关键数并排（留出期验证：留出期以前 vs 留出期）。 */
 export function compareSummary(rows) {
   return table([

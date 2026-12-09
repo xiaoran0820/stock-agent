@@ -370,11 +370,16 @@ export function saveToLibrary(app, what, kindNames) {
     if (what.spec) body2.spec = what.spec;
     const res = await task.run(() => qa.saveToLibrary(body2));
     go.disabled = false;
-    if (res) {
-      close();
-      toast(`存进成果库了：${res.name || body2.name}`);
-      app.go(`#/quant/library/${encodeURIComponent(res.id || "")}`);
+    if (!res) return;
+    // 任务的结果是 {saved, item, notes}；没过偷看未来的检查时 saved 是 false，说明在 notes 里，表单留着
+    if (res.saved === false) {
+      fill(err, h("div", { class: "notice-box q-warn" }, ...(res.notes || ["没过偷看未来的检查，没有存进去。"]).map((t) => h("p", {}, t))));
+      return;
     }
+    const item = res.item || {};
+    close();
+    toast(`存进成果库了：${item.name || body2.name}`);
+    app.go(item.id ? `#/quant/library/${encodeURIComponent(item.id)}` : "#/quant/library");
   });
   name.focus();
 }
@@ -388,6 +393,18 @@ export function csvLink(url, label) {
 export function noPools(go) {
   return emptyState({ title: "还没有存下的股票池", text: "先在「数据仓」里下载一个股票池的日线（或者自己列几只），这一栏才有数据可算。",
     action: { label: "去数据仓", onClick: () => go("data") } });
+}
+
+/** 成果库、运行记录：两栏叠起来的宽度（< 940）时列表 ⇄ 一项换屏，选了一项只看这一项、没选只看列表（照行情页；
+ *  样式是 quant.css 的 .q-part[data-detail]）。列表的滚动位置在藏起来之前记下（一藏就被压成 0），回来时还原，进一项时回到顶上。 */
+export function listDetail(part, detail, app) {
+  const stage = part.el.closest(".stage");
+  const was = part.el.dataset.detail === "1";
+  const narrow = stage && app && app.stageWidth ? app.stageWidth(part.el) < 940 : false;
+  if (narrow && !was && detail) part.listScroll = stage.scrollTop;
+  part.el.dataset.detail = detail ? "1" : "0";
+  if (!narrow || was === detail) return;
+  stage.scrollTop = detail ? 0 : part.listScroll || 0;      // 改了属性马上写，浏览器当场重排（面板藏着、不出帧时也对）
 }
 
 /** 进来时，要是有这一类正在跑的任务（刷新以前点的、别的标签页点的），接着跟它。kinds：任务的种类（jobs 的 kind）。 */

@@ -320,53 +320,11 @@ export class HoldoutPart {
     if (this.charts) this.charts.clear();
     this.result = r;
     this.runId = runId;
-    const kind = r.kind || "backtest";
-    // 报告是留出期这一段的：它的 holdout 字段是登记的次数，不能拿去画"这里只用到留出期以前"那句；
-    // data 是整段数据的指纹（留出期以前的只当预热），顶上那行的区间换成留出期这一段
-    const ls = (r.look || {}).summary || {};
-    const shown = { ...r, holdout: null, settings: ls.from && ls.to ? { ...(r.settings || {}), start: ls.from, end: ls.to } : r.settings };
-    const report = kind === "backtest"
-      ? backtestReport(this.ctx, shown, { runId, actions: false })
-      : signalResult(this.ctx, shown, { runId, kind, snapshot: false, tools: false });
-    this.charts = report.charts;
-    swap(this.resultSlot, h("div", { class: "q-result" }, this.lookPanel(r, runId), report.el));
+    const view = holdoutResult(this.ctx, r, runId);
+    this.charts = view.charts;
+    swap(this.resultSlot, view.el);
     this.status();
     this.ctx.changed();
-  }
-
-  /** 这次看的登记和并排的数：留出期以前 vs 留出期，同期买入持有、等权。 */
-  lookPanel(r, runId) {
-    const kind = r.kind || "backtest";
-    const look = r.look || {};
-    const ls = look.summary || {};
-    const hd = r.holdout || {};
-    const rule = ((this.ctx.meta() || {}).robust_checks || {}).heldout || { value: 0.5, need: "≥ 留出期以前的 50%" };
-    const tools = runId ? [h("button", { class: "btn btn-small", type: "button", onClick: () => this.ctx.go(`runs/${encodeURIComponent(runId)}`) },
-      icon("history"), "看这次运行的记录")] : [];
-    const counts = `这个池一共看过 ${int(hd.pool_looks)} 次（这个起点 ${int(hd.start_looks)} 次，这个规格 ${int(hd.spec_looks)} 次）。`;
-    const lines = h("div", { class: "q-pad" },
-      h("p", { class: "q-setting-line" }, `为了什么：${look.purpose || "—"}`),
-      h("p", { class: "hint" }, look.recorded
-        ? `${when(look.at)} 记下了这一次。${counts}`
-        : `同一个规格、同一段留出期、同样的数据 ${when(look.at)} 看过，结果一样，这次没有另记。${counts}`));
-    let numbers;
-    if (kind === "backtest") {
-      const below = isNum(ls.ratio) && ls.ratio < rule.value;
-      numbers = metrics([
-        { k: "留出期夏普", v: fx(ls.sharpe), s: `留出期以前 ${fx(ls.sharpe_insample)}` },
-        { k: "留出期 / 以前", v: isNum(ls.ratio) ? pct(ls.ratio, 0) : "—", cls: below ? "is-watch" : "",
-          s: isNum(ls.ratio) ? `及格线 ${rule.need}` : "留出期以前的夏普不是正的，比不了" },
-        { k: "留出期总收益", v: ret(ls.total_return), s: `买入持有 ${spct(ls.buy_hold_return)} · 等权 ${spct(ls.equal_weight_return)}` },
-        { k: "最大回撤", v: spct(ls.max_drawdown), s: `委托 ${int(ls.orders)} 笔` },
-      ]);
-    } else {
-      numbers = h("div", {}, compareSummary([
-        { label: "留出期以前", s: { ic_mean: ls.ic_mean_insample, t: ls.t_insample } },
-        { label: "留出期", s: r.summary || {} },
-      ]), h("p", { class: "hint q-pad" }, "留出期以前那行只登记了 IC 和 t；多空的数在「因子」「模型」那一栏里算（只用留出期以前的数据）。"));
-    }
-    return panel(`留出期验证 · 第 ${int(look.number)} 次看`, { aside: `${WHAT_NAMES[kind] || kind} · 留出期 ${ls.from || "?"} ~ ${ls.to || "?"}`, tools },
-      lines, numbers);
   }
 
   status() {
@@ -399,4 +357,52 @@ export class HoldoutPart {
   retheme() {
     if (this.charts) this.charts.redraw();
   }
+}
+
+/** 一次留出期验证的结果（这一栏和运行记录共用）：这次看的登记、并排的数，下面是留出期这一段的完整报告。返回 { el, charts }。 */
+export function holdoutResult(ctx, r, runId) {
+  const kind = r.kind || "backtest";
+  // 报告是留出期这一段的：它的 holdout 字段是登记的次数，不能拿去画"这里只用到留出期以前"那句；
+  // data 是整段数据的指纹（留出期以前的只当预热），顶上那行的区间换成留出期这一段
+  const ls = (r.look || {}).summary || {};
+  const shown = { ...r, holdout: null, settings: ls.from && ls.to ? { ...(r.settings || {}), start: ls.from, end: ls.to } : r.settings };
+  const report = kind === "backtest"
+    ? backtestReport(ctx, shown, { runId, actions: false })
+    : signalResult(ctx, shown, { runId, kind, snapshot: false, tools: false });
+  return { el: h("div", { class: "q-result" }, lookPanel(ctx, r, runId), report.el), charts: report.charts };
+}
+
+/** 这次看的登记和并排的数：留出期以前 vs 留出期，同期买入持有、等权。 */
+function lookPanel(ctx, r, runId) {
+  const kind = r.kind || "backtest";
+  const look = r.look || {};
+  const ls = look.summary || {};
+  const hd = r.holdout || {};
+  const rule = ((ctx.meta() || {}).robust_checks || {}).heldout || { value: 0.5, need: "≥ 留出期以前的 50%" };
+  const tools = runId ? [h("button", { class: "btn btn-small", type: "button", onClick: () => ctx.go(`runs/${encodeURIComponent(runId)}`) },
+    icon("history"), "看这次运行的记录")] : [];
+  const counts = `这个池一共看过 ${int(hd.pool_looks)} 次（这个起点 ${int(hd.start_looks)} 次，这个规格 ${int(hd.spec_looks)} 次）。`;
+  const lines = h("div", { class: "q-pad" },
+    h("p", { class: "q-setting-line" }, `为了什么：${look.purpose || "—"}`),
+    h("p", { class: "hint" }, look.recorded
+      ? `${when(look.at)} 记下了这一次。${counts}`
+      : `同一个规格、同一段留出期、同样的数据 ${when(look.at)} 看过，结果一样，这次没有另记。${counts}`));
+  let numbers;
+  if (kind === "backtest") {
+    const below = isNum(ls.ratio) && ls.ratio < rule.value;
+    numbers = metrics([
+      { k: "留出期夏普", v: fx(ls.sharpe), s: `留出期以前 ${fx(ls.sharpe_insample)}` },
+      { k: "留出期 / 以前", v: isNum(ls.ratio) ? pct(ls.ratio, 0) : "—", cls: below ? "is-watch" : "",
+        s: isNum(ls.ratio) ? `及格线 ${rule.need}` : "留出期以前的夏普不是正的，比不了" },
+      { k: "留出期总收益", v: ret(ls.total_return), s: `买入持有 ${spct(ls.buy_hold_return)} · 等权 ${spct(ls.equal_weight_return)}` },
+      { k: "最大回撤", v: spct(ls.max_drawdown), s: `委托 ${int(ls.orders)} 笔` },
+    ]);
+  } else {
+    numbers = h("div", {}, compareSummary([
+      { label: "留出期以前", s: { ic_mean: ls.ic_mean_insample, t: ls.t_insample } },
+      { label: "留出期", s: r.summary || {} },
+    ]), h("p", { class: "hint q-pad" }, "留出期以前那行只登记了 IC 和 t；多空的数在「因子」「模型」那一栏里算（只用留出期以前的数据）。"));
+  }
+  return panel(`留出期验证 · 第 ${int(look.number)} 次看`, { aside: `${WHAT_NAMES[kind] || kind} · 留出期 ${ls.from || "?"} ~ ${ls.to || "?"}`, tools },
+    lines, numbers);
 }

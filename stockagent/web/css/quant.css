@@ -274,8 +274,33 @@
   .q-form, .q-task { padding-left: var(--sp-3); padding-right: var(--sp-3); }
   .q-check { padding-left: var(--sp-3); padding-right: var(--sp-3); }
   .q-tools { margin-left: 0; }
+  .q-tools > .q-wide-only { display: none; }   /* 收进「更多」菜单里了（library.js） */
 }
 @media (pointer: coarse) {
   .q-choice { padding: var(--sp-3); }
   .q-choice input { width: 18px; height: 18px; }
+}
+
+/* 成果库、运行记录：左边一列可以点的项（一项一块，选中的左边一道橙线），右边看那一项 */
+.q-lib-list { display: grid; }
+.q-lib-item { display: grid; gap: 4px; padding: var(--sp-2h) var(--pad); border-top: 1px solid var(--line); color: var(--text); text-decoration: none;
+  box-shadow: inset 2px 0 0 transparent; transition: background-color var(--fast) var(--ease); }
+.q-lib-item:first-child { border-top: 0; }
+.q-lib-item[aria-current="true"] { background: var(--w-02); box-shadow: inset 2px 0 0 var(--ember); }
+@media (hover: hover) { .q-lib-item:hover { background: var(--w-02); } }
+.q-lib-item:focus-visible { outline: 2px solid var(--ember); outline-offset: -2px; }
+.q-lib-name { font-size: var(--fs); font-weight: 600; overflow-wrap: anywhere; }
+.q-lib-meta { display: flex; flex-wrap: wrap; gap: var(--sp-1); align-items: center; }
+.q-lib-sub { font-size: var(--fs-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.q-lib-more { padding: var(--sp-2) var(--pad); }
+.q-code-view { margin: var(--sp-2) 0 0; padding: var(--sp-2) var(--sp-2h); max-height: 420px; overflow: auto; border-radius: var(--r-xs); background: var(--field-fill);
+  font: var(--fs-sm)/var(--lead-code) var(--font-mono); white-space: pre; tab-size: 4; }
+.q-filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: var(--sp-2); }
+
+/* 成果库、运行记录：两栏叠起来时（< 940）列表 ⇄ 一项换屏（common.listDetail）：选了一项只看这一项，没选只看列表 */
+.q-back { display: none; justify-self: start; }
+@container stage (max-width: 939px) {
+  .q-part[data-detail="1"] .q-side { display: none; }
+  .q-part[data-detail="0"] .q-main { display: none; }
+  .q-part[data-detail="1"] .q-back { display: inline-flex; }
 }
