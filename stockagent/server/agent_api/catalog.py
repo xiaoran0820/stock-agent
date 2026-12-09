@@ -11,8 +11,10 @@ Talyx 自己也不下真实订单，方案 8.6）。模块没报标签的按 wri
 回测、寻优、强化学习、选股这几个工具会顺手存一份结果（回测结果卡片、选股记录），不改用户自己的东西，
 标成 read，另记 `saves_result`；外部 AI 调用时不存（见 `ReadOnlyStore`），免得把用户自己的记录挤出上限。
 
-对外（MCP）：标签正好是 ["read"] 的直接能调；带 write / delete / code / external 的如实列出来，调用前要经批准
-（`mcp.set_approver`，批准由助手模块做），没批准的一律不执行；带 funds 的不列。
+对外（MCP）：标签正好是 ["read"]、而且是共用工具或自带模块（注册表里 `builtin` 为 True）的直接能调；带 write / delete /
+code / external 的如实列出来，调用前要经批准（`mcp.set_approver`，批准由助手模块做），没批准的一律不执行；带 funds 的不列。
+用户从文件装的模块（`builtin` 为 False）报的标签是它自己写的、核对不了：不管报什么都要批准（方案 8.10 最后一条），
+不问用户的那条路（`tools.extra_tools()`）也不给（`api.provider` 只取自带模块的）。目录里照样列着，助手模块靠它"先问"。
 
 给助手模块的进程内接口：`entries(registry)` 列出全部工具；`run(registry, name, args, ctx)` 按名字执行并记一条调用记录；
 模块工具在 dict 里带 `undo(args, result)` / `redo(args, result)` 的，`Entry.undo` / `Entry.redo` 原样给出。
@@ -75,6 +77,7 @@ class Entry:
     run: Callable[[dict, legacy.ToolContext], legacy.ToolResult]
     undo: Callable[[dict, Any], Any] | None = None      # 模块工具自己带的撤销 / 重做钩子（助手的"撤销这一轮"用）
     redo: Callable[[dict, Any], Any] | None = None
+    builtin: bool = True                    # 共用工具、自带模块的；用户从文件装的模块是 False（标签核对不了）
 
     @property
     def read_only(self) -> bool:
@@ -82,20 +85,20 @@ class Entry:
 
     @property
     def external_ok(self) -> bool:
-        """外部 AI（MCP）不经批准就能调：只读的才行。"""
-        return self.read_only
+        """外部 AI（MCP）不经批准就能调：只读的、而且不是用户从文件装的模块的（那种标签是它自己报的，核对不了）。"""
+        return self.read_only and self.builtin
 
     @property
     def mcp_access(self) -> str:
         """open：MCP 直接能调；approval：列出来，调用前要批准；closed：不列（funds）。"""
         if "funds" in self.effects:
             return "closed"
-        return "open" if self.read_only else "approval"
+        return "open" if self.external_ok else "approval"
 
     def public(self) -> dict:
         return {"name": self.name, "title": self.title, "description": self.description, "effects": list(self.effects),
                 "input_schema": self.input_schema, "source": self.source, "saves_result": self.saves_result,
-                "undoable": self.undo is not None, "mcp": self.mcp_access}
+                "undoable": self.undo is not None, "mcp": self.mcp_access, "builtin": self.builtin}
 
 
 def _legacy_run(name: str) -> Callable[[dict, legacy.ToolContext], legacy.ToolResult]:
@@ -135,7 +138,8 @@ def entries(registry: Any = None) -> list[Entry]:
                               spec.get("input_schema") or {"type": "object", "properties": {}},
                               clean_effects(spec.get("effects")), f"module:{state.id}",
                               bool(spec.get("saves_result")), _module_run(spec),
-                              undo if callable(undo) else None, redo if callable(redo) else None)
+                              undo if callable(undo) else None, redo if callable(redo) else None,
+                              builtin=getattr(state, "builtin", True) is not False)
     return list(out.values())
 
 

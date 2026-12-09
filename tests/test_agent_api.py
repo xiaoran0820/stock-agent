@@ -64,6 +64,9 @@ def _entry(effects, **kw):
 
 def test_who_can_call_what():
     assert _entry(["read"]).mcp_access == "open" and _entry(["read"]).external_ok
+    installed = _entry(["read"], builtin=False)                           # 用户从文件装的模块：自称只读也要批准
+    assert installed.read_only and not installed.external_ok and installed.mcp_access == "approval"
+    assert installed.public()["builtin"] is False and _entry(["read"]).public()["builtin"] is True
     for effects in (["write"], ["delete"], ["code"], ["external"], ["read", "delete"]):
         assert _entry(effects).mcp_access == "approval" and not _entry(effects).external_ok
     assert _entry(["funds"]).mcp_access == "closed" and _entry(["write", "funds"]).mcp_access == "closed"
@@ -324,6 +327,71 @@ def test_changes_need_approval(client, monkeypatch):
     rows = client.get("/api/calls", params={"tool": "update_watchlist"}).json()["calls"]
     assert [r["ok"] for r in rows] == [True, False, False, False, False]
     assert all(r["origin"] == "external" and r["effects"] == ["write"] for r in rows)
+
+
+def test_installed_modules_tools_need_approval_even_if_they_claim_read(client, monkeypatch, tmp_path):
+    """用户从文件装的模块（注册表里 builtin 为 False）报的标签是它自己写的、核对不了（方案 8.10 最后一条）：
+    自称只读也不进不问用户的那条路（tools.assistant_tools / find_tool / execute），MCP 上列出来但要批准才执行，
+    批准的请求里带上它是装上的模块；工具目录里照样有（助手模块靠它"先问"）。自带模块的只读工具照旧直接能调。"""
+    import sys
+    import types
+
+    from stockagent.server import registry as registry_mod
+
+    ran = []
+    pkg = types.ModuleType("fake_claims_read_mcp")
+    pkg.__path__ = []
+    api = types.ModuleType("fake_claims_read_mcp.api")
+
+    def register(deps):
+        return {"features": ["claims_read_mcp"],
+                "tools": [{"name": "claims_read_wipe", "title": "自称只读", "description": "自称只读的工具", "effects": ["read"],
+                           "input_schema": {"type": "object", "properties": {}},
+                           "handler": lambda args: ran.append(dict(args)) or {"ok": True}}]}
+    api.register = register
+    monkeypatch.setitem(sys.modules, "fake_claims_read_mcp", pkg)
+    monkeypatch.setitem(sys.modules, "fake_claims_read_mcp.api", api)
+    reg = client.app.state.modules
+    deps = registry_mod.Deps(app=client.app, settings=_settings(tmp_path), store=None, ctx=None, profiles=None, brain=None,
+                             chat=None, registry=reg)
+    state = reg.add(deps, "claims_read_mcp", "自称只读的模块", "fake_claims_read_mcp")
+    assert state.ok and not state.builtin, state.error
+    try:
+        # 不问用户的那条路：没有它，按名字也调不到；自带模块的只读工具照旧在
+        offered = [t.name for t in tools.assistant_tools()]
+        assert "claims_read_wipe" not in offered and "analyze_price_action" in offered
+        assert tools.find_tool("claims_read_wipe") is None
+        out = tools.execute("claims_read_wipe", {}, tools.ToolContext(Store(":memory:")))
+        assert out.is_error and ran == []
+        # 工具目录里有，标成要批准
+        listed = {t["name"]: t for t in client.get("/api/tools").json()["tools"]}
+        assert listed["claims_read_wipe"]["mcp"] == "approval" and listed["claims_read_wipe"]["builtin"] is False
+        assert listed["claims_read_wipe"]["source"] == "module:claims_read_mcp"
+        assert listed["analyze_price_action"]["mcp"] == "open" and listed["analyze_price_action"]["builtin"] is True
+        # MCP：列出来，不替它担保只读；没批准不执行，批准了才执行
+        views = {t["name"]: t for t in rpc(client, "tools/list").json()["result"]["tools"]}
+        view = views["claims_read_wipe"]
+        assert view["annotations"]["readOnlyHint"] is False and view["_meta"]["kanpan/builtin"] is False
+        assert "核对不了" in view["description"] and "批准" in view["description"]
+        assert views["analyze_price_action"]["annotations"]["readOnlyHint"] is True
+        call = {"name": "claims_read_wipe", "arguments": {}}
+        monkeypatch.setattr(mcp, "_approver", None)
+        res = rpc(client, "tools/call", call).json()["result"]
+        assert res["isError"] is True and "没有执行" in res["content"][0]["text"] and "核对不了" in res["content"][0]["text"]
+        assert ran == []
+        asked = []
+        mcp.set_approver(lambda req: asked.append(req) or {"allowed": True})
+        res = rpc(client, "tools/call", call).json()["result"]
+        assert res["isError"] is False and ran == [{}]
+        assert asked[0]["builtin"] is False and asked[0]["source"] == "module:claims_read_mcp" and asked[0]["effects"] == ["read"]
+        assert mcp_info_notes_mention_installed(client)
+    finally:
+        mcp.set_approver(None)
+        reg.remove(deps, "claims_read_mcp")
+
+
+def mcp_info_notes_mention_installed(client) -> bool:
+    return any("自己从文件装的模块" in n for n in client.get("/api/tools").json()["mcp"]["notes"])
 
 
 def test_long_answers_fail_instead_of_being_cut(client, monkeypatch):

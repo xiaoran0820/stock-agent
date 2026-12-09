@@ -104,14 +104,21 @@ def _effects_text(effects: list[str]) -> str:
     return "、".join(catalog.EFFECT_NAMES.get(x, x) for x in effects if x != "read")
 
 
+def _why_approval(e: catalog.Entry) -> str:
+    """要批准的原因，一句话：会改什么；或者是用户从文件装的模块（标签核对不了）。"""
+    if not e.read_only:
+        return f"会{_effects_text(e.effects)}"
+    return "是用户自己装的模块的工具，标签是它自己报的、核对不了"
+
+
 def tool_view(e: catalog.Entry) -> dict:
     description = e.description
-    if not e.read_only:
-        description += f"（会{_effects_text(e.effects)}：调用前要用户在看盘助手里批准，没批准不会执行）"
+    if not e.external_ok:
+        description += f"（{_why_approval(e)}：调用前要用户在看盘助手里批准，没批准不会执行）"
     return {"name": e.name, "title": e.title, "description": description, "inputSchema": e.input_schema,
-            "annotations": {"title": e.title, "readOnlyHint": e.read_only,
+            "annotations": {"title": e.title, "readOnlyHint": e.external_ok,       # 装上的模块自称只读，这里不替它担保
                             "destructiveHint": "delete" in e.effects, "openWorldHint": True},
-            "_meta": {"kanpan/effects": list(e.effects)}}
+            "_meta": {"kanpan/effects": list(e.effects), "kanpan/builtin": e.builtin}}
 
 
 # ---- 批准（助手模块装钩子；没装就一律不批）------------------------------------------------
@@ -121,7 +128,8 @@ _approver: Callable[[dict], Any] | None = None
 
 def set_approver(fn: Callable[[dict], Any] | None) -> None:
     """装批准钩子：fn(request) -> {"allowed": bool, "reason": str}（也可以直接回 bool）。
-    request 有 tool、title、effects、args、origin（"external"）、client。钩子可以等人点（在线程池里跑，不卡别的请求）。"""
+    request 有 tool、title、effects、args、origin（"external"）、client、source（shared / module:<id>）、builtin
+    （用户从文件装的模块是 False：标签核对不了，自称只读的也走到这里）。钩子可以等人点（在线程池里跑，不卡别的请求）。"""
     global _approver
     _approver = fn
 
@@ -136,7 +144,7 @@ def ask_approval(entry: catalog.Entry, args: dict, client: str) -> tuple[bool, s
         return False, "看盘助手这边还没有接上批准"
     try:
         got = fn({"tool": entry.name, "title": entry.title, "effects": list(entry.effects), "args": args,
-                  "origin": "external", "client": client})
+                  "origin": "external", "client": client, "source": entry.source, "builtin": entry.builtin})
     except Exception as exc:  # noqa: BLE001 - 批准出错按没批准算
         return False, f"批准出错（{type(exc).__name__}）"
     if isinstance(got, bool):
@@ -246,12 +254,12 @@ class McpEndpoint:
             return _rpc_error(mid, INVALID_PARAMS, f"没有这个工具：{name[:60]}")
         client = request.headers.get("user-agent", "")
         t0 = time.perf_counter()
-        if entry.read_only:
+        if entry.mcp_access == "open":
             ctx = legacy.ToolContext(catalog.ReadOnlyStore(self.deps.store))
         else:
             allowed, reason = ask_approval(entry, args, client)
             if not allowed:
-                text = (f"没有执行：{entry.title} 会{_effects_text(entry.effects)}，外部调用要用户在看盘助手里批准，"
+                text = (f"没有执行：{entry.title} {_why_approval(entry)}，外部调用要用户在看盘助手里批准，"
                         f"这次没有批准（{reason}）。")
                 result = legacy.ToolResult({"error": text}, is_error=True)
                 calls.record(origin="external", tool=name, effects=entry.effects, args=args, result=result,

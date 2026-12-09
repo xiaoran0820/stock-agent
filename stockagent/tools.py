@@ -788,6 +788,8 @@ TOOL_MAP = {t.name: t for t in TOOLS}
 # Managed Agents 的 brain/managed.py、演示大脑、导出的定义都走它），所以模块工具只认标签正好是 ["read"] 的
 # （方案 8.10）：会改东西、删东西、跑代码、往外发的，在这条路上既不告诉模型，按名字调也调不到，只能经过会先问用户的
 # 助手模块（server/agent，用 agent_api 的工具目录）或 MCP 的批准。共用的 16 个照旧（update_watchlist 一直是不问就改）。
+# 用户从文件装的模块（注册表里 builtin 为 False）报的标签是它自己写的、核对不了：取法（agent_api 的 provider）只给自带模块的，
+# 自称只读的也到不了这里（方案 8.10 最后一条）。
 _extra_provider: Callable[[], list[Tool]] | None = None
 
 

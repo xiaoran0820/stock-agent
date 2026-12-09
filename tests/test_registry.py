@@ -386,8 +386,8 @@ def test_installed_modules_tools_stay_off_the_unapproved_paths(monkeypatch, tmp_
     （`tools.extra_tools()`：原来的对话、Managed Agents；外部 AI 的 MCP 不用批准就能调的那一档）。方案 8.10 最后一条。
     目录里要看得到它（助手自己的对话靠这个"先问"），自带模块的只读工具照旧在。
 
-    2026-12-09 09:00 发现这两条路还漏着，交给后端会话改（`server/agent_api/`）。没改好之前这条记成 xfail，不打断别人的全量测试；
-    改好以后它直接通过，到时把下面那个 `pytest.xfail` 去掉。前面的准备出了错照样算失败，不会被 xfail 盖住。"""
+    2026-12-09 09:00 发现这两条路还漏着，交给后端会话改（`server/agent_api/`）；当天改好，原来的 xfail 换成了直接断言。
+    MCP 上批准的整套流程在 `tests/test_agent_api.py` 的 `test_installed_modules_tools_need_approval_even_if_they_claim_read`。"""
     from stockagent import tools
     from stockagent.server.agent_api import catalog
 
@@ -409,10 +409,11 @@ def register(deps):
         unapproved = [t.name for t in tools.extra_tools()]
         assert [n for n in unapproved if n != "claims_read_wipe"]              # 自带模块的只读工具照旧在
         entry = catalog.find(reg, "claims_read_wipe")
+        assert entry is not None and entry.builtin is False                   # 目录里看得到（助手靠它"先问"）
         leaks = []
         if "claims_read_wipe" in unapproved or tools.find_tool("claims_read_wipe") is not None:
             leaks.append("tools.extra_tools()")
-        if entry is not None and entry.mcp_access == "open":
+        if entry.mcp_access == "open":
             leaks.append("MCP 不用批准")
-        if leaks:
-            pytest.xfail("装上的模块自称只读的工具还在没有把关的路上：" + "、".join(leaks))
+        assert leaks == [], "装上的模块自称只读的工具还在没有把关的路上：" + "、".join(leaks)
+        assert entry.mcp_access == "approval"

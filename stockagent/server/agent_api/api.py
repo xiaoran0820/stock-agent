@@ -29,6 +29,7 @@ def mcp_info(request: Request, settings) -> dict:
             "protocol_versions": list(mcp.PROTOCOL_VERSIONS),
             "notes": ["只读的工具外部 AI 直接能调（回测、选股这类不会顺手存结果）；会改数据、删数据、跑代码、往外发送的，"
                       "要你在看盘助手里批准，没批准不会执行。",
+                      "你自己从文件装的模块的工具，标签是它自己报的、核对不了，不管报的什么都要你批准。",
                       "没设访问口令时只有这台电脑上的程序能连；设了口令要在请求头里带上它（不要放进网址）。",
                       f"每个回答最多 {catalog.MAX_CHARS} 字符，超了会报错让对方缩小范围，不会悄悄截断。"]}
 
@@ -37,8 +38,13 @@ def register(deps) -> dict:
     log = calls.CallLog(deps.settings.data_dir / FILE_NAME)
 
     def provider() -> list[tools.Tool]:
-        registry = deps.registry
-        return [tools.module_tool(spec) for spec in (registry.tools() if registry is not None else [])]
+        """不问用户的那条路（`tools.extra_tools()` / `find_tool()`）的模块工具：只取自带模块的。用户从文件装的模块
+        （注册表里 builtin 为 False）报的标签是它自己写的、核对不了，不管报什么都不给这条路（方案 8.10 最后一条）；
+        它们照样在工具目录里（`catalog.entries`），助手模块先问用户再调，MCP 要批准。"""
+        states = getattr(deps.registry, "states", None) or []
+        return [tools.module_tool(spec) for state in states
+                if getattr(state, "ok", False) and getattr(state, "builtin", True) is not False
+                for spec in (getattr(state, "tools", None) or [])]
 
     def effects_of(name: str) -> list[str]:
         entry = catalog.find(deps.registry, name)
