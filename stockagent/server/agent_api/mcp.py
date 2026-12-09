@@ -138,21 +138,28 @@ def current_approver() -> Callable[[dict], Any] | None:
     return _approver
 
 
-def ask_approval(entry: catalog.Entry, args: dict, client: str) -> tuple[bool, str]:
+SHOWN_CODE = "_shown_code"       # 批准卡片上给人看过的代码，执行时交给工具的参数名（和助手模块、运行环境约定的同一个）
+
+
+def ask_approval(entry: catalog.Entry, args: dict, client: str) -> tuple[bool, str, str | None]:
+    """问助手模块要不要执行这一次。返回（批准了没有、原因、给人看过的代码）。
+    给人看过的代码：批准了、而且代码不在参数里（靠 code_for 现取的，比如笔记本的一格）时，助手模块的回答里带 shown_code，
+    就是批准卡片上的那份；执行时放进参数的 _shown_code，那一格在给人看过以后又被改了工具就不跑（tx-agent-notes 2.1）。"""
     fn = _approver
     if fn is None:
-        return False, "看盘助手这边还没有接上批准"
+        return False, "看盘助手这边还没有接上批准", None
     try:
         got = fn({"tool": entry.name, "title": entry.title, "effects": list(entry.effects), "args": args,
                   "origin": "external", "client": client, "source": entry.source, "builtin": entry.builtin})
     except Exception as exc:  # noqa: BLE001 - 批准出错按没批准算
-        return False, f"批准出错（{type(exc).__name__}）"
+        return False, f"批准出错（{type(exc).__name__}）", None
     if isinstance(got, bool):
-        return got, "" if got else "用户没有批准"
+        return got, "" if got else "用户没有批准", None
     if isinstance(got, dict):
         allowed = got.get("allowed") is True
-        return allowed, str(got.get("reason") or ("" if allowed else "用户没有批准"))[:200]
-    return False, "批准的回答看不懂"
+        shown = got.get("shown_code") if allowed and isinstance(got.get("shown_code"), str) else None
+        return allowed, str(got.get("reason") or ("" if allowed else "用户没有批准"))[:200], shown
+    return False, "批准的回答看不懂", None
 
 
 class McpEndpoint:
@@ -252,12 +259,15 @@ class McpEndpoint:
         entry = next((e for e in self.exposed() if e.name == name), None)
         if entry is None:
             return _rpc_error(mid, INVALID_PARAMS, f"没有这个工具：{name[:60]}")
+        # _shown_code 只能来自批准（下面），外部调用方自己带的不认
+        args = {k: v for k, v in args.items() if k != SHOWN_CODE}
+        run_args = args
         client = request.headers.get("user-agent", "")
         t0 = time.perf_counter()
         if entry.mcp_access == "open":
             ctx = legacy.ToolContext(catalog.ReadOnlyStore(self.deps.store))
         else:
-            allowed, reason = ask_approval(entry, args, client)
+            allowed, reason, shown = ask_approval(entry, args, client)
             if not allowed:
                 text = (f"没有执行：{entry.title} {_why_approval(entry)}，外部调用要用户在看盘助手里批准，"
                         f"这次没有批准（{reason}）。")
@@ -267,10 +277,12 @@ class McpEndpoint:
                 return _rpc_result(mid, {"content": [{"type": "text", "text": catalog.compact(result.data)}],
                                          "isError": True})
             ctx = legacy.ToolContext(self.deps.store)          # 批准了：和助手一样用真的库
+            if shown is not None:                               # 给人看过的那份代码只交给工具，不进调用记录
+                run_args = {**args, SHOWN_CODE: shown}
         error = None
         try:
             with legacy.call_observer_paused():
-                result = entry.run(args, ctx)
+                result = entry.run(run_args, ctx)
         except Exception as exc:  # noqa: BLE001 - 工具出错不能让接口 500
             result = legacy.ToolResult({"error": f"工具内部错误（{type(exc).__name__}）"}, is_error=True)
             error = result.data["error"]

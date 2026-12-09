@@ -478,6 +478,54 @@ def test_installed_modules_tools_need_approval_even_if_they_claim_read(client, m
         reg.remove(deps, "claims_read_mcp")
 
 
+def test_code_shown_on_the_approval_card_goes_to_the_tool(client, monkeypatch, tmp_path):
+    """靠 code_for 现取代码的工具（跑笔记本的一格）：批准的回答里带 shown_code（卡片上给人看的那份）时，执行时放进参数的
+    _shown_code 交给工具，那一格给人看过以后又被改了工具就不跑（tx-agent-notes 2.1）。外部调用方自己带的 _shown_code 不认，
+    也不进调用记录。"""
+    import sys
+    import types
+
+    from stockagent.server import registry as registry_mod
+
+    ran = []
+    pkg = types.ModuleType("fake_shown_code_mcp")
+    pkg.__path__ = []
+    api = types.ModuleType("fake_shown_code_mcp.api")
+
+    def register(deps):
+        return {"features": ["shown_code_mcp"],
+                "tools": [{"name": "shown_code_run_cell", "title": "跑一格", "description": "跑笔记本的一格", "effects": ["code"],
+                           "input_schema": {"type": "object", "properties": {"cell": {"type": "string"}}},
+                           "handler": lambda args: ran.append(dict(args)) or {"ok": True}}]}
+    api.register = register
+    monkeypatch.setitem(sys.modules, "fake_shown_code_mcp", pkg)
+    monkeypatch.setitem(sys.modules, "fake_shown_code_mcp.api", api)
+    reg = client.app.state.modules
+    deps = registry_mod.Deps(app=client.app, settings=_settings(tmp_path), store=None, ctx=None, profiles=None, brain=None,
+                             chat=None, registry=reg)
+    state = reg.add(deps, "shown_code_mcp", "跑代码的模块", "fake_shown_code_mcp")
+    assert state.ok, state.error
+    call = {"name": "shown_code_run_cell", "arguments": {"cell": "c1", "_shown_code": "调用方自己塞的"}}
+    try:
+        asked = []
+        mcp.set_approver(lambda req: asked.append(req) or {"allowed": True, "shown_code": "print(1)"})
+        res = rpc(client, "tools/call", call).json()["result"]
+        assert res["isError"] is False, res
+        assert asked[0]["args"] == {"cell": "c1"}                           # 卡片上看到的参数里没有调用方塞的那份
+        assert ran == [{"cell": "c1", "_shown_code": "print(1)"}]            # 工具拿到的是卡片上给人看过的那份
+        mcp.set_approver(lambda req: {"allowed": True})                      # 批准的回答里没有 shown_code：工具也拿不到调用方塞的
+        assert rpc(client, "tools/call", call).json()["result"]["isError"] is False
+        assert ran[1] == {"cell": "c1"}
+        mcp.set_approver(lambda req: {"allowed": False, "shown_code": "print(2)"})   # 没批准：带了也不算、不执行
+        assert rpc(client, "tools/call", call).json()["result"]["isError"] is True and len(ran) == 2
+        rows = client.get("/api/calls", params={"tool": "shown_code_run_cell"}).json()["calls"]
+        assert [r["state"] for r in rows] == ["not_run", "ok", "ok"]
+        assert all("_shown_code" not in r["args"] and "print(1)" not in r["args"] for r in rows)   # 不进调用记录
+    finally:
+        mcp.set_approver(None)
+        reg.remove(deps, "shown_code_mcp")
+
+
 def mcp_info_notes_mention_installed(client) -> bool:
     return any("自己从文件装的模块" in n for n in client.get("/api/tools").json()["mcp"]["notes"])
 
