@@ -71,8 +71,10 @@ export function conclusionCard(r, meta, { onAsk }) {
   return card("结论", { cls: "pa-conclusion", aside: r.record_id ? h("span", { class: "pa-id", title: `记录编号 ${r.record_id}` }, r.as_of) : null },
     verdict,
     h("p", { class: "pa-reason" }, r.tree.reason || d.notes || ""),
-    h("ul", { class: "pa-notes" }, ...(r.notes || []).map((t, i) => h("li", {
-      class: i === 0 ? "first" : i === 1 && r.mode === "ai_degraded" ? "is-watch" : "" }, t))),
+    // 分钟周期"股票池的形态统计只有日线"那句（intraday.pool_note，notes 里也有）挪到证据卡上股票池那条该在的地方，这里不重复；
+    // 下标照原来的算（第一条、AI 没成那条的样式按位置给）
+    h("ul", { class: "pa-notes" }, ...(r.notes || []).map((t, i) => [t, i]).filter(([t]) => !poolNote(r) || t !== poolNote(r))
+      .map(([t, i]) => h("li", { class: i === 0 ? "first" : i === 1 && r.mode === "ai_degraded" ? "is-watch" : "" }, t))),
     facts,
     effects,
     h("div", { class: "pa-actions" },
@@ -289,8 +291,13 @@ export function evidenceCard(r, meta, fn, noteCount) {
   return card(h("span", {}, term("证据", "pa:evidence"), refs.length ? h("span", { class: "fn-refs" }, ...refs) : null),
     { label: "证据", aside: items.length ? h("span", {}, term("达标", "pa:qualified"), ` ${ok} / ${items.length}`) : null },
     items.length ? h("ul", { class: "pa-ev" }, ...items.map((e) => evidenceItem(e, meta, r.symbol)))
-      : h("p", { class: "hint" }, "这次没有可用的证据。"));
+      : h("p", { class: "hint" }, "这次没有可用的证据。"),
+    // 分钟周期不问股票池（数据仓只存日线）：在股票池那条该在的地方照写后端的那句，不出空的一块
+    poolNote(r) ? h("p", { class: "hint pa-ev-scope" }, poolNote(r)) : null);
 }
+
+/** 分钟周期的结果里"股票池的形态统计为什么没有"那句（intraday.pool_note）；日线、周线、月线没有。 */
+const poolNote = (r) => (r.intraday && r.intraday.pool_note) || "";
 
 /** 一条证据。形态统计（方案 5.6，12-08 改）：五个数按不重叠的笔数算（detail.counting = "independent"），
  *  逐日的数在 detail.daily，另起一行写明它不是独立样本；股票池的那条（symbol_scope 是 sector / market）
@@ -431,10 +438,20 @@ function hitLine(stats, meta) {
   const ai = stats.ai && stats.ai.recorded ? stats.ai : null;
   const lines = [one(stats.next_bar, "下一根"), one(stats.next_phase, "下一段")].filter(Boolean);
   const aiLines = ai ? [one(ai.next_bar, "下一根"), one(ai.next_phase, "下一段")].filter(Boolean) : [];
-  const last = (stats.notes || [])[(stats.notes || []).length - 1] || "";
-  const histNone = h("p", { class: "hint" }, `这只股票记下了 ${stats.recorded || 0} 次${ai ? "按历史数的" : ""}预测。`, last);
+  const all = stats.notes || [];
+  // 分钟周期：有核对不了的（unresolvable，带 symbol 查才有，后端 824dee0 起）写几条和为什么；没有时写"要趁分析的那根还在的
+  // 时候对答案"那条规则（两句的原因是同一个，不一起放）。都照写后端 notes 里的那句（按开头认；认不出时条数那句用自己的话，
+  // 规则那句就不写）
+  const lostN = isNum(stats.unresolvable) && stats.unresolvable > 0 ? stats.unresolvable : 0;
+  const lost = lostN ? all.find((t) => t.startsWith(`${lostN} 条`)) || `${lostN} 条分钟周期的预测核对不了，不进命中率` : "";
+  const minuteRule = all.find((t) => t.startsWith("分钟周期的预测")) || "";
+  const minuteText = lost || minuteRule;
+  const minute = minuteText ? h("p", { class: "hint pa-hits-minute" }, /[。！？]$/.test(minuteText) ? minuteText : `${minuteText}。`) : null;
+  const last = all[all.length - 1] || "";
+  const histNone = h("p", { class: "hint" }, `这只股票记下了 ${stats.recorded || 0} 次${ai ? "按历史数的" : ""}预测。`,
+    last === lost || last === minuteRule ? "" : last);
   const aiNone = ai ? h("p", { class: "hint" }, `模型给的预测记下了 ${ai.recorded} 次，还没有对过答案的。`) : null;
-  if (!lines.length && !aiLines.length) return h("div", { class: "pa-hits hint" }, histNone, aiNone);
+  if (!lines.length && !aiLines.length) return h("div", { class: "pa-hits hint" }, histNone, aiNone, minute);
   const rule = ruleOf(stats) || ruleOf(ai);
   const aiRule = ruleOf(ai);
   return h("div", { class: "pa-hits" },
@@ -442,7 +459,8 @@ function hitLine(stats, meta) {
     ai ? h("p", { class: "pa-hits-group" }, "按历史数的") : null,
     lines.length ? h("ul", { class: "pa-list" }, ...lines) : histNone,
     ai ? h("p", { class: "pa-hits-group" }, `模型给的（记下 ${ai.recorded} 次）${aiRule && aiRule !== rule ? `，对照：${aiRule}` : ""}`) : null,
-    ai ? (aiLines.length ? h("ul", { class: "pa-list" }, ...aiLines) : h("p", { class: "hint" }, "还没有对过答案的。")) : null);
+    ai ? (aiLines.length ? h("ul", { class: "pa-list" }, ...aiLines) : h("p", { class: "hint" }, "还没有对过答案的。")) : null,
+    minute);
 }
 
 // ------------------------------------------------------------- 后来怎样 ----
@@ -450,12 +468,16 @@ function hitLine(stats, meta) {
 export function trackCard(track, meta) {
   if (!track) return card("后来怎样", {}, h("p", { class: "hint" }, "正在按之后的 K 线跟踪…"));
   const ex = track.exit;
+  // 分钟周期的记录，分析的那根滚出能取到的那一段以后 status 是 "unknown"（标签"跟踪不了"），原因照写 notes[0]；
+  // 那时没有成交、出场这些，不出空的明细表
+  const rows = track.status ? [
+    track.entry_date ? row("成交", track.entry_date) : null,
+    isNum(track.bars_since) ? row("过了", `${track.bars_since} 根`) : null,
+    ex ? row("出场", `${lab(meta, "exit_kind", ex.kind)} · ${ex.date} · ${fmtPrice(ex.price)}`) : null,
+    isNum(track.r_multiple) ? row(term("赚了几倍风险", "pa:r_multiple"), h("b", { class: pctCls(track.r_multiple) }, `${signed(track.r_multiple)}R`)) : null,
+  ].filter(Boolean) : [];
   return card("后来怎样", { aside: track.status ? h("b", {}, lab(meta, "status", track.status)) : null },
-    track.status ? h("dl", { class: "pa-dl" },
-      track.entry_date ? row("成交", track.entry_date) : null,
-      isNum(track.bars_since) ? row("过了", `${track.bars_since} 根`) : null,
-      ex ? row("出场", `${lab(meta, "exit_kind", ex.kind)} · ${ex.date} · ${fmtPrice(ex.price)}`) : null,
-      isNum(track.r_multiple) ? row(term("赚了几倍风险", "pa:r_multiple"), h("b", { class: pctCls(track.r_multiple) }, `${signed(track.r_multiple)}R`)) : null) : null,
+    rows.length ? h("dl", { class: "pa-dl" }, ...rows) : null,
     (track.notes || []).length ? h("ul", { class: "pa-list" }, ...track.notes.map((t) => h("li", {}, t))) : null);
 }
 

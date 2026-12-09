@@ -69,6 +69,9 @@
 /* ---------------------------------------------------------------- 大图 ---- */
 .pa-chart-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text); white-space: nowrap; }
 .pa-chart { position: relative; height: 300px; }
+/* 分钟周期的旧记录，分析的那根已经取不到：说明放在图的位置正中（不是出错，所以不用 error-box 的样子） */
+.pa-chart-gone { display: grid; place-items: center; height: 100%; padding: var(--sp-4); }
+.pa-chart-gone p { max-width: 32em; text-align: center; text-wrap: pretty; }
 /* 吸着的图要整个放得进窗口：顶栏、面板里图上下的几行（约 160）、上下留白 */
 @container stage (min-width: 940px) { .pa-chart { height: clamp(300px, calc(var(--stage-h, 100dvh) - var(--top) - 210px), 520px); } }
 /* 关键位的名字（charts.js 的 levelLines）：贴着图的左边，半透明底压在早先的 K 线上；高 14，挨得近时 JS 上下推开 */
@@ -210,6 +213,8 @@ table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { w
 .pa-ev-notes { display: grid; gap: 2px; margin-top: var(--sp-1); }
 .pa-ev-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
 .pa-ev-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+/* 分钟周期：股票池那条该在的地方写为什么没有（intraday.pool_note） */
+.pa-ev-scope { margin-top: var(--sp-2h); font-size: var(--fs-xs); text-wrap: pretty; }
 
 .pa-prev { font-size: var(--fs-sm); line-height: var(--lead-note); }
 
@@ -246,6 +251,7 @@ table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { w
 .pa-hits .hint { font-size: var(--fs-xs); }
 .pa-hits-group { margin-top: var(--sp-2); font-size: var(--fs-xs); font-weight: 500; color: var(--text); }
 .pa-hits-group + .pa-list, .pa-hits .pa-hits-group + .hint { margin-top: 2px; }
+.pa-hits-minute { text-wrap: pretty; }   /* 分钟周期：核对不了几条、要趁分析的那根还在的时候对答案 */
 
 /* 一致性检查和局限 */
 .pa-checks { display: grid; gap: var(--sp-1); }

@@ -58,6 +58,7 @@ export function paChart(result, meta) {
   let handle = null;
   let overlay = null;
   let bars = null;
+  let gone = false;
   let ticket = 0;
 
   const destroy = () => {
@@ -77,13 +78,23 @@ export function paChart(result, meta) {
   }
 
   /** 分钟周期：[开始, 走完, ts, 开, 高, 低, 收, 量] → [走完的时刻, 开, 高, 低, 收, 量]。时刻是 "YYYY-MM-DD HH:MM"，
-   *  同样的写法直接比大小；接口的说明（哪家的、不复权、哪里的时间、港股是合成的）照原样放在图下面。 */
+   *  同样的写法直接比大小；接口的说明（哪家的、不复权、哪里的时间、港股是合成的）照原样放在图下面。
+   *  结果带 intraday（后端 824dee0 起）时只画分析用的那一段（first ~ as_of）：这一段里有除权除息时后端只用除权那天起的
+   *  （cut_from），更早的几根和分析对不上，不画。分钟 K 只取得到最近一段，打开旧记录时最早的几根可能已经取不到了，照实写；
+   *  分析的那根也滚出去了（那一段一根都不剩）时 gone，图上说明画不出来。没有 intraday 的旧记录照原来画到 as_of。 */
   async function loadMinutes() {
     const data = await pa.minuteBars(result.symbol, mins);
-    return { bars: data.bars.filter((b) => b[1] <= result.as_of).map((b) => [localStamp(b[1]), b[3], b[4], b[5], b[6], b[7]])
-               .filter((b) => Number.isFinite(b[0])),
-             note: `${sentence(data.note) || "分钟 K 是不复权价。"}画到 ${result.as_of} 走完的那根为止，和分析用的是同一份分钟 K；`
-               + "横轴上是每根走完的时刻。阳线空心、阴线实心。" };
+    const iv = result.intraday || null;
+    const from = (iv && iv.first) || "";
+    const rows = data.bars.filter((b) => b[1] <= result.as_of && (!from || b[1] >= from));
+    const src = sentence(data.note) || "分钟 K 是不复权价。";
+    const cut = iv && iv.cut_from ? `（${iv.cut_from} 有除权除息，分析只用这一天起的）` : "";
+    const span = !iv ? `画到 ${result.as_of} 走完的那根为止，和分析用的是同一份分钟 K；`
+      : rows.length && rows[0][1] > from ? `分析用的是 ${from} ~ ${result.as_of} 的 ${iv.bars} 根${cut}，最早的那些现在已经取不到了，图从 ${rows[0][1]} 画起；`
+      : `画的是分析用的那一段：${from} ~ ${result.as_of} 的 ${iv.bars} 根${cut}；`;
+    return { bars: rows.map((b) => [localStamp(b[1]), b[3], b[4], b[5], b[6], b[7]]).filter((b) => Number.isFinite(b[0])),
+             gone: Boolean(iv) && !rows.length,
+             note: `${src}${span}横轴上是每根走完的时刻。阳线空心、阴线实心。` };
   }
 
   async function draw() {
@@ -95,7 +106,8 @@ export function paChart(result, meta) {
         const got = await (mins ? loadMinutes() : loadDays());
         if (mine !== ticket) return;
         bars = got.bars;
-        note.textContent = got.note;
+        gone = Boolean(got.gone);
+        note.textContent = gone ? "" : got.note;
       } catch (e) {
         if (mine !== ticket) return;
         fill(chartEl, errorBox(e.message, () => draw()));
@@ -105,7 +117,15 @@ export function paChart(result, meta) {
     }
     if (!chartEl.isConnected) return;
     fill(chartEl);
-    if (!bars.length) { fill(chartEl, errorBox("这段时间没有 K 线可画")); zoom.bind(null); return; }
+    if (!bars.length) {
+      // 分钟周期的旧记录：分析的那根已经滚出接口能取到的那一段（和事后跟踪的"跟踪不了"是同一回事），重试也一样，
+      // 所以不放重试；要看图就按现在的行情重新分析（回放条上有这个按钮）。
+      fill(chartEl, gone ? h("div", { class: "pa-chart-gone" }, h("p", { class: "hint" }, "分钟 K 只取得到最近一段，分析的那根（",
+        h("span", { class: "nowrap" }, result.as_of), "）已经不在里面了，这次的图画不出来；要看图，按现在的行情重新分析一次。"))
+        : errorBox("这段时间没有 K 线可画"));
+      zoom.bind(null);
+      return;
+    }
     const narrow = chartEl.clientWidth < 520;
     handle = klineChart(chartEl, { bars, visible: narrow ? 70 : 120, include: () => lines.map((l) => l.price), intraday: Boolean(mins),
                                    onReadout: (info) => renderReadout(readout, legend, info) });
