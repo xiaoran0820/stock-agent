@@ -32,6 +32,28 @@ function sameServer(a, b) {
   }
 }
 
+/** 本机或局域网里的地址：后端 `aiprofile.is_local_host` 对这类地址允许不填密钥（本机的模型服务一般不检查），这里只拿来换密钥框的
+ *  占位字。只认后端也认的那几种（localhost、不带点的主机名、.local 这类后缀、回环 / 私有 / 链路本地的 IP），比后端窄不比它宽：
+ *  页面说"可以不填"的，后端一定放行；能不能存仍由后端判断。 */
+function localServer(u) {
+  let host;
+  try {
+    host = new URL(u.includes("://") ? u : `https://${u}`).hostname;
+  } catch (e) {
+    return false;
+  }
+  host = host.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+  if (!host) return false;
+  if (host === "localhost" || /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) return true;     // 不带点的主机名只在本地网络里能解析
+  if ([".localhost", ".local", ".lan", ".internal", ".home.arpa"].some((end) => host.endsWith(end))) return true;
+  const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  }
+  return host.includes(":") && (host === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(host) || /^fe[89ab][0-9a-f]?:/.test(host));
+}
+
 export class SettingsView {
   constructor(app) {
     this.app = app;
@@ -115,6 +137,10 @@ export class SettingsView {
    *  这里给「复制原因」好告诉开发者；从文件装的去「运行环境 → 模块」（tx-runtime 的页面）重新加载、停用或卸载。 */
   renderAttention() {
     const items = this.app.attention ? this.app.attention() : [];
+    // 重画会换掉里面的按钮：焦点在这一组里时（展开、收起，或者后台又问了一次），画完放回同一个模块的同一个按钮上，
+    // 不然只用键盘的人会被甩回页面开头
+    const was = this.attnGroup.contains(document.activeElement) ? document.activeElement : null;
+    const back = was ? { module: was.closest("[data-module]")?.dataset.module, toggle: was.hasAttribute("aria-expanded") } : null;
     this.attnGroup.hidden = !items.length;
     if (!items.length) {
       this.attnGroup.replaceChildren();
@@ -136,6 +162,12 @@ export class SettingsView {
         : null);
     fill(this.attnGroup, h("h2", {}, "需要处理"),
       h("div", { class: "panel" }, ...(this.attnOpen ? items : items.slice(0, 1)).map(row)));
+    if (back) {
+      const rowEl = [...this.attnGroup.querySelectorAll("[data-module]")].find((r) => r.dataset.module === back.module);
+      const target = (back.toggle && this.attnGroup.querySelector("[aria-expanded]"))
+        || (rowEl && rowEl.querySelector("a, button:not([aria-expanded])")) || this.attnGroup.querySelector("a, button");
+      if (target) target.focus({ preventScroll: true });
+    }
   }
 
   // ---------------------------------------------------------------- 显示 ----
@@ -316,11 +348,18 @@ export class SettingsView {
     const message = h("div", { class: "form-msg", role: "alert" });
     const save = h("button", { class: "btn btn-primary", type: "submit" }, "保存并测试连接");
 
+    const sendNote = h("p", { class: "hint" });
     const syncKeyHint = () => {
       // 只有接口地址没换时，才能沿用已保存的密钥
       const target = address.value.trim() || byId.get(service.value).base_url || "-";
       const reuse = profile && profile.key_hint !== "未填写" && sameServer(target, profile.base_url);
-      key.placeholder = reuse ? `已保存 ${profile.key_hint}，不换就留空` : "粘贴你的 API Key";
+      const local = localServer(target);
+      key.placeholder = reuse ? `已保存 ${profile.key_hint}，不换就留空`
+        : local ? "本机或局域网的服务一般不用填" : "粘贴你的 API Key";
+      // 本机、局域网里的模型：只说软件自己做的事（只发给这个地址）。那个地址上的程序会不会再转给云上的模型，软件管不着，不替它打包票
+      sendNote.textContent = local
+        ? `${KEY_HOME}，不会显示在页面里。接入后，你的提问和工具取回的行情、新闻只发给这个地址，不会另外发给别处。`
+        : `${KEY_HOME}，不会显示在页面里。接入后，你的提问和工具取回的行情、新闻会发给这家服务商，费用由它向你收取。`;
     };
     const syncModels = () => {
       for (const b of models.children) b.setAttribute("aria-pressed", String(b.dataset.value === model.value.trim()));
@@ -461,7 +500,7 @@ export class SettingsView {
       models,
       listMsg,
       listBox,
-      h("p", { class: "hint" }, `${KEY_HOME}，不会显示在页面里。接入后，你的提问和工具取回的行情、新闻会发给这家服务商，费用由它向你收取。`),
+      sendNote,
       message,
       h("div", { class: "actions" }, save,
         profile ? h("button", { class: "btn btn-line", type: "button", onClick: async () => {
