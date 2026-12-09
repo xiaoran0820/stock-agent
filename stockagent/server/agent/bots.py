@@ -778,12 +778,13 @@ class Bots:
                 log.exception("运行结束的消息没送到 %s", getattr(fn, "__name__", fn))
 
     def _close_bot_run(self, bid: str, rid: str, state: str, result: str) -> None:
-        """一次 Bot 的运行结束：记结果；有合并进来、排着的那次就接着跑。"""
-        self._finish_run(rid, state, result)
+        """一次 Bot 的运行结束：记结果；有合并进来、排着的那次就接着跑。
+        排着的那次先开出去再记结果：别处看到这次"做完了"的时候，接着的那次已经在等了（它等这一轮真正结束才醒）。"""
         with self._lock:
             again = self._pending.pop(bid, None)
         if again is not None:
             self._spawn(self._after_idle, bid, again)
+        self._finish_run(rid, state, result)
 
     def settle(self) -> int:
         """跑完了却没收到结尾的 Bot 运行（一轮在开始之前就被拦下：预算、用量上限、刚断开接入），照对话里留下的说明补记。"""
@@ -956,7 +957,7 @@ class Bots:
             return
         deadline = time.monotonic() + 30
         while self.svc.chat.busy(row["conversation_id"]) and time.monotonic() < deadline and not self._closed.is_set():
-            time.sleep(0.05)
+            self._closed.wait(0.05)                            # 关应用时马上醒
         if self._closed.is_set():
             return
         cause, detail, event, note = again
