@@ -15,7 +15,7 @@ import { sweepCharts } from "./cards.js";
 import { Guide } from "./guide.js";
 import { Palette } from "./palette.js";
 import { createView, loadBackends, MODULES, moduleState } from "./registry.js";
-import { brandMark, enter, errorBox, fill, h, icon, loading, openMenu, readPref, reducedMotion, slideMark, toast, writePref } from "./ui.js";
+import { brandMark, enter, errorBox, fill, h, hasIcon, icon, loading, openMenu, readPref, reducedMotion, slideMark, toast, writePref } from "./ui.js";
 import { EDITION } from "./whatsnew.js";
 import { ChatView } from "./views/chat.js";
 import { SettingsView } from "./views/settings.js";
@@ -275,6 +275,7 @@ async function renderShell() {
 let backendsSeq = 0;
 let backendsAt = 0;
 let installed = null;         // 从文件装的模块（GET /api/runtime/modules 的 modules）；后端没有运行环境、或者没问到时为 null
+let runtimeOn = false;        // 运行环境开着没有（同一个接口的 on）：关着时装的模块都卸下了，外壳里不给它们入口
 
 /** 从文件装的模块的清单（运行环境模块的接口，不要口令）：比 /api/modules 全，运行环境自己的检查没过、没进注册表的也在里面；
  *  运行环境关着时各条的 error 是空的（关着时模块本来就不跑，不算出了问题）。 */
@@ -282,8 +283,26 @@ function loadInstalled() {
   if (!app.has("runtime")) return Promise.resolve(null);
   return fetch("/api/runtime/modules", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
-    .then((d) => (d && Array.isArray(d.modules) ? d.modules : null))
+    .then((d) => (d && Array.isArray(d.modules) ? d : null))
     .catch(() => null);
+}
+
+/** 从文件装的、能打开的模块（方案 8.5「12-09 09:00」）。照 Talyx 放用户模块的做法（web/src/shell/shellChrome.ts 的
+ *  shellModuleChoices、WorkspaceCommandHeader.tsx 的命令面板）：自带的和装的在「添加模块」菜单、⌘K 里是同一个列表，不另开一组，
+ *  装的排在自带的后面、按名字排；点了去 #/runtime/m/<id>（页面在运行环境页里，不单独成为面板）。
+ *  运行环境关着、模块停用、没起来（导入出错、运行环境的检查没过）、没有页面的不列（Talyx 把起不来的列出来灰着，这里照 leader 定的不列）。
+ *  名字、说明当文字用（h() 和菜单、命令面板都是文本节点）；图标只认 ui.js 图标表里有的名字，认不出的用 module（Talyx 是 blocks）。 */
+function openableInstalled() {
+  if (!runtimeOn || !installed) return [];
+  return installed
+    .filter((m) => m && m.enabled && m.up && !m.error && m.page && m.page.entry && /^[a-z][a-z0-9_]{1,39}$/.test(String(m.id)))
+    .map((m) => {
+      const label = String(m.name || m.id);
+      const desc = typeof m.description === "string" ? m.description : "";
+      return { id: `installed:${m.id}`, mod: m.id, label, desc, icon: hasIcon(m.page.icon) ? m.page.icon : "module",
+        go: `#/runtime/m/${m.id}`, title: `${label}\n从文件装的模块${desc ? `：${desc}` : ""}` };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
 }
 
 /** 后端各模块起没起来（GET /api/modules；iPhone 版的后端、旧版没有这个接口，当作没有信息）：起不来的，入口照样显示、
@@ -297,7 +316,8 @@ async function refreshBackends() {
     loadInstalled()]);
   if (mine !== backendsSeq || !got) return;               // 期间又问了一次（用后来的那次），或者没问到
   app.backends = got;
-  installed = inst;
+  installed = inst ? inst.modules : null;
+  runtimeOn = Boolean(inst && inst.on);
   markAttention();
   const before = new Map(modules.map((m) => [m.id, m.state]));
   modules = modules.map((m) => ({ ...m, state: moduleState(m, app.features, app.backends) }));
@@ -502,6 +522,7 @@ async function startWorkspaces() {
   session = s;
   dock = new Dock(dockEl, {
     label: panelLabel, icon: panelIcon, mark: panelMark, addable,
+    go: (hash) => { if (location.hash === hash) route(); else location.hash = hash; },
     mount: mountPanel, unmount: unmountPanel, change: onDockChange,
     activate: (id) => { const want = hashFor(id); if (location.hash === want) route(); else location.hash = want; },
     focus: () => syncFocus(),
@@ -527,10 +548,11 @@ function panelMark(id) {
   return m.state === "broken" ? "broken" : null;
 }
 
-/** 还能加进这个工作区的模块。 */
+/** 还能加进这个工作区的模块，后面跟着从文件装的、能打开的那些（带 go，点了去它在运行环境页里的地址）。 */
 function addable() {
   const inside = new Set(Lay.modulesIn(session.active.layout));
-  return modules.filter((m) => m.state !== "off" && !inside.has(m.id)).map((m) => ({ id: m.id, label: m.label, icon: m.icon }));
+  return modules.filter((m) => m.state !== "off" && !inside.has(m.id)).map((m) => ({ id: m.id, label: m.label, icon: m.icon }))
+    .concat(openableInstalled().map(({ id, label, icon: ic, title, go }) => ({ id, label, icon: ic, title, go })));
 }
 
 const argOf = (id) => (session && session.active.args[id]) || null;
@@ -842,6 +864,12 @@ function commands() {
     go(m.label, docked() && inside.has(m.id) ? hashFor(m.id) : `#/${m.id}`, m.icon, m.keywords || "",
       m.id === currentName ? "当前" : inside.has(m.id) ? "已在工作区里" : docked() ? "加到工作区" : "");
   }
+  // 从文件装的模块：和自带的同一组，排在后面（Talyx 的命令面板也是每个模块一行）；说明只用来搜，不显示
+  for (const m of openableInstalled()) {
+    const here = location.hash === m.go || location.hash.startsWith(`${m.go}/`);
+    go(m.label, m.go, m.icon, `${m.mod} ${m.desc} mk module 模块 装的 运行环境`, here ? "当前" : "装的模块");
+  }
+  if (app.has("runtime")) go("装模块、管模块", "#/runtime/modules", "module", "zmk module 模块 安装 卸载 停用 启用 社区 install 运行环境");
   go("设置", "#/settings", "settings", "sz settings 外观 主题");
   go("接入 AI 接口", "#/settings/ai", "plug", "ai api 模型 key 密钥 接入 设置");
   if (app.has("tools")) go("让外部 AI 调用（MCP）", "#/settings/tools", "link", "mcp claude code 外部 工具 调用记录 接入");

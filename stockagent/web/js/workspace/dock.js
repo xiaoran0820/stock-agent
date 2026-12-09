@@ -13,7 +13,9 @@
 //   change(next, why)                 用户改了布局（拖、关、拆、改比例），调用方存下来再调 render
 //   activate(id)                      点了一个标签（调用方去那个地址）
 //   focus(id)                         焦点换到了另一组（调用方改地址栏、助手的上下文）
-//   addable()                         还能加进来的模块 [{ id, label, icon }]
+//   addable()                         还能加进来的模块 [{ id, label, icon, title?, go? }]；带 go 的是从文件装的模块
+//                                     （页面在运行环境页里），点了不加标签，去 go 那个地址
+//   go(hash)                          去一个地址（调用方改地址栏；地址里的模块不在工作区里时，路由把它加进得到焦点的那一组）
 
 import { h, icon, openMenu, reducedMotion, toast } from "../ui.js";
 import * as L from "./layout.js";
@@ -355,7 +357,14 @@ export class Dock {
   addMenu(anchor, gid) {
     const list = this.opts.addable();
     if (!list.length) { toast("模块都已经在这个工作区里了"); return; }
-    openMenu(anchor, list.map((m) => ({ label: m.label, icon: m.icon, onClick: () => this.add(m.id, gid) })), "添加模块");
+    openMenu(anchor, list.map((m) => ({ label: m.label, icon: m.icon, title: m.title, clip: true,
+      onClick: () => (m.go ? this.go(m.go, gid) : this.add(m.id, gid)) })), "添加模块");
+  }
+
+  /** 去一个地址（从文件装的模块：#/runtime/m/<id>）。运行环境不在这个工作区里时，路由把它加进得到焦点的那一组，所以先把焦点给 gid。 */
+  go(hash, gid = null) {
+    if (gid) this.focused = gid;
+    this.opts.go(hash);
   }
 
   add(id, gid = null) {

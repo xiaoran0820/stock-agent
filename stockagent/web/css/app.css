@@ -519,6 +519,11 @@ details[open]::details-content { block-size: auto; }
 @media (hover: hover) { .menu-item:hover { background: var(--w-07); } }
 .menu-item:focus-visible { outline-offset: -2px; }
 .menu-label { flex: 1; min-width: 0; }
+/* 名字是别人起的（从文件装的模块，最长 40 个字）：一行放不下就省略，菜单保持原来的宽度（232 减去菜单和项的内边距、图标、间隔），全文在鼠标提示里 */
+.menu-item.is-clip .menu-label {
+  max-width: calc(var(--menu-w) - 10px - var(--sp-2) * 3 - var(--icon-sm));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 /* 快捷键说明：和 macOS 菜单一样是右边的灰字，不套 kbd 的框 */
 .menu-hint { height: auto; min-width: 0; margin-left: var(--sp-3); padding: 0; border: 0; color: var(--text-3); font: inherit; font-size: var(--fs-xs); }
 /* 做不了的项：变灰、悬停不亮底（还能用键盘走到，鼠标提示和点一下的提示说为什么） */

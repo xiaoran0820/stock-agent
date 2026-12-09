@@ -95,7 +95,12 @@ const ICONS = {
   "split-down": "M4 5h16v14H4zM4 12h16",
   pencil: "M5 19l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L9 18z",
   save: "M5 5h11l3 3v11H5zM8.5 5v4h6V5M8 19v-5h8v5",
+  // 2026-12-09 从文件装的模块的默认图标（清单里的图标名不在这张表里时用它；Talyx 的默认是 blocks，意思一样）：三块方的加一块转了 45° 的
+  module: "M4 4h6v6H4zM4 14h6v6H4zM14 14h6v6h-6zM17 3l4 4-4 4-4-4z",
 };
+
+/** 图标表里有没有这个名字（从文件装的模块的清单里写的图标名只认表里有的；用 hasOwnProperty，"constructor" 这种不算）。 */
+export const hasIcon = (name) => typeof name === "string" && Object.prototype.hasOwnProperty.call(ICONS, name);
 
 export function icon(name, extra = {}) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -469,6 +474,8 @@ let menuOpen = null;            // { el, anchor, close }
  *    { label, icon, current, hint, onClick }   hint 是右边灰色的快捷键说明
  *    { ..., disabled: true, why }              做不了的：变灰但还能用键盘走到，鼠标放上去、点一下都说为什么（不留死胡同）
  *    { ..., confirm: "再点一下删除" }          回不了头的：第一下只把字换成这句、菜单不收，3 秒内再点一下才做
+ *    { ..., title }                            鼠标提示（做不了的项用 why）
+ *    { ..., clip: true }                       字一行放不下就省略，菜单不跟着变宽（名字是别人起的、可能很长时用，全文放进 title）
  *    { separator: true }                       分隔线
  *  点一项、点外面、按 Esc 都会收起；焦点进第一个能用的项，收起时还给 anchor。 */
 export function openMenu(anchor, items, label = "菜单") {
@@ -477,9 +484,9 @@ export function openMenu(anchor, items, label = "菜单") {
   const itemEl = (it) => {
     if (it.separator) return h("div", { class: "menu-sep", role: "separator" });
     const text = h("span", { class: "menu-label" }, it.label);
-    const btn = h("button", { class: "menu-item", type: "button", role: "menuitem",
+    const btn = h("button", { class: it.clip ? "menu-item is-clip" : "menu-item", type: "button", role: "menuitem",
       "aria-current": it.current ? "page" : null, "aria-disabled": it.disabled ? "true" : null,
-      title: it.disabled && it.why ? it.why : null },
+      title: it.disabled && it.why ? it.why : it.title || null },
     it.icon ? icon(it.icon) : null, text, it.hint ? h("kbd", { class: "menu-hint" }, it.hint) : null);
     btn.addEventListener("click", () => {
       if (it.disabled) { if (it.why) toast(it.why); return; }
