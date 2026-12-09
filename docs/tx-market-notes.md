@@ -23,13 +23,15 @@
 | `modules/market/README.md`、`GUIDE.md`、`talyx.module.json` | 模块怎么报功能、哪些是只读工具；数据源页"出问题的排最前、写明原因、可以全部测一遍" |
 | `modules/market/docs/ashare.md` | A 股的数据怎么取（排行榜、东方财富数据中心按 1 次/秒） |
 | `modules/market/docs/screener.md`、`backend/screener_formula.py`、`backend/screener_parts/ast_eval.py` | 公式选股的写法：比较可以连写、`between`、`rank()` 是池内百分位、`abs/sqrt/log/min/max`，缺数据（NaN/Inf）按不符合。它用 Python 的 ast 白名单，这里没用，自己写了词法和语法分析（见第 5 节） |
-| `backend/board_services/constants.py`、`global_overview.py` | 全球看板的默认分组：亚太、美洲、欧洲、波动率、利率、汇率、商品和金属、加密货币（这里做了其中六组，见第 3 节） |
+| `backend/board_services/constants.py`、`global_overview.py` | 全球看板的默认分组：亚太、美洲、欧洲、波动率、利率、汇率、商品和金属、加密货币（新浪、币安能给的六组见第 3 节；波动率、利率、贵金属现货要打开登记的数据源，见 11.5）；贵金属的昨收怎么定 |
 | `backend/board_services/equities_cn.py`、`equities_hk.py`、`equities_us.py` | 三个市场的看板各放什么：指数、涨跌家数、涨跌分布、榜单 |
 | `backend/board_services/crypto_overview.py` | 加密货币只看对 USDT 的、去掉稳定币，按成交额排 |
 | `backend/board_services/events_view.py`、`backend/intel_providers/calendar.py`、`earnings.py` | 宏观日历用华尔街见闻（它还用 ForexFactory，这里没用）；美股财报用纳斯达克的接口，要带浏览器那样的请求头 |
 | `backend/watchlists.py`、`frontend/board/watchlistHelpers.ts` | 自选表可以分组、组可以折叠、组内可以排序，一个表最多 200 只 |
 | `frontend/board/MapView.tsx` | 热力图是"按板块分组、面积按市值或成交额、颜色按涨跌"的方块图（squarified treemap）；网页里会照这个算法自己写 |
 | `frontend/board/sourceHealth.ts` | 数据源每一行的状态怎么叫、出问题的固定排在最前 |
+| `modules/market/frontend/board/GlobalPage.tsx` | 全球看板里收益率一行的涨跌写基点（`isYield`、`bp`），价格带单位 % |
+| `modules/market/frontend/board/CryptoPage.tsx`、`backend/board_services/crypto_overview.py`、`backend/sources/coingecko.py` | 加密货币页最上面一条总市值、比特币占比；主流板块的 22 类白名单和两个门槛（市值 5000 万、成交额 100 万美元）；几样数据各隔多久取一次（见 11.5） |
 
 没照搬的：实盘下单相关的都没做（Talyx 自己也不下真实订单）。原来还写着"MT5 和要密钥的数据源没做"，
 方案 8.7（2026-12-08 晚）改成照 Talyx 做：MT5、IB Gateway、富途 OpenD 只当数据源，要密钥的（Tushare Pro、Alpaca、
@@ -192,7 +194,9 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 - 港股没有热力图（没找到不要密钥、能用的港股行业分类）；美股热力图没有行业分组，按个股画。
 - 美股没有全市场排行榜，涨跌分布和榜单只在标普 500 成分股里（名单是 `backtest/rl_universe.json` 里 2026-11-30 读的）。
-- 全球看板没有波动率、利率两组；新浪、币安的品种没有分时图。
+- 全球看板的波动率、利率、贵金属现货三组要在数据源页打开 Yahoo Finance、贵金属现货才有（默认关着，见 11.5）；
+  新浪、币安的品种没有分时图。
+- 加密货币页没有板块的方块图（Talyx 有），用板块表格和表格里的市值两列代替。
 - 港股的分钟 K 线是由分时合成的近似值，只有 5 个交易日；港股的财报日期没有。
 - 东方财富财报预约在财报季很多：2026-10-20~31 这 12 天有 5526 条，按 1 次/秒翻 12 页要 40 秒左右；
   超过 12 页（6000 条）就报"请缩小日期范围"。结果缓存 30 分钟。
@@ -219,7 +223,7 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 - 浏览器里按 1440 / 1024 / 390、深浅两套的截图还没做完（第 10 节的"验到哪里"）。
 - 方案 8.7：订单流的数据（第 5 节）已经做了；可登记的数据源（第 11 节）做了不要密钥的三家、要密钥的四家、
-  本机程序的三家；看板里用上这些数据源、美股热力图按行业分组还在做。
+  本机程序的三家，看板里也用上了（11.5）；美股热力图按行业分组还在做。
 
 ## 10. 看板页（前端，2026-12-09）
 
@@ -278,7 +282,7 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 
 | 数据源 | 给什么 | 验到哪里 |
 |---|---|---|
-| Yahoo Finance（v8 chart） | 美股、港股、A 股（北交所没有）和几个指数的 K 线、延时报价；分钟 K 线最多 7~60 天；港股没有 1 小时 | 这台电脑 12-08、12-09 都回 429，解析只用按格式造的样例测过 |
+| Yahoo Finance（v8 chart） | 美股、港股、A 股（北交所没有）和几个指数的 K 线、延时报价；分钟 K 线最多 7~60 天；港股没有 1 小时 | 12-08 晚上到 12-09 凌晨一直回 429；12-09 上午换了请求头以后取到了 ^VIX、^IRX、^FVX、^TNX、^TYX 的报价和 ^TNX 的日线（见 11.5）。分钟 K 线、个股只用按格式造的样例测过 |
 | 贵金属现货 | 历史用 Dukascopy 的分钟文件（bi5，LZMA 压缩），报价用 Swissquote 的公开报价 | Swissquote 取到了（12-09 黄金 买 3753.35 / 卖 3753.99）；Dukascopy 12-08 连不上、12-09 回 503，解码只用造的数据测过 |
 | CoinGecko | 报价、市值前 250、每天的历史（没有 K 线）；可以填 Demo key（放请求头） | 12-09 取到了（比特币 47,251 美元） |
 | Tushare Pro | A 股个股不复权日线（daily），成交量按 1 手 = 100 股换成股 | 没有用真实密钥验证过 |
@@ -340,3 +344,51 @@ mb = ds.get_minute_bars("600519.SH", 5, count=None, final_only=False)
 - 测试：`tests/test_market2_providers_local.py` 用 `tests/fake_local/` 里的替身包（假的 MetaTrader5、ib_async、futu），
   起真的工作进程走一遍；替身记下每次调用，核对没在运行时不调 `initialize`、IB 是只读连接、OpenD 没开时不建
   `OpenQuoteContext`、卡住和退出时怎么说。代码里不许出现下单、撤单、解锁交易、读持仓这类函数名（逐字检查）。
+
+### 11.5 看板里用上这些数据源（2026-12-09）
+
+照 Talyx 全球看板、加密货币页的做法（读了什么见第 1 节），代码在 `server/market/board_extras.py`，页面在 `overview.js`。
+
+- 打开了才取。没打开时，看板在相应的地方放一块「还可以多看的」：打开哪一家能多看到什么，一键「打开」（只把这家设成打开，
+  不用填任何东西；这三家都不要密钥）。打不开的（这台电脑上用不了、缺必填项）按钮灰掉、说原因。点「不用了」以后不再出现，
+  记在这台电脑的浏览器里（`localStorage` 的 `sa-board-offers-hidden`，按数据源记）；数据源页随时可以打开。
+- 全球看板（`GET /api/market/board/global/extras`）：
+  - 「波动率」只放 VIX（`^VIX`），Talyx 也只放这一个；插在「欧洲」后面。
+  - 「利率」是 `^IRX`（3 个月）、`^FVX`（5 年）、`^TNX`（10 年）、`^TYX`（30 年），Cboe 的美国国债收益率指数，
+    Yahoo 给的数就是百分数（12-09 取到 `^TNX` 5.004，前一天收盘也是 5.004）；涨跌写基点（差值 × 100），不算涨跌幅，Talyx 也这样。
+  - 「贵金属现货」是黄金、白银，价格是 Swissquote 买一卖一的中间价，名字下面一行小字写买、卖价；插在「商品」后面。
+    昨收取 Dukascopy 日线里今天（UTC）以前最后一天的收盘，和 Talyx 一样；那一天离今天超过 4 天的不当昨收。
+    Talyx 在 Dukascopy 取不到时会拿 Yahoo 期货（GC=F、SI=F）的涨跌幅倒推，这里没做：期货和现货的涨跌不是一回事。
+    取不到就不显示涨跌，脚注里说"过几分钟刷新再看"。
+  - 慢的不拖累看板：新浪、币安那几组先出来，这几组另发一个请求；两家各在后台线程里取，一起最多等 15 秒，
+    没取完的说"15 秒内没取完"；两个昨收一起最多等 5 秒，没等到的后台接着取，取到（或确定取不到）记 10 分钟。
+    一家出错只影响它自己那几行，看板上方说一句"登记的数据源有没取到的"。
+- 加密货币页（`GET /api/market/board/crypto/extras?part=global|top|categories`，分三次取，先出最上面一条，另两样一起取）：
+  - 最上面一条：总市值和 24 小时涨跌、比特币占比、以太坊占比（CoinGecko `/global`，6 分钟取一次），
+    右边写 "Data provided by CoinGecko"（CoinGecko 免费接口要求注明出处），点了到数据源页的 CoinGecko。
+  - K 线旁边「主流板块」（`/coins/categories`，8 分钟取一次）：Talyx 的 22 类白名单，市值不到 5000 万美元或
+    24 小时成交额不到 100 万美元的不列（Talyx 的门槛）。12-09 核对时 CoinGecko 改了两个分类的 id：`nft` 没有了，
+    现在是 `non-fungible-tokens-nft`；流动性质押的大类是 `liquid-staking`（市值 8.9 亿美元），Talyx 用的
+    `liquid-staking-tokens` 只剩 0.04 亿。新旧 id 都认，同一个中文名只留市值大的那个。中文名在 `coingecko.CATEGORIES`。
+  - 成交额前 50 的表格多两列「市值（美元）」「市值排名」：按币的代码对上 CoinGecko 市值前 250 名（6 分钟取一次），
+    不在前 250 名的写「--」。代码撞名时（不同的币用同一个代码）取市值大的那个，可能对错，脚注里写了按代码对。
+  - Talyx 的加密货币页还有一张板块方块图（按成交额或市值），这里没做（见第 7 节）。
+- 看板上的「数据源：Yahoo Finance」这类链接去 `#/board/sources/<id>`：数据源页点开那张卡、滚过去闪一下。
+- Yahoo 的请求头：12-09 上午发现它回 429 跟着请求头走，同一时刻带项目共用的那串 Chrome 浏览器的 User-Agent
+  （`data/http.py`）回 429，照实写成客户端的 `Mozilla/5.0 (compatible; market-data-client/1.0)` 取到了。
+  只给 Yahoo 这一家换成这个（照实说是取数的客户端，不冒充浏览器，也不带这个软件和用户的名字），共用的那串没动；
+  只试了这一种写法，没有一个个去试哪种能过。测试核对 Yahoo 的请求带的是它、里面没有 "Chrome"。
+- 顺手补的：看板页以前没有给 `aria-disabled` 的按钮变淡的样式（图表模块在自己的 chart.css 里加了），数据源页那些
+  "灰掉"的按钮看上去还是亮的。`market2.css` 补上了（透明度 0.4，和 app.css 的 `.btn[disabled]` 一样）。
+- 测试：`tests/test_market2_board_extras.py` 6 个，不联网：Yahoo 用 12-09 录的 `^TNX` 真样本，其余代码按格式造；
+  Dukascopy 用造的 bi5；CoinGecko 用 12-09 录的 `/global`、`/coins/categories`（截成 32 条）。核对了没打开时一个请求都不发、
+  429 和 404 只影响自己那几行、Swissquote 很慢时整个接口按时回来、两个昨收一起等。
+- 验到哪里（12-09 上午，浏览器面板，Chromium，面板没显示在屏幕上）：
+  - 全球看板：两家都关着时「还可以多看的」排在几组最后；点「打开」以后，波动率、利率插在欧洲后面
+    （VIX 21.83、−6.15%；10 年期 5.004%、0.0 基点），贵金属现货插在商品后面（黄金 3756.22，买 3755.91 · 卖 3756.54）。
+    当时 Dukascopy 连不上（curl 22 秒后 TLS 握手失败，和 12-08 一样），贵金属没有涨跌，脚注照实说了。
+    重启以后第一次取这几组用了 6 秒。
+  - 加密货币页：总市值 1.76 万亿美元、24 小时 −2.04%、比特币占比 54.4%；主流板块列出了 22 类里过了门槛的；
+    表格两列对上了（BTC 市值 9556 亿美元、排名 1）。1440 宽时 K 线和板块并排，390 宽时上下排，没有横向溢出。
+  - 「数据源：Yahoo Finance」点过去，那张卡打开了、滚到了屏幕里（面板不显示时平滑滚动走得慢，过了几秒才到）。
+  - 灰掉的按钮透明度 0.4、鼠标是箭头，各有一句为什么。

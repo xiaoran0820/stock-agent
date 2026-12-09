@@ -2,8 +2,9 @@
 
 照 CoinGecko 官方文档（docs.coingecko.com，2026-12-09 查）：不带密钥的公共接口和 Demo 密钥都用
 `https://api.coingecko.com/api/v3`，Demo 密钥放在请求头 `x-cg-demo-api-key`；公共接口每分钟只许几次，Demo 每分钟 30 次。
-用到的接口：/simple/price、/coins/markets、/coins/{id}/market_chart、/ping。用它的数据要注明 "Data provided by CoinGecko"
-（TalyxTerminal 的 CoinGecko 源开头也这样写）。
+用到的接口：/simple/price、/coins/markets、/coins/{id}/market_chart、/ping，看板加密货币页还用 /global（总市值、
+比特币占比）和 /coins/categories（板块）。用它的数据要注明 "Data provided by CoinGecko"（TalyxTerminal 的 CoinGecko 源
+开头也这样写）。/global、/coins/categories 的字段名照文档；2026-12-09 不带密钥各取到过一次（样例在 tests/market2_samples/）。
 
 币用 CoinGecko 的 id（bitcoin、ethereum），因为代码（BTC、ETH）会重名；填代码的，在市值前 250 名里找同代码市值最大的那个。
 CoinGecko 不给 K 线（OHLC 接口的周期是它自己定的：1~2 天 30 分钟、3~30 天 4 小时、更长 4 天），这里不提供 K 线，
@@ -25,6 +26,40 @@ SERIES_MAX_DAYS = 365
 QUOTE_MAX = 50
 _ID = re.compile(r"^[a-z0-9][a-z0-9\-]{0,79}$")
 
+# 看板加密货币页用的总市值和板块：多久取一次、板块列哪些，照 TalyxTerminal（Apache-2.0）的 CoinGecko 源
+GLOBAL_TTL = 360.0                 # 总市值、比特币占比：6 分钟取一次
+CATEGORIES_TTL = 480.0             # 板块：8 分钟取一次
+CATEGORY_MIN_CAP = 5e7             # 市值不到 5000 万美元、24 小时成交额不到 100 万美元的板块不列
+CATEGORY_MIN_VOLUME = 1e6
+# 只列主流板块：政治、地域、监管、投资组合、稳定币、交易所持仓这类标签不要。id 是 Talyx 那 22 个；2026-12-09 对照
+# CoinGecko 的返回，NFT 和流动性质押现在的 id 是 non-fungible-tokens-nft、liquid-staking，一起列上；id 再变的话
+# 按 CoinGecko 给的名字再认一次（Talyx 也这样）。中文名是自己起的；同一个中文名只留市值大的那个。
+CATEGORIES = {
+    "layer-1": "公链（L1）", "layer-2": "二层网络（L2）", "decentralized-finance-defi": "DeFi", "artificial-intelligence": "AI",
+    "meme-token": "Meme 币", "real-world-assets-rwa": "现实资产（RWA）", "gaming": "游戏（GameFi）", "depin": "DePIN",
+    "storage": "存储", "centralized-exchange-token-cex": "交易所币", "decentralized-exchange": "去中心化交易所",
+    "privacy-coins": "隐私币", "infrastructure": "基础设施", "liquid-staking-tokens": "流动性质押",
+    "liquid-staking": "流动性质押", "oracle": "预言机", "zero-knowledge-zk": "零知识证明", "modular-blockchain": "模块化区块链",
+    "restaking": "再质押", "cross-chain-communication": "跨链", "nft": "NFT", "non-fungible-tokens-nft": "NFT",
+    "metaverse": "元宇宙", "payment-solutions": "支付",
+}
+CATEGORY_NAMES = {
+    "layer 1 (l1)": "公链（L1）", "layer 1": "公链（L1）", "layer 2 (l2)": "二层网络（L2）", "layer 2": "二层网络（L2）",
+    "decentralized finance (defi)": "DeFi", "defi": "DeFi", "artificial intelligence (ai)": "AI", "ai": "AI",
+    "meme": "Meme 币", "real world assets (rwa)": "现实资产（RWA）", "rwa": "现实资产（RWA）", "gaming (gamefi)": "游戏（GameFi）",
+    "gaming": "游戏（GameFi）", "depin": "DePIN", "storage": "存储", "centralized exchange (cex) token": "交易所币",
+    "exchange-based tokens": "交易所币", "decentralized exchange (dex)": "去中心化交易所", "privacy coins": "隐私币",
+    "infrastructure": "基础设施", "liquid staking": "流动性质押", "liquid staking tokens": "流动性质押", "oracle": "预言机",
+    "zero knowledge (zk)": "零知识证明", "modular blockchain": "模块化区块链", "restaking": "再质押",
+    "cross-chain communication": "跨链", "nft": "NFT", "metaverse": "元宇宙", "payment solutions": "支付",
+}
+
+
+def category_label(cat_id, name) -> str | None:
+    """CoinGecko 的板块 → 中文名；不在主流板块里的给 None。先认 id，再认名字。"""
+    label = CATEGORIES.get(str(cat_id or "").strip().lower())
+    return label or CATEGORY_NAMES.get(str(name or "").strip().lower())
+
 
 class CoinGecko(Provider):
     id = "coingecko"
@@ -32,15 +67,17 @@ class CoinGecko(Provider):
     vendor = "CoinGecko"
     kind = "public"
     markets = ("CRYPTO",)
-    provides = ("加密货币的价格、市值、24 小时涨跌、市值排名（前 250）", "每天的价格、市值、成交额历史（不带密钥最多一年）")
+    provides = ("加密货币的价格、市值、24 小时涨跌、市值排名（前 250）", "每天的价格、市值、成交额历史（不带密钥最多一年）",
+                "加密货币的总市值、比特币占比，主流板块的市值和 24 小时涨跌")
     intervals = ()
     quotes = True
     base = "https://api.coingecko.com/api/v3"
     hosts = ("api.coingecko.com",)
     docs = "https://docs.coingecko.com/"
     verified = "2026-12-09 从这台电脑不带密钥取到过价格和市值排名；Demo 密钥没有试过（没有真实密钥）"
-    uses = ("数据源页「试一下」：报价、市值前 20", "助手的「从登记的数据源查报价」工具")
-    limits = ("不带密钥每分钟只许几次，所以排名每 6 分钟才取一次；不提供 K 线；"
+    uses = ("看板加密货币页：总市值、比特币占比、主流板块，表格里的市值和市值排名", "数据源页「试一下」：报价、市值前 20",
+            "助手的「从登记的数据源查报价」工具")
+    limits = ("不带密钥每分钟只许几次，所以排名、总市值每 6 分钟才取一次，板块每 8 分钟；不提供 K 线；"
               "用它的数据要注明 Data provided by CoinGecko")
     min_interval = 6.0
     code_help = "CoinGecko 的 id（bitcoin、ethereum），也可以填代码（BTC），按市值前 250 名里同代码最大的算"
@@ -51,6 +88,8 @@ class CoinGecko(Provider):
         super().__init__()
         self._top: tuple[float, list[dict]] | None = None
         self._top_lock = threading.Lock()
+        self._memos: dict[str, tuple[float, dict]] = {}
+        self._memo_lock = threading.Lock()
 
     def rpm(self, cfg: Config) -> float:
         # 不带密钥每分钟只许几次（按 10 次算，6 秒一次）；Demo 密钥每分钟 30 次（2 秒一次）
@@ -90,6 +129,61 @@ class CoinGecko(Provider):
                 self._top = cached
         return {"source": self.id, "attribution": ATTRIBUTION, "fetched_ago": round(time.monotonic() - cached[0]),
                 "coins": cached[1][:limit]}
+
+    def _memo(self, key: str, ttl: float, load) -> tuple[float, dict]:
+        """ttl 秒内取过就用上次的（取的时刻, 内容）。取不到不记，下次再取。"""
+        with self._memo_lock:
+            hit = self._memos.get(key)
+        if hit and time.monotonic() - hit[0] <= ttl:
+            return hit
+        hit = (time.monotonic(), load())
+        with self._memo_lock:
+            self._memos[key] = hit
+        return hit
+
+    def global_stats(self, cfg: Config) -> dict:
+        """加密货币的总市值（美元）、24 小时变化、比特币和以太坊的市值占比（/global）。6 分钟内取过就用上次的。"""
+        def load() -> dict:
+            data = self._get(cfg, "/global")
+            d = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(d, dict):
+                raise self.upstream("CoinGecko 的总市值格式不对")
+            share = d.get("market_cap_percentage") or {}
+            cap = _num((d.get("total_market_cap") or {}).get("usd"))
+            if cap is None:
+                raise self.upstream("CoinGecko 没给美元计的总市值")
+            return {"total_market_cap": cap, "change_24h_pct": _round(d.get("market_cap_change_percentage_24h_usd"), 2),
+                    "btc_dominance": _round(share.get("btc"), 2), "eth_dominance": _round(share.get("eth"), 2),
+                    "updated": d.get("updated_at") if isinstance(d.get("updated_at"), (int, float)) else None}
+        at, value = self._memo("global", GLOBAL_TTL, load)
+        return {"source": self.id, "attribution": ATTRIBUTION, "fetched_ago": round(time.monotonic() - at), **value}
+
+    def categories(self, cfg: Config) -> dict:
+        """主流板块（白名单见 CATEGORIES）的市值、24 小时涨跌、成交额，按市值从大到小。8 分钟内取过就用上次的。"""
+        def load() -> dict:
+            data = self._get(cfg, "/coins/categories", {"order": "market_cap_desc"})
+            if not isinstance(data, list):
+                raise self.upstream("CoinGecko 的板块格式不对")
+            found = []
+            for x in data:
+                if not isinstance(x, dict):
+                    continue
+                label = category_label(x.get("id"), x.get("name"))
+                cap, vol = _num(x.get("market_cap")), _num(x.get("volume_24h"))
+                if label is None or cap is None or vol is None or cap < CATEGORY_MIN_CAP or vol < CATEGORY_MIN_VOLUME:
+                    continue
+                found.append({"id": str(x.get("id")), "name": str(x.get("name") or ""), "label": label, "market_cap": cap,
+                              "change_24h_pct": _round(x.get("market_cap_change_24h"), 2), "volume_24h": vol,
+                              "top_coins": [str(c) for c in (x.get("top_3_coins_id") or [])[:3]]})
+            found.sort(key=lambda r: -r["market_cap"])
+            rows, seen = [], set()
+            for r in found:
+                if r["label"] not in seen:
+                    seen.add(r["label"])
+                    rows.append(r)
+            return {"categories": rows, "total": len(data)}
+        at, value = self._memo("categories", CATEGORIES_TTL, load)
+        return {"source": self.id, "attribution": ATTRIBUTION, "fetched_ago": round(time.monotonic() - at), **value}
 
     def resolve(self, cfg: Config, text: str) -> str:
         t = raw_code(text).lower()
@@ -167,6 +261,16 @@ def _coin(x: dict) -> dict:
             "rank": x.get("market_cap_rank"), "price": x.get("current_price"), "market_cap": x.get("market_cap"),
             "volume_24h": x.get("total_volume"), "change_24h_pct": _round(x.get("price_change_percentage_24h"), 2),
             "updated": x.get("last_updated")}
+
+
+def _num(value) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    return out if out == out and out not in (float("inf"), float("-inf")) else None
 
 
 def _round(value, digits: int):

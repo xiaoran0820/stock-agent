@@ -8,7 +8,7 @@
 import { klineChart } from "../charts.js";
 import { renderReadout } from "../cards.js";
 import { dirClass, emptyState, errorBox, fill, fmtBig, fmtNum, fmtPct, fmtPrice, fmtQuoteTime, fmtSigned, footnotes, h, icon,
-         isNum, readPref, segmented, skeleton, writePref } from "../ui.js";
+         isNum, leave, readPref, segmented, skeleton, writePref } from "../ui.js";
 import { m2, shortTime, stockHref } from "./api.js";
 import { heatLegend, heatmap } from "./heatmap.js";
 import { intradayChart } from "./intraday.js";
@@ -18,7 +18,7 @@ const MARKETS = [["cn", "A 股"], ["hk", "港股"], ["us", "美股"], ["global",
 const CODE = { cn: "CN", hk: "HK", us: "US" };
 const CLOCK = { CN: "北京时间", HK: "香港时间", US: "美东时间" };
 const PREF = { market: "sa-board-market", kind: "sa-board-heat-kind", size: "sa-board-heat-size", view: "sa-board-heat-view",
-               interval: "sa-board-crypto-interval", movers: "sa-board-movers" };
+               interval: "sa-board-crypto-interval", movers: "sa-board-movers", offers: "sa-board-offers-hidden" };
 // 板块分类的短名（分段按钮上）；全名取后端 meta 的 sector_kinds
 const KIND_SHORT = { hy: "行业", hy2: "二级行业", gn: "概念", dy: "地域" };
 const MOVERS = [["gainers", "涨幅榜"], ["losers", "跌幅榜"], ["active", "成交额榜"]];
@@ -47,6 +47,47 @@ const nameCell = (symbol, name) => h("td", { class: "text m2-name" },
   h("a", { href: stockHref(symbol) }, h("b", {}, name || symbol), h("span", {}, symbol)));
 const pctCell = (v) => h("td", { class: `num ${dirClass(v)}` }, fmtPct(v));
 const busy = (el, on) => el.classList.toggle("is-busy", on);
+// 「可以多看的」那块点了「不用了」的数据源：不再提，要用时去数据源页打开
+const hiddenOffers = () => new Set((readPref(PREF.offers, "") || "").split(",").filter(Boolean));
+const hideOffers = (ids) => writePref(PREF.offers, [...new Set([...hiddenOffers(), ...ids])].join(","));
+const sourceHref = (id) => `#/board/sources/${encodeURIComponent(id)}`;
+// 把数据源的名字夹进一句中文里：中文和西文、数字之间才留空格（「打开 Yahoo Finance 能…」「打开贵金属现货能…」）
+const latin = (ch) => /[A-Za-z0-9]/.test(ch || "");
+const spaces = (name) => [latin(name[0]) ? " " : "", latin(name.slice(-1)) ? " " : ""];
+
+/** 登记的数据源没打开时：打开哪一家能多看到什么，一键打开（全球看板、加密货币页共用）。打开以后调 reload 重取那几块。 */
+function offerBox(offers, reload) {
+  const box = h("section", { class: "panel m2-offer", "aria-label": "可以打开的数据源" });
+  const hide = h("button", { class: "btn btn-small btn-quiet", type: "button", title: "不再提这几家；要用时在数据源页打开",
+    onClick: () => { hideOffers(offers.map((o) => o.provider)); leave(box); } }, "不用了");
+  const rows = offers.map((o) => {
+    const [l, r] = spaces(o.name);
+    const err = h("span", { class: "m2-offer-err", role: "alert" });
+    const why = o.unavailable || (o.missing && o.missing.length ? `先在数据源页填「${o.missing.join("」「")}」` : "");
+    const btn = h("button", { class: "btn btn-small", type: "button", "aria-label": `打开${l}${o.name}`,
+      "aria-disabled": why ? "true" : null, title: why || `打开以后看板才会去${l}${o.name}${r}取数；在数据源页可以再关掉` }, "打开");
+    btn.addEventListener("click", async () => {
+      if (why) { fill(err, why); return; }
+      if (btn.getAttribute("aria-disabled") === "true") return;
+      btn.setAttribute("aria-disabled", "true");
+      fill(btn, h("span", { class: "spinner" }), "正在打开");
+      fill(err);
+      try {
+        await m2.updateProvider(o.provider, { enabled: true });
+        reload();
+      } catch (e) {
+        btn.removeAttribute("aria-disabled");
+        fill(btn, "打开");
+        fill(err, `没打开：${e.message}`);
+      }
+    });
+    return h("li", {}, h("p", {}, `打开${l}`, h("a", { class: "m2-link", href: sourceHref(o.provider) }, o.name), `${r}能多看到${o.adds}`),
+      btn, err);
+  });
+  fill(box, h("div", { class: "m2-offer-head" }, h("h2", {}, "还可以多看的"),
+    h("span", { class: "m2-aside" }, "这些数据源默认关着，打开以后看板才会去取"), hide), h("ul", {}, ...rows));
+  return box;
+}
 
 export class OverviewPart {
   constructor(ctx) {
@@ -135,7 +176,7 @@ export class OverviewPart {
   /** 「刷新」：已经画着的内容先调暗，新的到了再换上（不闪成骨架）。 */
   refresh() {
     if (this.market === "global") this.loadGlobal(true);
-    else if (this.market === "crypto") { this.loadCrypto(true); this.loadKline(); }
+    else if (this.market === "crypto") { this.loadCrypto(true); this.loadKline(); this.loadCryptoExtras(); }
     else {
       this.loadBoard(true);
       if (this.market !== "hk" || this.hkBreadth) this.loadBreadth(true);
@@ -607,25 +648,16 @@ export class OverviewPart {
       const g = await m2.board("global");
       if (seq !== this.seq) return;
       this.setStamp(g.fetched_at);
-      const when = (it) => (it.symbol && it.symbol.endsWith(".US") ? fmtQuoteTime(it.time, "US") : shortTime(it.time));
+      this.gGrid = h("div", { class: "m2-groups" }, ...g.groups.map((grp) => this.globalPanel(grp)));
+      this.gIssues = h("div", { class: "m2-issues" });
+      this.gNotes = h("div");
+      this.gBaseNotes = g.notes;
       fill(this.globalBox,
         g.errors && g.errors.length ? h("div", { class: "notice-box m2-gap" },
           `有数据源没取到：${g.errors.map((x) => `${x.source}（${x.error}）`).join("；")}。其余的照常显示。`) : null,
-        h("div", { class: "m2-groups" }, ...g.groups.map((grp) => {
-          const p = panel(grp.name);
-          fill(p.body, h("div", { class: "table-wrap" }, h("table", { class: "data" },
-            h("thead", {}, h("tr", {}, ...["名称", "最新", "涨跌", "涨跌幅", "时间"].map((x) => h("th", {}, x)))),
-            h("tbody", {}, ...grp.items.map((it) => it.error
-              ? h("tr", {}, h("td", { class: "text" }, it.name), h("td", { class: "text muted", colspan: "4" }, it.error))
-              : h("tr", {},
-                it.symbol ? nameCell(it.symbol, it.name) : h("td", { class: "text m2-name" }, h("b", {}, it.name)),
-                h("td", { class: "num" }, fmtPrice(it.price, it.price < 10 ? 4 : 2)),
-                h("td", { class: `num ${dirClass(it.change)}` }, isNum(it.change) ? fmtSigned(it.change, it.price < 10 ? 4 : 2) : "--"),
-                pctCell(it.change_pct),
-                h("td", { class: "num muted" }, it.source === "binance" ? "24 小时" : when(it))))))));
-          return p.el;
-        })),
-        notesOf(g.notes));
+        this.gIssues, this.gGrid, this.gNotes);
+      fill(this.gNotes, notesOf(g.notes));
+      this.loadGlobalExtras();
     } catch (e) {
       if (seq !== this.seq) return;
       fill(this.globalBox, errorBox(`全球行情没有取到：${e.message}`, () => this.loadGlobal()));
@@ -634,15 +666,77 @@ export class OverviewPart {
     }
   }
 
+  /** 全球看板的一组。登记的数据源那几组带 dp（小数位）、unit（收益率是 %）、bp（基点）、bid / ask（贵金属的买卖价）。 */
+  globalPanel(grp) {
+    const p = panel(grp.name);
+    p.el.dataset.group = grp.name;
+    if (grp.provider) fill(p.aside, h("a", { class: "m2-link", href: sourceHref(grp.provider) }, `数据源：${grp.source_name}`));
+    const when = (it) => (it.symbol && it.symbol.endsWith(".US") ? fmtQuoteTime(it.time, "US") : shortTime(it.time));
+    const dp = (it) => (isNum(it.dp) ? it.dp : it.price < 10 ? 4 : 2);
+    const name = (it) => {
+      if (it.symbol) return nameCell(it.symbol, it.name);
+      if (!isNum(it.bid) || !isNum(it.ask)) return h("td", { class: "text m2-name" }, h("b", {}, it.name));
+      return h("td", { class: "text m2-name" }, h("div", { class: "m2-stack" }, h("b", {}, it.name),
+        h("span", {}, `买 ${fmtPrice(it.bid, dp(it))} · 卖 ${fmtPrice(it.ask, dp(it))}`)));
+    };
+    const change = (it) => (it.unit === "%"                 // 收益率的涨跌用基点（1 个基点 = 0.01 个百分点）
+      ? h("td", { class: `num ${dirClass(it.bp)}` }, isNum(it.bp) ? `${fmtSigned(it.bp, 1)} 基点` : "--")
+      : h("td", { class: `num ${dirClass(it.change)}` }, isNum(it.change) ? fmtSigned(it.change, dp(it)) : "--"));
+    fill(p.body, h("div", { class: "table-wrap" }, h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, ...["名称", "最新", "涨跌", "涨跌幅", "时间"].map((x) => h("th", {}, x)))),
+      h("tbody", {}, ...grp.items.map((it) => it.error
+        ? h("tr", {}, h("td", { class: "text" }, it.name), h("td", { class: "text muted", colspan: "4" }, it.error))
+        : h("tr", {}, name(it), h("td", { class: "num" }, `${fmtPrice(it.price, dp(it))}${it.unit || ""}`), change(it),
+          pctCell(it.change_pct), h("td", { class: "num muted" }, it.source === "binance" ? "24 小时" : when(it))))))));
+    return p.el;
+  }
+
+  /** 登记的数据源那几组（server/market/board_extras.py）：另一个接口，慢了、没取到都不影响上面几组。 */
+  async loadGlobalExtras() {
+    const seq = this.seq;
+    const grid = this.gGrid;
+    try {
+      const x = await m2.boardExtras("global");
+      if (seq !== this.seq || grid !== this.gGrid) return;
+      grid.querySelectorAll(":scope > [data-extra]").forEach((el) => el.remove());
+      for (const grp of x.groups) {
+        const el = this.globalPanel(grp);
+        el.dataset.extra = grp.provider;
+        const after = [...grid.children].find((c) => c.dataset.group === grp.after);
+        if (after) after.after(el);
+        else grid.append(el);
+      }
+      const hidden = hiddenOffers();
+      const offers = x.offers.filter((o) => !hidden.has(o.provider));
+      if (offers.length) {
+        const box = offerBox(offers, () => this.loadGlobalExtras());
+        box.dataset.extra = "offers";
+        grid.append(box);
+      }
+      fill(this.gIssues, x.errors.length ? h("div", { class: "notice-box m2-gap" },
+        `登记的数据源有没取到的：${x.errors.map((e) => `${e.source}（${e.error}）`).join("；")}。看板别的部分照常显示。`) : null);
+      fill(this.gNotes, notesOf(this.gBaseNotes, x.notes));
+    } catch (e) {
+      if (seq !== this.seq || grid !== this.gGrid) return;
+      fill(this.gIssues, h("div", { class: "notice-box m2-gap" }, `登记的数据源那几组没取到：${e.message}`));
+    }
+  }
+
   // ============================================================ 加密货币 ====
   renderCrypto() {
     this.cTiles = h("div", { class: "m2-tiles", role: "group", "aria-label": "主要币种（点一个看它的 K 线）" }, skeleton("strip"));
     const seg = segmented(CRYPTO_INTERVALS, this.interval, (v) => { this.interval = v; writePref(PREF.interval, v); this.loadKline(); }, "K 线周期");
     this.kP = panel("K 线", { cls: "m2-kline-panel", tools: [seg.el] });
+    this.cCats = panel("主流板块", { cls: "m2-cat-panel" });
+    this.cCats.el.hidden = true;
+    this.cMid = h("div", { class: "m2-crypto-mid" }, this.kP.el, this.cCats.el);
     this.cTable = panel("成交额前 50", { cls: "m2-crypto-table" });
-    fill(this.body, this.cTiles, this.kP.el, this.cTable.el, this.cNotes = h("div"));
+    this.cBar = h("div", { class: "m2-cg" });
+    this.cg = { columns: null, notes: [], issue: null };
+    fill(this.body, this.cBar, this.cTiles, this.cMid, this.cTable.el, this.cNotes = h("div"));
     this.paintStatus();
     this.loadCrypto();
+    this.loadCryptoExtras();
   }
 
   pickedPair() {
@@ -662,7 +756,7 @@ export class OverviewPart {
       this.crypto = c;
       this.setStamp(c.fetched_at);
       this.paintCrypto();
-      fill(this.cNotes, notesOf([c.source ? `数据来自${c.source}。` : null], c.notes));
+      this.paintCryptoNotes();
       if (first || !this.kHandle) this.loadKline();
     } catch (e) {
       if (seq !== this.seq) return;
@@ -691,17 +785,107 @@ export class OverviewPart {
         h("div", { class: `c ${dir}` }, fmtPct(x.change_pct)));
     }));
     fill(this.cTable.aside, `共 ${c.total} 个交易对 · 按 24 小时成交额`);
+    const cols = this.cg.columns;                           // CoinGecko 打开了才有：市值、市值排名
+    const heads = ["交易对", "最新价", "24 时涨跌", "24 时最高", "24 时最低", "24 时成交额", ...(cols ? ["市值（美元）", "市值排名"] : [])];
     fill(this.cTable.body, h("div", { class: "table-wrap" }, h("table", { class: "data" },
-      h("thead", {}, h("tr", {}, ...["交易对", "最新价", "24 时涨跌", "24 时最高", "24 时最低", "24 时成交额"].map((x) => h("th", {}, x)))),
+      h("thead", {}, h("tr", {}, ...heads.map((x) => h("th", {}, x)))),
       h("tbody", {}, ...c.items.map((x) => {
         const d = cdigits(x.price);
+        const cg = cols ? cols[x.base] : null;
         return h("tr", { "aria-selected": x.symbol === cur ? "true" : null },
           h("td", { class: "text m2-name" }, h("button", { type: "button", class: "m2-rowlink", onClick: () => pick(x.symbol) },
             h("b", {}, x.base), h("span", {}, "/USDT"))),
           h("td", { class: "num" }, fmtPrice(x.price, d)), pctCell(x.change_pct),
           h("td", { class: "num" }, fmtPrice(x.high, d)), h("td", { class: "num" }, fmtPrice(x.low, d)),
-          h("td", { class: "num" }, fmtBig(x.quote_volume)));
+          h("td", { class: "num" }, fmtBig(x.quote_volume)),
+          cols ? h("td", { class: "num" }, cg ? fmtBig(cg.market_cap) : "--") : null,
+          cols ? h("td", { class: "num muted" }, cg && isNum(cg.rank) ? String(cg.rank) : "--") : null);
       })))));
+  }
+
+  paintCryptoNotes() {
+    const c = this.crypto;
+    if (!c) return;
+    fill(this.cNotes, notesOf([c.source ? `数据来自${c.source}。` : null], c.notes, this.cg.notes,
+      this.cg.issue ? [this.cg.issue] : []));
+  }
+
+  /** CoinGecko 那几块（server/market/board_extras.py）：先取总市值（看打开了没有），再同时取市值列和板块。 */
+  async loadCryptoExtras() {
+    const seq = this.seq;
+    const alive = () => seq === this.seq && this.rendered === "crypto";
+    let g;
+    try {
+      g = await m2.boardExtras("crypto", "global");
+    } catch (e) {
+      if (alive()) fill(this.cBar, h("div", { class: "notice-box m2-gap" }, `CoinGecko 的总市值没取到：${e.message}`));
+      return;
+    }
+    if (!alive()) return;
+    if (g.offers) {
+      const hidden = hiddenOffers();
+      const offers = g.offers.filter((o) => !hidden.has(o.provider));
+      fill(this.cBar, offers.length ? offerBox(offers, () => this.loadCryptoExtras()) : null);
+      return;
+    }
+    this.paintCgBar(g);
+    const top = m2.boardExtras("crypto", "top").then((t) => {
+      if (!alive()) return;
+      this.cg.columns = t.columns || null;
+      this.cg.notes = t.notes || [];
+      this.cg.issue = t.errors ? `CoinGecko 的市值没取到：${t.errors[0].error}` : null;
+      if (this.crypto) { this.paintCrypto(); this.paintCryptoNotes(); }
+    }, (e) => {
+      if (!alive()) return;
+      this.cg.issue = `CoinGecko 的市值没取到：${e.message}`;
+      this.paintCryptoNotes();
+    });
+    const cats = m2.boardExtras("crypto", "categories").then((c) => { if (alive()) this.paintCgCats(c); },
+      (e) => { if (alive()) this.paintCgCats({ errors: [{ source: "CoinGecko", error: e.message }] }); });
+    await Promise.allSettled([top, cats]);
+  }
+
+  paintCgBar(g) {
+    if (g.errors) {
+      fill(this.cBar, h("div", { class: "notice-box m2-gap" }, `CoinGecko 的总市值没取到：${g.errors[0].error}`));
+      return;
+    }
+    const s = g.global || {};
+    const item = (label, value, cls = "") => h("span", { class: "m2-cg-item" }, label, " ", h("b", { class: cls }, value));
+    fill(this.cBar, h("div", { class: "m2-cg-bar", role: "group", "aria-label": "加密货币总市值" },
+      item("总市值", `${fmtBig(s.total_market_cap)}美元`),
+      item("24 小时", fmtPct(s.change_24h_pct), dirClass(s.change_24h_pct)),
+      item("比特币占比", isNum(s.btc_dominance) ? `${s.btc_dominance.toFixed(1)}%` : "--"),
+      item("以太坊占比", isNum(s.eth_dominance) ? `${s.eth_dominance.toFixed(1)}%` : "--"),
+      h("span", { class: "grow" }),
+      h("a", { class: "m2-link m2-cg-attr", href: sourceHref("coingecko") }, g.attribution || "Data provided by CoinGecko")));
+  }
+
+  paintCgCats(c) {
+    const p = this.cCats;
+    if (!c.errors && !c.categories) {                       // 两次请求之间 CoinGecko 被关掉了：这块不放
+      p.el.hidden = true;
+      delete this.cMid.dataset.side;
+      return;
+    }
+    p.el.hidden = false;
+    this.cMid.dataset.side = "true";
+    if (c.errors) {
+      fill(p.aside);
+      fill(p.body, errorBox(`板块没取到：${c.errors[0].error}`, () => this.loadCryptoExtras()));
+      return;
+    }
+    fill(p.aside, h("a", { class: "m2-link", href: sourceHref("coingecko") }, "数据源：CoinGecko"));
+    if (!c.categories.length) {
+      fill(p.body, emptyState({ title: "没有板块", text: "CoinGecko 这次给的板块都不到列出来的门槛。" }));
+      return;
+    }
+    fill(p.body, h("div", { class: "table-wrap" }, h("table", { class: "data" },
+      h("thead", {}, h("tr", {}, ...["板块", "24 时涨跌", "市值（美元）"].map((x) => h("th", {}, x)))),
+      h("tbody", {}, ...c.categories.map((x) => h("tr", {},
+        h("td", { class: "text", title: `CoinGecko：${x.name}` }, x.label), pctCell(x.change_24h_pct),
+        h("td", { class: "num" }, fmtBig(x.market_cap))))))),
+    notesOf(c.notes));
   }
 
   async loadKline() {

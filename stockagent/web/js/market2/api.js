@@ -61,6 +61,8 @@ export const m2 = {
   providerQuote: (id, symbols) => request("GET", `/api/market/providers/${enc(id)}/quote${qs({ symbols: symbols.join(",") })}`),
   providerBars: (id, symbol, interval, count) => request("GET", `/api/market/providers/${enc(id)}/bars${qs({ symbol, interval, count })}`),
   coingeckoTop: (limit) => request("GET", `/api/market/providers/coingecko/top${qs({ limit })}`),
+  // 看板里用上登记的数据源（server/market/board_extras.py）：没打开的那家只回 offers
+  boardExtras: (board, part) => request("GET", `/api/market/board/${enc(board)}/extras${qs({ part })}`),
 
   // 订单流的录制（字段见 docs/tx-market-notes.md 第 5 节）
   recordings: () => request("GET", "/api/market/recordings"),

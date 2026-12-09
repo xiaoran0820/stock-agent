@@ -52,11 +52,11 @@ export class SourcesPart {
     document.addEventListener("visibilitychange", () => { if (!document.hidden && this.visible) this.schedule(0); });
   }
 
-  show() {
+  show(sub) {
     this.visible = true;
     if (!this.data) this.loadHealth();
     else this.paintStatus();
-    this.providers.show();
+    this.providers.show(sub);
     this.loadRecordings();
   }
 

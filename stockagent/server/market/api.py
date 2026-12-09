@@ -20,6 +20,7 @@ from ...data import tencent
 from ...data.http import DataError
 from ...markets import MARKET_TZ, SymbolError
 from ..app import list_field, opt_list_field
+from . import board_extras
 from . import events as events_mod
 from . import formula as formula_mod
 from . import orderflow
@@ -539,6 +540,16 @@ def register(deps):
     @app.get("/api/market/providers/coingecko/series")
     def providers_coingecko_series(symbol: str = Query(..., max_length=80), days: int = Query(90, ge=1, le=365)):
         return guard(hub.call, "coingecko", "series", symbol, days)
+
+    # 看板里用上登记的数据源（board_extras.py）：全球看板的波动率、利率、贵金属现货；加密货币页的总市值、板块、市值列。
+    # 没打开的那家只回"打开它能多看到什么"，一个请求都不发
+    @app.get("/api/market/board/global/extras")
+    def board_global_extras():
+        return guard(board_extras.global_extras, hub)
+
+    @app.get("/api/market/board/crypto/extras")
+    def board_crypto_extras(part: str = Query("global", max_length=12)):
+        return guard(board_extras.crypto_extras, hub, part)
 
     # ---------------------------------------------------------- 订单流 ----
     of_db = orderflow.OrderflowDB(deps.settings.data_dir / "orderflow.db")

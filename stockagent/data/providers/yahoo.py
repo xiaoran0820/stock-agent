@@ -6,8 +6,11 @@ Yahoo 没有公开的接口文档。这里照的是 TalyxTerminal（Apache-2.0�
 - 价格和成交量按之后的拆股调整过（分红没有调整，调整分红的在 adjclose 里，这里不用）；数值是 float32 舍入的，取 4 位小数；
 - 不认识的代码回 404，或者回一个没有价格的空壳；
 - 港股的 1 小时 K 线下午从 :30 开始，和港股自己的时段对不上，所以港股不给 1 小时。
-2026-12-09 从这台电脑试的时候 query1 / query2 都回 HTTP 429（带上 fc.yahoo.com 的 cookie 也一样），没能取到真实数据；
-解析是照文档里的格式造的样例测的。页面上照实写。
+2026-12-08 晚上、12-09 凌晨从这台电脑试，query1 / query2 都回 HTTP 429（带上 fc.yahoo.com 的 cookie 也一样）；12-09 早上
+9 点（北京时间）再试，query1 取到了 ^TNX 的报价和 5 天日线（存成 tests/market2_samples/yahoo_chart_tnx_1d.json）。
+12-09 上午 10 点前后发现 429 跟着请求头走：同一时刻，带项目共用的那串 Chrome 浏览器的 User-Agent（data/http.py）回 429，
+照实写成客户端的（见 USER_AGENT）取到了 ^VIX、^TNX。所以这一家自己设请求头，共用的那串没动。
+别的代码、分钟 K 线没取到过，那部分的解析是照格式造的样例测的。页面上照实写。
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ _SPAN_DAYS = {"1m": 7, "5m": 59, "15m": 59, "1h": 729}       # 一次最多跨�
 _US_INDEX = {"DJI": "^DJI", "IXIC": "^IXIC", "INX": "^GSPC", "SPX": "^GSPC", "NDX": "^NDX"}
 _HK_INDEX = {"HSI": "^HSI", "HSCEI": "^HSCE"}
 QUOTE_MAX = 10
+# 请求头里照实说自己是个取数的客户端（"compatible; …" 是客户端、爬虫常用的写法），不冒充浏览器，也不写这个软件和用户的名字。
+# 2026-12-09 实测：用项目共用的那串 Chrome 浏览器的 User-Agent（data/http.py），Yahoo 回 429；换成这个，同一时间取到了 ^VIX、^TNX。
+USER_AGENT = "Mozilla/5.0 (compatible; market-data-client/1.0)"
 
 
 def yahoo_code(text: str) -> tuple[str, str]:
@@ -59,14 +65,18 @@ class Yahoo(Provider):
     base = "https://query2.finance.yahoo.com"
     hosts = ("query2.finance.yahoo.com",)
     docs = "Yahoo 没有公开文档；照 TalyxTerminal（Apache-2.0）yfinance 数据源的实测说明，用 /v8/finance/chart"
-    verified = ("2026-12-09 从这台电脑试，Yahoo 一直回 HTTP 429（限流），没取到真实数据；"
-                "解析按文档里的格式造的样例测过")
-    uses = ("数据源页「试一下」取 K 线和报价", "助手的「从登记的数据源取 K 线 / 查报价」两个工具")
+    verified = ("2026-12-09 早上从这台电脑取到过 ^VIX、^TNX 的报价和日线（之前一直回 HTTP 429：请求头冒充浏览器时它限流）；"
+                "分钟 K 线和别的代码只用按格式造的样例测过")
+    uses = ("看板全球页的「波动率」「利率」两组", "数据源页「试一下」取 K 线和报价", "助手的「从登记的数据源取 K 线 / 查报价」两个工具")
     limits = ("非官方接口，随时可能改或限流；分钟 K 线只能取最近 30 天（一次 7 天），5、15 分钟最近 60 天，1 小时最近 730 天；"
               "价格按之后的拆股调整过，分红没有调整；港股不给 1 小时 K 线（Yahoo 的时段和港股对不上）；报价是延时的")
     min_interval = 0.5
     code_help = "本软件的写法（AAPL、00700.HK、600519.SH）会自动换算；指数、汇率、期货填 Yahoo 的写法：^VIX、^TNX、EURUSD=X、GC=F"
     fields = ()
+
+    def __init__(self):
+        super().__init__()
+        self._session.headers["User-Agent"] = USER_AGENT
 
     def _chart(self, cfg: Config, code: str, params: dict) -> dict:
         resp = self.request(cfg, "GET", f"{self.base}/v8/finance/chart/{code}", params=params, accept=(404,))

@@ -5,7 +5,7 @@
 // 密钥框保存以后是空的（后端不回密钥，只说填没填）；空着保存 = 不改，要删用「清除」。
 // 「试一下」只在打开了、设置齐了的时候能点，取到的东西直接列在浮层里（K 线最后 12 根、报价）。
 
-import { errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, segmented, skeleton, toast } from "../ui.js";
+import { errorBox, fill, fmtAgo, fmtBig, fmtNum, footnotes, h, icon, openSheet, reveal, segmented, skeleton, toast } from "../ui.js";
 import { m2 } from "./api.js";
 
 const MARKET = { US: "美股", HK: "港股", CN: "A 股", INDEX: "指数", FX: "汇率", FUTURES: "期货", RATES: "利率",
@@ -73,7 +73,22 @@ export class ProvidersBox {
     this.el = h("section", { class: "m2-sec m2-prov" });
   }
 
-  show() { if (!this.data) this.load(); }
+  /** focus：从看板别处点过来要看的那一家（#/board/sources/<id>）——点开那张卡，滚过去闪一下。 */
+  show(focus) {
+    this.focus = focus && /^[a-z0-9_-]{1,40}$/.test(focus) ? focus : null;
+    if (this.focus) this.opened.add(this.focus);
+    if (!this.data) this.load();
+    else this.revealFocus();
+  }
+
+  revealFocus() {
+    const id = this.focus;
+    this.focus = null;
+    const el = id && this.el.querySelector(`[data-prov="${CSS.escape(id)}"]`);
+    if (!el) return;
+    el.open = true;
+    requestAnimationFrame(() => reveal(el));
+  }
 
   /** 给助手的上下文：打开了哪几家。 */
   summary() {
@@ -88,6 +103,7 @@ export class ProvidersBox {
     try {
       this.data = await m2.providers();
       this.paint();
+      this.revealFocus();
       this.ctx.changed();
     } catch (e) {
       fill(this.el, errorBox(`登记的数据源没取到：${e.message}`, () => this.load()));

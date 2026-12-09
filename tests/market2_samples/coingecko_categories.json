@@ -1,0 +1,418 @@
+[
+ {
+  "id": "smart-contract-platform",
+  "name": "Smart Contract Platform",
+  "market_cap": 1404207613521.3623,
+  "market_cap_change_24h": 0.792569789611529,
+  "top_3_coins_id": [
+   "bitcoin",
+   "ethereum",
+   "binancecoin"
+  ],
+  "volume_24h": 50891074929.51151,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "layer-1",
+  "name": "Layer 1 (L1)",
+  "market_cap": 1383209264861.3523,
+  "market_cap_change_24h": 0.802039553252353,
+  "top_3_coins_id": [
+   "bitcoin",
+   "ethereum",
+   "binancecoin"
+  ],
+  "volume_24h": 49310285439.173706,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "proof-of-work-pow",
+  "name": "Proof of Work (PoW)",
+  "market_cap": 991955145988.6223,
+  "market_cap_change_24h": 1.049941852145098,
+  "top_3_coins_id": [
+   "bitcoin",
+   "zcash",
+   "dogecoin"
+  ],
+  "volume_24h": 31704904379.903236,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "world-liberty-financial-portfolio",
+  "name": "World Liberty Financial Portfolio",
+  "market_cap": 456852607252.28485,
+  "market_cap_change_24h": 0.006265851008657147,
+  "top_3_coins_id": [
+   "ethereum",
+   "tether",
+   "usd-coin"
+  ],
+  "volume_24h": 67837856609.401306,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "proof-of-stake-pos",
+  "name": "Proof of Stake (PoS)",
+  "market_cap": 331822768724.56995,
+  "market_cap_change_24h": 0.13076203368989822,
+  "top_3_coins_id": [
+   "ethereum",
+   "binancecoin",
+   "solana"
+  ],
+  "volume_24h": 16100427068.946512,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "stablecoins",
+  "name": "Stablecoins",
+  "market_cap": 277586777330.51764,
+  "market_cap_change_24h": 0.20579839346897633,
+  "top_3_coins_id": [
+   "tether",
+   "usd-coin",
+   "usds"
+  ],
+  "volume_24h": 58044559076.59537,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "usd-stablecoin",
+  "name": "USD Stablecoin",
+  "market_cap": 274918186493.4477,
+  "market_cap_change_24h": 0.19784537338027938,
+  "top_3_coins_id": [
+   "tether",
+   "usd-coin",
+   "usds"
+  ],
+  "volume_24h": 57945908272.73857,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "fiat-backed-stablecoin",
+  "name": "Fiat-backed Stablecoin",
+  "market_cap": 265719736346.86853,
+  "market_cap_change_24h": 0.08420788618926113,
+  "top_3_coins_id": [
+   "tether",
+   "usd-coin",
+   "usds"
+  ],
+  "volume_24h": 56979081336.08453,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "made-in-usa",
+  "name": "Made in USA",
+  "market_cap": 248829388344.8177,
+  "market_cap_change_24h": 0.9280259804874245,
+  "top_3_coins_id": [
+   "usd-coin",
+   "ripple",
+   "solana"
+  ],
+  "volume_24h": 21104511462.18718,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "exchange-based-tokens",
+  "name": "Exchange-based Tokens",
+  "market_cap": 102659457124.15067,
+  "market_cap_change_24h": 0.5378627791982696,
+  "top_3_coins_id": [
+   "binancecoin",
+   "hyperliquid",
+   "leo-token"
+  ],
+  "volume_24h": 2416304090.1731763,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "centralized-exchange-token-cex",
+  "name": "Centralized Exchange (CEX) Token",
+  "market_cap": 81034248648.22287,
+  "market_cap_change_24h": 0.2036853294306803,
+  "top_3_coins_id": [
+   "binancecoin",
+   "leo-token",
+   "whitebit"
+  ],
+  "volume_24h": 914222756.7137347,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "real-world-assets-rwa",
+  "name": "Real World Assets (RWA)",
+  "market_cap": 68995879741.44226,
+  "market_cap_change_24h": 1.6943672065017439,
+  "top_3_coins_id": [
+   "figure-heloc",
+   "chainlink",
+   "stellar"
+  ],
+  "volume_24h": 2269418263.012108,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "decentralized-finance-defi",
+  "name": "Decentralized Finance (DeFi)",
+  "market_cap": 47632742263.11287,
+  "market_cap_change_24h": 0.5311001194064034,
+  "top_3_coins_id": [
+   "hyperliquid",
+   "staked-ether",
+   "wrapped-steth"
+  ],
+  "volume_24h": 3598683619.9938965,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "decentralized-exchange",
+  "name": "Decentralized Exchange (DEX)",
+  "market_cap": 22593986260.345394,
+  "market_cap_change_24h": 1.7186610453548463,
+  "top_3_coins_id": [
+   "hyperliquid",
+   "uniswap",
+   "aster-2"
+  ],
+  "volume_24h": 1587263164.5981436,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "privacy-coins",
+  "name": "Privacy Coins",
+  "market_cap": 19994658834.13464,
+  "market_cap_change_24h": 4.315148313609874,
+  "top_3_coins_id": [
+   "zcash",
+   "monero",
+   "decred"
+  ],
+  "volume_24h": 676096790.8613422,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "meme-token",
+  "name": "Meme",
+  "market_cap": 17740144741.97365,
+  "market_cap_change_24h": 0.962699316603052,
+  "top_3_coins_id": [
+   "dogecoin",
+   "shiba-inu",
+   "pepe"
+  ],
+  "volume_24h": 1273163814.9235725,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "infrastructure",
+  "name": "Infrastructure",
+  "market_cap": 16419768497.349142,
+  "market_cap_change_24h": -0.7036747765524384,
+  "top_3_coins_id": [
+   "chainlink",
+   "litecoin",
+   "quant-network"
+  ],
+  "volume_24h": 1411727515.2861626,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "zero-knowledge-zk",
+  "name": "Zero Knowledge (ZK)",
+  "market_cap": 16086987570.675468,
+  "market_cap_change_24h": 2.227418478785078,
+  "top_3_coins_id": [
+   "zcash",
+   "midnight-3",
+   "polygon-ecosystem-token"
+  ],
+  "volume_24h": 1140195798.1395469,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "artificial-intelligence",
+  "name": "Artificial Intelligence (AI)",
+  "market_cap": 15293678902.824905,
+  "market_cap_change_24h": -0.4068741631668834,
+  "top_3_coins_id": [
+   "near",
+   "bittensor",
+   "pieverse"
+  ],
+  "volume_24h": 1331073874.286088,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "cross-chain-communication",
+  "name": "Cross-chain Communication",
+  "market_cap": 6901074822.326486,
+  "market_cap_change_24h": -0.9495254067237797,
+  "top_3_coins_id": [
+   "chainlink",
+   "layerzero",
+   "olympus"
+  ],
+  "volume_24h": 417782470.8146474,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "layer-2",
+  "name": "Layer 2 (L2)",
+  "market_cap": 6353502220.963128,
+  "market_cap_change_24h": -0.12472388349181404,
+  "top_3_coins_id": [
+   "okb",
+   "mantle",
+   "arbitrum"
+  ],
+  "volume_24h": 679077659.7320023,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "depin",
+  "name": "DePIN",
+  "market_cap": 6350301949.827329,
+  "market_cap_change_24h": 0.08736704135437096,
+  "top_3_coins_id": [
+   "bittensor",
+   "render-token",
+   "beldex"
+  ],
+  "volume_24h": 325954544.4344884,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "oracle",
+  "name": "Oracle",
+  "market_cap": 6245512956.285876,
+  "market_cap_change_24h": -0.9281105644067869,
+  "top_3_coins_id": [
+   "chainlink",
+   "pyth-network",
+   "wink"
+  ],
+  "volume_24h": 350377396.8215792,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "non-fungible-tokens-nft",
+  "name": "NFT",
+  "market_cap": 3021603800.9488635,
+  "market_cap_change_24h": 0.128442998147694,
+  "top_3_coins_id": [
+   "render-token",
+   "fetch-ai",
+   "beam-2"
+  ],
+  "volume_24h": 360198118.7342884,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "gaming",
+  "name": "Gaming (GameFi)",
+  "market_cap": 2450789912.7192698,
+  "market_cap_change_24h": 1.040858574654699,
+  "top_3_coins_id": [
+   "beam-2",
+   "floki",
+   "geodnet"
+  ],
+  "volume_24h": 352480444.1224384,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "payment-solutions",
+  "name": "Payment Solutions",
+  "market_cap": 1445949280.550266,
+  "market_cap_change_24h": 6.355584303601981,
+  "top_3_coins_id": [
+   "dash",
+   "stable-2",
+   "zebec-network"
+  ],
+  "volume_24h": 66285616.556531094,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "metaverse",
+  "name": "Metaverse",
+  "market_cap": 1401932235.172855,
+  "market_cap_change_24h": -0.22156066498841848,
+  "top_3_coins_id": [
+   "render-token",
+   "floki",
+   "decentraland"
+  ],
+  "volume_24h": 107000049.09115526,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "storage",
+  "name": "Storage",
+  "market_cap": 1143272685.4985707,
+  "market_cap_change_24h": 1.4288423196293811,
+  "top_3_coins_id": [
+   "filecoin",
+   "bittorrent",
+   "arweave"
+  ],
+  "volume_24h": 87446130.9565934,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "liquid-staking",
+  "name": "Liquid Staking",
+  "market_cap": 892086190.3259192,
+  "market_cap_change_24h": 0.6168348900944006,
+  "top_3_coins_id": [
+   "staked-ether",
+   "wrapped-steth",
+   "wrapped-beacon-eth"
+  ],
+  "volume_24h": 247888970.9442546,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "restaking",
+  "name": "Restaking",
+  "market_cap": 728439694.5451286,
+  "market_cap_change_24h": 1.3725222854696522,
+  "top_3_coins_id": [
+   "wrapped-eeth",
+   "kelp-dao-restaked-eth",
+   "ether-fi"
+  ],
+  "volume_24h": 121839607.80164997,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "modular-blockchain",
+  "name": "Modular Blockchain",
+  "market_cap": 364120165.08914846,
+  "market_cap_change_24h": -0.04660702818734428,
+  "top_3_coins_id": [
+   "celestia",
+   "movement",
+   "cartesi"
+  ],
+  "volume_24h": 57463235.811523154,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ },
+ {
+  "id": "liquid-staking-tokens",
+  "name": "Liquid Staking Tokens",
+  "market_cap": 36929475.9197948,
+  "market_cap_change_24h": -1.036795615790519,
+  "top_3_coins_id": [
+   "staked-ether",
+   "wrapped-steth",
+   "wrapped-beacon-eth"
+  ],
+  "volume_24h": 165040355.69998476,
+  "updated_at": "2026-12-09T01:05:40.000Z"
+ }
+]
