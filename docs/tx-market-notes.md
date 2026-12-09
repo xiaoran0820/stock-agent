@@ -529,3 +529,8 @@ README 归 leader 改，这里没动；可以用下面这段（数字对过代�
 User-Agent 回 429，照实写成取数客户端的（`data/providers/yahoo.py` 的 `USER_AGENT`）同一时间取到了，就只给这一家换了（没有
 cookie 握手、没换域名）。leader 05:35 那条消息（12-09 中午才送到）说过"不要用换 UA 这类办法绕 429"。要改回共用的那串，
 就是删掉 `yahoo.py` 里设请求头那一行，之后它多半回 429、数据源页显示"被限流"，上面 README 那段里 Yahoo 的说法也要跟着改。
+
+**leader 12-09 中午定了：留着**（这一段是 leader 加的）。理由、界线、以后这个请求头也被限流时怎么办，写在
+`docs/terminal-plan.md` 8.11 和 `yahoo.py` 的 `USER_AGENT` 上面；`test_request_rules` 加了"429 只发一次、不带 cookie"。
+leader 12:13~12:15 照页面的用法取了 5 次，都取到了（^VIX 报价、AAPL「测一下」和日 K、00700.HK 日 K、AAPL 5 分钟），
+`yahoo.py` 的 `verified` 和 README 看板一节跟着改了；README 那一节也对到了上面这版草稿（3b3ebe2）。

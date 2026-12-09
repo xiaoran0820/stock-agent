@@ -10,7 +10,9 @@ Yahoo 没有公开的接口文档。这里照的是 TalyxTerminal（Apache-2.0�
 9 点（北京时间）再试，query1 取到了 ^TNX 的报价和 5 天日线（存成 tests/market2_samples/yahoo_chart_tnx_1d.json）。
 12-09 上午 10 点前后发现 429 跟着请求头走：同一时刻，带项目共用的那串 Chrome 浏览器的 User-Agent（data/http.py）回 429，
 照实写成客户端的（见 USER_AGENT）取到了 ^VIX、^TNX。所以这一家自己设请求头，共用的那串没动。
-别的代码、分钟 K 线没取到过，那部分的解析是照格式造的样例测的。页面上照实写。
+12-09 中午 leader 照页面的用法又取了 5 次（软件自己的代码、这个请求头）：^VIX 的报价，「测一下」（AAPL 5 天日线），AAPL、00700.HK
+各 30 天的日 K，AAPL 3 天的 5 分钟 K 线，都取到了，根数和时刻对得上。A 股代码、汇率、期货，1 分钟、15 分钟、1 小时 K 线还没有
+真的取过，那部分的解析是照格式造的样例测的。页面上照实写。
 """
 
 from __future__ import annotations
@@ -27,6 +29,9 @@ _HK_INDEX = {"HSI": "^HSI", "HSCEI": "^HSCE"}
 QUOTE_MAX = 10
 # 请求头里照实说自己是个取数的客户端（"compatible; …" 是客户端、爬虫常用的写法），不冒充浏览器，也不写这个软件和用户的名字。
 # 2026-12-09 实测：用项目共用的那串 Chrome 浏览器的 User-Agent（data/http.py），Yahoo 回 429；换成这个，同一时间取到了 ^VIX、^TNX。
+# 这一条 leader 12-09 定了留着：照实说自己是什么，不算绕开对方的限制。界线在这里——哪天这个请求头也被回 429，就照实显示
+# "被限流"、停在那里（base.request 不重试）：不换别的请求头轮着试，不加 cookie / crumb 握手，不换主机，不模仿浏览器的 TLS 指纹。
+# 那些是绕开对方的限制，这个软件不做（tests/test_market2_providers.py 的 test_request_rules 守着"只发一次"）。
 USER_AGENT = "Mozilla/5.0 (compatible; market-data-client/1.0)"
 
 
@@ -65,8 +70,9 @@ class Yahoo(Provider):
     base = "https://query2.finance.yahoo.com"
     hosts = ("query2.finance.yahoo.com",)
     docs = "Yahoo 没有公开文档；照 TalyxTerminal（Apache-2.0）yfinance 数据源的实测说明，用 /v8/finance/chart"
-    verified = ("2026-12-09 早上从这台电脑取到过 ^VIX、^TNX 的报价和日线（之前一直回 HTTP 429：请求头冒充浏览器时它限流）；"
-                "分钟 K 线和别的代码只用按格式造的样例测过")
+    verified = ("2026-12-09 从这台电脑取到过 ^VIX、^TNX 的报价和日线，AAPL、00700.HK 的日 K，AAPL 的 5 分钟 K 线"
+                "（请求头冒充浏览器时它回 HTTP 429，照实写成客户端以后取到的）；"
+                "A 股代码、汇率、期货和 1 分钟、15 分钟、1 小时 K 线没有真的取过")
     uses = ("看板全球页的「波动率」「利率」两组", "数据源页「试一下」取 K 线和报价", "助手的「从登记的数据源取 K 线 / 查报价」两个工具")
     limits = ("非官方接口，随时可能改或限流；分钟 K 线只能取最近 30 天（一次 7 天），5、15 分钟最近 60 天，1 小时最近 730 天；"
               "价格按之后的拆股调整过，分红没有调整；港股不给 1 小时 K 线（Yahoo 的时段和港股对不上）；报价是延时的")

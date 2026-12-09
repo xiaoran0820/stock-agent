@@ -24,7 +24,7 @@ from stockagent.data.providers import Config, Field, Provider, ProviderError, cr
 from stockagent.data.providers.base import UpstreamError, make_bars
 from stockagent.data.providers.coingecko import CoinGecko
 from stockagent.data.providers.precious import PreciousSpot, aggregate, best_bbo, decode_bi5, mid_rows
-from stockagent.data.providers.yahoo import Yahoo, yahoo_code
+from stockagent.data.providers.yahoo import USER_AGENT as YAHOO_AGENT, Yahoo, yahoo_code
 from stockagent.server.market import api as market_api
 from stockagent.server.market.providers import Hub, ProviderInputError
 
@@ -325,8 +325,13 @@ def test_request_rules(mock):
         y.bars(cfg, "REDIR", "1d", 0, int(time.time()))
     assert "/elsewhere" not in mock.paths()                                 # 不跟过去
     mock.add("/v8/finance/chart/LIMIT", {"error": "Too Many Requests"}, status=429)
+    before = len(mock.requests)
     with pytest.raises(UpstreamError, match="429"):
         y.bars(cfg, "LIMIT", "1d", 0, int(time.time()))
+    sent = mock.requests[before:]
+    # 被限流就停在那里：只发这一次，不重试，不先去别处握手，也不换个请求头再试（界线写在 yahoo.py 的 USER_AGENT 上面）
+    assert [r["path"] for r in sent] == ["/v8/finance/chart/LIMIT"]
+    assert sent[0]["headers"]["user-agent"] == YAHOO_AGENT and "cookie" not in sent[0]["headers"]
     assert y._session.trust_env is False                                    # 不用环境变量里的代理和凭据
 
 
