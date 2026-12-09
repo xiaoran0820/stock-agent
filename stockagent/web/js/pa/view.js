@@ -8,6 +8,8 @@
 // 分析会存成记录（同一只股票、同一天、同样的条件只留一条，再分析是更新那一条），所以带着股票进来就直接分析：
 // 选了股票就分析；改了周期、倾向、风险额度不自动重算，结果上方说明"是按什么条件算的"，点「开始分析」按新条件算。
 // 先后点得快的时候（A9~A12 那类）：每次分析、打开记录都领一个号，晚到的旧结果不盖掉新的，也不改地址栏。
+// 模式每次进来都是程序模式（AI 模式按调用次数花用户的 token，不记住上次选的，免得不知不觉一直在花）；
+// 「设置 → AI 接口」接上或断开时（main.js 的 agentchange）重新问一次 /api/pa/meta 的 ai_available，AI 那一档跟着亮或灰。
 
 import { symbolSearch } from "../cards.js";
 import { defineTerms } from "../glossary.js";
@@ -15,8 +17,8 @@ import { emptyState, errorBox, fill, fmtAgo, fmtNum, footnotes, h, haptic, icon,
          swap, tabRow, term, toast, writePref } from "../ui.js";
 import { pa } from "./api.js";
 import { paChart } from "./chart.js";
-import { checksCard, conclusionCard, diagnosisCard, evidenceCard, levelsCard, pathCard, planCard, predictionCard, previousCard,
-         replayBar, tfName, trackCard } from "./result.js";
+import { aiCard, checksCard, conclusionCard, diagnosisCard, evidenceCard, levelsCard, modeName, pathCard, planCard, predictionCard,
+         previousCard, replayBar, tfName, trackCard } from "./result.js";
 
 const PREF = { stance: "sa-pa-stance", tf: "sa-pa-tf", risk: "sa-pa-risk" };
 const TABS = [["analyze", "分析"], ["records", "记录"], ["experience", "经验库"]];
@@ -50,6 +52,7 @@ export default class PaView {
     this.bar = h("div", { class: "pa-bar" });
     this.body = h("div", { class: "pa-body" });
     this.el = h("section", { class: "view view-pa" }, this.head.bar, this.bar, this.body);
+    document.addEventListener("agentchange", () => this.refreshAi());
   }
 
   // ---------------------------------------------------------------- 路由 ----
@@ -144,13 +147,8 @@ export default class PaView {
         e.target.value = String(v);
         this.risk = v; writePref(PREF.risk, String(v)); this.markStale();
       } });
-    const agent = this.app.status && this.app.status.agent;
-    const why = (agent && agent.ready)
-      ? "这一版的 AI 模式还没做好：先用程序模式，全部功能都能用"
-      : "没接入模型：AI 模式要先在「设置 → AI 接口」里接入；程序模式不用模型，全部功能都能用";
-    const mode = segmented([["program", "程序"], ["ai", "AI", { disabled: !m.ai_available, why }]], this.mode, (v) => {
-      this.mode = v; this.markStale();
-    }, "模式");
+    this.modeField = h("div", { class: "pa-field" });
+    this.renderMode();
     this.runBtn = h("button", { class: "btn btn-primary pa-run", type: "button", onClick: () => this.analyze() }, "开始分析");
     this.stanceHint = h("p", { class: "pa-bar-hint" });
     fill(this.bar,
@@ -159,11 +157,38 @@ export default class PaView {
         h("div", { class: "pa-field" }, h("span", {}, "周期"), tf.el),
         h("label", { class: "pa-field" }, h("span", {}, "倾向"), stance),
         h("label", { class: "pa-field" }, h("span", {}, "单笔风险"), h("span", { class: "pa-risk" }, risk, h("i", {}, "%"))),
-        h("div", { class: "pa-field" }, h("span", {}, "模式"), mode.el),
+        this.modeField,
         this.runBtn),
       this.stanceHint);
     this.renderStanceHint();
     this.syncSearch();
+  }
+
+  /** 模式：程序 / AI。AI 只用「设置 → AI 接口」里接的模型（server/pa/api.py 的 ai_available）；用不了时灰着，点了说为什么。 */
+  renderMode() {
+    if (!this.modeField) return;
+    const m = this.meta;
+    if (!m.ai_available && this.mode === "ai") { this.mode = "program"; this.markStale(); }
+    const agent = (this.app.status && this.app.status.agent) || {};
+    const tail = "；程序模式不用模型，全部功能都能用";
+    const why = !agent.ready ? `没接入模型：AI 模式要先在「设置 → AI 接口」里接入${tail}`
+      : agent.mode === "demo" ? `演示模式里没有模型可问${tail}`
+      : agent.mode === "managed" ? `AI 模式只用「设置 → AI 接口」里接的模型，用 Managed Agents 接的那条路用不了${tail}`
+      : `AI 模式现在用不了${tail}`;
+    const seg = segmented([["program", "程序"], ["ai", "AI", { disabled: !m.ai_available, why }]], this.mode, (v) => {
+      this.mode = v; this.markStale();
+    }, "模式");
+    fill(this.modeField, h("span", {}, term("模式", "pa:mode")), seg.el);
+  }
+
+  /** AI 接口在设置页里接上或断开了：重新问一次 ai_available（后端说了算），变了才重画模式那一格。 */
+  async refreshAi() {
+    if (!this.meta) return;
+    let m;
+    try { m = await pa.meta(); } catch (e) { return; }
+    if (!this.meta || Boolean(m.ai_available) === Boolean(this.meta.ai_available)) return;
+    this.meta.ai_available = m.ai_available;
+    this.renderMode();
   }
 
   renderStanceHint() {
@@ -180,7 +205,9 @@ export default class PaView {
   setRunning(on) {
     if (!this.runBtn) return;
     this.runBtn.disabled = on;
-    fill(this.runBtn, on ? h("span", { class: "spinner" }) : null, on ? "分析中" : "开始分析");
+    const asking = on && this.mode === "ai";
+    fill(this.runBtn, on ? h("span", { class: "spinner" }) : null, on ? (asking ? "在问模型" : "分析中") : "开始分析");
+    if (asking && this.tab === "analyze") this.head.setStatus("AI 模式：诊断和决策在问模型，要等模型回答，比程序模式慢");
     this.body.classList.toggle("is-busy", on && Boolean(this.result));
   }
 
@@ -195,7 +222,8 @@ export default class PaView {
     const now = { stance: this.stance, tf: this.tf, risk: this.risk, mode: this.mode };
     const was = { stance: (r.stance || {}).id, tf: r.timeframe, risk: r.risk_pct, mode: r.mode === "program" ? "program" : "ai" };
     if (now.stance === was.stance && now.tf === was.tf && Math.abs(now.risk - was.risk) < 1e-9 && now.mode === was.mode) return null;
-    const desc = (x) => `${(this.meta.stances.find((s) => s.id === x.stance) || {}).label || x.stance} · ${tfName(this.meta, x.tf)} · 单笔风险 ${fmtNum(x.risk, 1)}%`;
+    const desc = (x) => `${(this.meta.stances.find((s) => s.id === x.stance) || {}).label || x.stance} · ${tfName(this.meta, x.tf)} · 单笔风险 ${fmtNum(x.risk, 1)}%`
+      + ` · ${modeName(this.meta, x.mode)}`;
     return h("div", { class: "pa-stale", role: "status" }, icon("alert"),
       h("span", {}, `下面是按「${desc(was)}」算的；工具栏上改成了「${desc(now)}」。`),
       h("button", { class: "text-btn", type: "button", onClick: () => this.analyze() }, "按新条件分析"));
@@ -346,6 +374,7 @@ export default class PaView {
       h("div", { class: "pa-chart-col" }, this.chart.el),
       h("div", { class: "pa-lead" }, conclusionCard(r, m, { onAsk: () => this.askAssistant() })),
       h("div", { class: "pa-side" },
+        aiCard(r, m),
         diagnosisCard(r, m),
         this.slots.levels,
         pathCard(r, m, { animate }),
@@ -437,7 +466,7 @@ export default class PaView {
       h("a", { class: "pa-run-main", href: `#/pa/run/${encodeURIComponent(run.id)}` },
         h("span", { class: "pa-run-date num" }, run.as_of),
         h("span", { class: "pa-run-name" }, h("b", {}, run.name || run.symbol), h("span", { class: "code" }, run.symbol)),
-        h("span", { class: "pa-run-cond" }, `${tfName(m, run.timeframe)} · ${stance}`),
+        h("span", { class: "pa-run-cond" }, `${tfName(m, run.timeframe)} · ${stance}${run.mode && run.mode !== "program" ? ` · ${modeName(m, run.mode, true)}` : ""}`),
         h("span", { class: `pa-run-action is-${run.action}` }, action),
         h("span", { class: "pa-run-cyc" }, L("cycle_position", run.cycle_position)),
         h("span", { class: "pa-run-out" }, run.outcome ? h("span", { class: "tag" }, L("status", run.outcome)) : null),

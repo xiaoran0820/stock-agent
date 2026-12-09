@@ -112,8 +112,31 @@
 .pa-more summary { padding: 2px 0; font-size: var(--fs-xs); color: var(--text-2); }
 @media (hover: hover) { .pa-more summary:hover { color: var(--text); } }
 .pa-more .pa-sub { margin-top: var(--sp-2); }
+.pa-notes li.is-watch { color: var(--watch-text); }                 /* AI 模式没用上的那条：琥珀 = 留意 */
+.pa-notes li.is-watch::before { background: var(--watch); }
 .pa-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
 .pa-id { font-family: var(--font-num); }
+
+/* AI 模式（只在 AI 模式下出）：上面是模型、程序模式、最后用的三列对照，贴着卡片两边（和关键位的表一样），
+   两边不一样的行垫一层底（和关键位里收盘那一行同一种底），最后用的那列加粗；下面是两步各问了几次和用量。
+   值是"按规则成立 · 做多"这种字，四列挤在 360 宽里会折行，所以这张表允许折行，行高由上下 6 撑开（同 td.wrap） */
+.pa-card .table-wrap.pa-vs-wrap { margin-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+table.data.pa-vs th, table.data.pa-vs td { text-align: left; }
+table.data.pa-vs td { white-space: normal; padding-top: 6px; padding-bottom: 6px; font-family: var(--font-ui); letter-spacing: var(--track); line-height: var(--lead-note); }
+table.data.pa-vs td:first-child { color: var(--text-2); white-space: nowrap; }   /* "周期位置"在 390 宽上不折出一个"置"字 */
+table.data.pa-vs th:not(:first-child), table.data.pa-vs td:not(:first-child) { width: 27%; }
+.pa-vs td b { font-weight: 600; }
+.pa-vs-sub { display: block; font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); }
+.pa-vs tr.is-diff td { background: var(--w-04); }
+.pa-muted { color: var(--text-3); }
+.pa-ai-why { margin: calc(-1 * var(--sp-1)) 0 var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.pa-ai .pa-card-body > .pa-sub:first-child { margin-top: 0; }
+.pa-sub + .pa-dl { margin-top: var(--sp-1h); }
+.pa-ai-model { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-num); letter-spacing: var(--track-tight); }
+.pa-bad { color: var(--watch-text); }
+.pa-row-sub { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--text-2); }
+.pa-ai-problems li { font-size: var(--fs-xs); }
+.pa-ai-problems b { color: var(--text); font-weight: 500; }
 
 /* 诊断里的风险事件（除权除息这类）：琥珀 = 留意 */
 .pa-events { display: grid; gap: var(--sp-1); margin-top: var(--sp-2h); }
@@ -205,10 +228,18 @@
 .pa-meter-val small { font-size: var(--fs-2xs); color: var(--text-2); }
 .pa-meters li.is-top .pa-meter-name, .pa-meters li.is-top .pa-meter-val { font-weight: 600; color: var(--text); }
 .pa-pred-why { margin-top: var(--sp-1h); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+/* AI 模式：这块是模型给的还是按历史数的（两块不一样时才两块都标），模型给的那块下面另写一行按历史数的频率对照 */
+.pa-pred-src { margin-left: var(--sp-1h); vertical-align: 1px; font-weight: 400; }
+.pa-pred-hist { margin-top: var(--sp-1h); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.pa-callout p + p { margin-top: var(--sp-1); }
 .pa-legend-note { font-weight: 400; }
 .pa-hits { margin-top: var(--sp-3); padding-top: var(--sp-2h); border-top: 1px solid var(--line); }
 .pa-hits.hint { font-size: var(--fs-xs); }
 .pa-hits .pa-sub { margin-top: 0; }
+.pa-hits > * + .pa-sub, .pa-hits > * + .hint { margin-top: var(--sp-2h); }
+.pa-hits .hint { font-size: var(--fs-xs); }
+.pa-hits-group { margin-top: var(--sp-2); font-size: var(--fs-xs); font-weight: 500; color: var(--text); }
+.pa-hits-group + .pa-list, .pa-hits .pa-hits-group + .hint { margin-top: 2px; }
 
 /* 一致性检查和局限 */
 .pa-checks { display: grid; gap: var(--sp-1); }

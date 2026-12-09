@@ -1,5 +1,5 @@
-// 价格行为页右边那一列卡片（方案 4.4）：结论、诊断、关键位、决策路径、计划 / 草案、证据、和上一次比、预测、
-// 后来怎样（回放记录时）、一致性检查和局限。
+// 价格行为页右边那一列卡片（方案 4.4）：结论、AI 模式（只在 AI 模式下）、诊断、关键位、决策路径、计划 / 草案、证据、
+// 和上一次比、预测、后来怎样（回放记录时）、一致性检查和局限。
 //
 // 给人看的文字：题目、字段解释、局限、枚举的中文名都取 /api/pa/meta（meta.labels、meta.fields、meta.tree……），
 // 这里只写界面上的小标题和串联的话，说法守方案第 3 节（"计划 / 按规则 / 符合条件 / 证据 / 止盈位 / 止损位 / 仓位上限"）。
@@ -22,6 +22,12 @@ const signed = (v, digits = 2) => (isNum(v) ? `${v > 0 ? "+" : v < 0 ? "−" : "
 const rate = (v) => (isNum(v) ? `${Math.round(v * 100)}%` : "--");
 const pctCls = (v) => `num ${dirClass(v)}`;
 export const tfName = (meta, id) => (meta.timeframes.find((t) => t.id === id) || {}).label || id;
+/** 这次用的模式怎么叫：程序模式、AI 模式；没成的照 labels.mode（"AI 没成，用的是程序的结果"）。short：记录列表、回放条里用的短名。 */
+export const modeName = (meta, mode, short = false) => {
+  if (mode === "ai_degraded") return short ? "AI 没成" : lab(meta, "mode", mode);
+  const name = lab(meta, "mode", mode || "program");
+  return /[A-Za-z0-9]$/.test(name) ? `${name} 模式` : `${name}模式`;
+};
 /** 这只股票的价格写几位小数：照收盘价（和 ui.js 的 fmtPrice 同一个判断），关键位、计划里的价格都按它写，
  *  均线算出来的 351.482 也写成 351.48，和图上、行情页一致。 */
 const digitsOf = (r) => {
@@ -52,7 +58,7 @@ export function conclusionCard(r, meta, { onAsk }) {
     h("span", {}, term("交易倾向", "pa:stance"), " ", h("b", {}, stance.label || "")),
     h("span", {}, term("单笔风险", "pa:risk_pct"), " ", h("b", { class: "num" }, `${fmtNum(r.risk_pct, 1)}%`)),
     h("span", {}, tfName(meta, r.timeframe)),
-    h("span", {}, `${lab(meta, "mode", r.mode)}${r.mode === "program" ? "模式" : ""}`));
+    h("span", {}, term(modeName(meta, r.mode), "pa:mode")));
   const effects = (stance.effects || []).length || (meta.hard_rules || []).length ? h("details", { class: "pa-more" },
     h("summary", {}, `「${stance.label}」这一档改了哪几条门槛`),
     h("ul", { class: "pa-list" }, ...(stance.effects || []).map((t) => h("li", {}, t))),
@@ -61,18 +67,114 @@ export function conclusionCard(r, meta, { onAsk }) {
   return card("结论", { cls: "pa-conclusion", aside: r.record_id ? h("span", { class: "pa-id", title: `记录编号 ${r.record_id}` }, r.as_of) : null },
     verdict,
     h("p", { class: "pa-reason" }, r.tree.reason || d.notes || ""),
-    h("ul", { class: "pa-notes" }, ...(r.notes || []).map((t, i) => h("li", { class: i === 0 ? "first" : "" }, t))),
+    h("ul", { class: "pa-notes" }, ...(r.notes || []).map((t, i) => h("li", {
+      class: i === 0 ? "first" : i === 1 && r.mode === "ai_degraded" ? "is-watch" : "" }, t))),
     facts,
     effects,
     h("div", { class: "pa-actions" },
       h("button", { class: "btn btn-small", type: "button", onClick: onAsk }, icon("chat"), "问助手")));
 }
 
+// ------------------------------------------------------------- AI 模式 ----
+const STAGE = { diagnosis: "诊断", decision: "决策" };
+
+/** AI 模式这次是怎么走的（方案 8.2，后端 server/pa/ai.py）：模型和程序模式各说了什么、最后用的是哪个；两步各问了几次、
+ *  程序核对出哪些问题；用了多少 token。程序改了模型的哪几处（ai.overrides）后端已经写进结论的提示，这里不再列一遍。
+ *  没成（ai_degraded）的只有问的过程和用量，原因在结论的提示里。程序模式不出这张卡。 */
+export function aiCard(r, meta) {
+  const ai = r.ai;
+  if (!ai || !r.mode || r.mode === "program") return null;
+  const ok = r.mode === "ai";
+  const aside = [
+    ai.model ? h("span", { class: "pa-ai-model", title: [ai.provider, ai.model].filter(Boolean).join(" · ") }, ai.model) : null,
+    ok ? null : h("span", { class: "tag tag-watch" }, "没用上"),
+  ].filter(Boolean);
+  return card("AI 模式", { cls: "pa-ai", aside: aside.length ? aside : null },
+    ok && ai.program ? versus(r, meta) : null,
+    h("p", { class: "pa-sub" }, "问了几次"),
+    h("dl", { class: "pa-dl" }, ...stageRows(r), usageRow(r.usage)),
+    problemList(ai.stages || []));
+}
+
+/** 模型、程序模式、最后用的三列对照：趋势和周期位置用模型的（和摆动点对不上时不出计划），把握度用两者中低的，
+ *  结论是程序重算闸门以后的。两边不一样的行垫一层底。第二步没问模型（闸门一没过、指数）时模型那一格写"没问"。 */
+function versus(r, meta) {
+  const ai = r.ai;
+  const p = ai.program;
+  const d = r.diagnosis || {};
+  const dec = r.decision || {};
+  const skipped = (ai.stages || []).find((s) => s.stage === "decision" && s.skipped);
+  // 每格是 { key（比两边一不一样用）, node }；结论的方向另起一行小字（"按规则成立 · 做空"挤在一格里会折出一个"空"字）
+  const txt = (t) => ({ key: t, node: t });
+  const act = (a, dir) => {
+    const side = a === "trade" && dir && dir !== "none" ? dir : "";
+    return { key: `${a}|${side}`, node: [lab(meta, "action", a), side ? h("span", { class: "pa-vs-sub" }, lab(meta, "direction", side)) : null] };
+  };
+  const conf = (v) => txt(isNum(v) ? fmtNum(v, 2) : "--");
+  const said = skipped ? null : ai.proposal ? act("trade", ai.proposal.direction) : act(dec.action, dec.direction);
+  const trend = (t) => txt(lab(meta, "trend", t));
+  const cycle = (c) => txt(lab(meta, "cycle_position", c));
+  const rows = [
+    ["趋势", trend(d.trend), trend(p.trend), trend(d.trend)],
+    [term("周期位置", "pa:cycle_position"), cycle(d.cycle_position), cycle(p.cycle_position), cycle(d.cycle_position)],
+    [term("把握度", "pa:confidence"), conf(d.confidence), conf(p.confidence), conf(isNum(ai.confidence_used) ? ai.confidence_used : d.confidence)],
+    ["结论", said, act(p.action, p.direction), act(dec.action, dec.direction)],
+  ];
+  const table = h("div", { class: "table-wrap pa-vs-wrap" }, h("table", { class: "data pa-vs" },
+    h("thead", {}, h("tr", {}, h("th", {}, h("span", { class: "sr-only" }, "项目")), h("th", {}, "模型"), h("th", {}, "程序模式"),
+      h("th", {}, term("最后用的", "pa:ai_overrides")))),
+    h("tbody", {}, ...rows.map(([name, m, prog, used]) => {
+      const diff = m !== null && m.key !== prog.key;
+      return h("tr", { class: diff ? "is-diff" : "" },
+        h("td", {}, name, diff ? h("span", { class: "sr-only" }, "（模型和程序不一样）") : null),
+        h("td", {}, m === null ? h("span", { class: "pa-muted", title: skipped.skipped }, "没问") : m.node),
+        h("td", {}, prog.node), h("td", {}, h("b", {}, used.node)));
+    }))));
+  const why = p.reason && p.reason !== (r.tree || {}).reason ? h("p", { class: "pa-ai-why" }, "程序模式自己算的：", p.reason) : null;
+  return [table, why];
+}
+
+/** 两步各问了几次。第二步没问模型的（闸门一没过、指数）写原因。没成的那一步：一次都没问成（接口出错、超时）或者
+ *  问到最后还有问题。成了的那一步最后一次还带问题，只可能是只剩预测没过、诊断收下了（预测换成按历史数的，结论的提示里写着）。 */
+function stageRows(r) {
+  const stages = (r.ai && r.ai.stages) || [];
+  if (!stages.length) return [row("模型", "这次没有问到模型")];
+  const failed = r.mode !== "ai";
+  const lastAsked = stages.map((s) => !s.skipped).lastIndexOf(true);
+  return stages.map((s, i) => {
+    const name = STAGE[s.stage] || s.stage;
+    if (s.skipped) return row(name, [h("span", {}, "没问模型"), h("span", { class: "pa-row-sub" }, s.skipped)]);
+    const n = (s.attempts || []).length;
+    const last = n ? s.attempts[n - 1] : null;
+    const bad = Boolean(last && last.problems && last.problems.length);
+    if (failed && i === lastAsked && (!n || bad)) return row(name, h("span", { class: "pa-bad" }, n ? `问了 ${n} 次都没过` : "没问成"));
+    return row(name, bad ? `问了 ${n} 次，诊断收下了，没过的预测改用按历史数的` : n === 1 ? "问了 1 次，过了" : `问了 ${n} 次，第 ${n} 次过了`);
+  });
+}
+
+function usageRow(u) {
+  if (!u || !isNum(u.calls)) return null;
+  return row(term("用量", "pa:usage"), h("span", {}, h("b", { class: "num" }, String(u.calls)), " 次调用，输入 ",
+    h("b", { class: "num" }, fmtNum(u.input_tokens, 0)), "、输出 ", h("b", { class: "num" }, fmtNum(u.output_tokens, 0)), " token"));
+}
+
+/** 程序核对没过的那几次：哪一步第几次、具体哪几条（发回给模型重问的就是这些；措辞问题后端已经打了码）。 */
+function problemList(stages) {
+  const items = stages.flatMap((s) => (s.attempts || []).filter((a) => a.problems && a.problems.length)
+    .map((a) => h("li", {}, h("b", {}, `${STAGE[s.stage] || s.stage}第 ${a.attempt} 次`), "：", a.problems.join("；"))));
+  if (!items.length) return null;
+  return h("details", { class: "pa-more" }, h("summary", {}, `程序核对没过的 ${items.length} 次`),
+    h("ul", { class: "pa-list pa-ai-problems" }, ...items));
+}
+
 // ---------------------------------------------------------------- 诊断 ----
 export function diagnosisCard(r, meta) {
   const diag = r.diagnosis;
   const nodes = r.tree.nodes.filter((n) => n.stage === "diagnosis");
-  return card("诊断", { aside: isNum(diag.confidence) ? h("span", {}, term("把握度", "pa:confidence"), " ", h("b", { class: "num" }, fmtNum(diag.confidence, 2))) : null },
+  const used = r.ai && isNum(r.ai.confidence_used) ? r.ai.confidence_used : diag.confidence;
+  const own = isNum(used) && isNum(diag.confidence) && Math.abs(used - diag.confidence) > 1e-9
+    ? h("small", {}, "（模型给 ", h("span", { class: "num" }, fmtNum(diag.confidence, 2)), "）") : null;
+  return card("诊断", { aside: isNum(used) ? h("span", {}, term("把握度", "pa:confidence"), " ", h("b", { class: "num" }, fmtNum(used, 2)), own) : null },
     h("dl", { class: "pa-dl" },
       ...nodes.map((n) => row(term(SHORT[n.node_id] || n.node_id, `pa:${n.node_id}`), n.answer_text)),
       row(term("周期位置", "pa:cycle_position"), h("b", {}, lab(meta, "cycle_position", diag.cycle_position)))),
@@ -156,7 +258,8 @@ export function planCard(r, meta) {
   const basis = p.basis || {};
   return card(draft ? term("草案", "pa:draft") : "计划", { label: draft ? "草案" : "计划", cls: draft ? "pa-draft" : "pa-plan",
     aside: h("span", { class: "pa-tags" }, h("span", { class: "tag" }, lab(meta, "direction", p.direction)),
-      p.order_type && p.order_type !== "none" ? h("span", { class: "tag" }, lab(meta, "order_type", p.order_type)) : null) },
+      p.order_type && p.order_type !== "none" ? h("span", { class: "tag" }, lab(meta, "order_type", p.order_type)) : null,
+      p.source === "ai" ? h("span", { class: "tag", title: "入场、止损、止盈由模型填写，程序核对过、闸门由程序重算" }, "模型填的") : null) },
     draft && (p.blocked_by || []).length ? h("div", { class: "notice-box pa-blocked" },
       h("b", {}, "没成立，卡在："), h("ul", {}, ...p.blocked_by.map((t) => h("li", {}, t)))) : null,
     h("dl", { class: "pa-dl pa-prices" },
@@ -250,7 +353,7 @@ export function previousCard(r, meta) {
     const said = x.unpredictable ? "看不出来" : lab(meta, group, x.predicted);
     const real = x.actual ? lab(meta, group, x.actual) : null;
     const verdict = x.unpredictable || !real ? "" : x.hit ? "，中了" : "，没中";
-    return h("li", {}, `那次预测${name}：${said}`, real ? `；实际${real}${verdict}` : "；还没到对答案的时候");
+    return h("li", {}, `那次${x.method === "ai" ? "模型" : ""}预测${name}：${said}`, real ? `；实际${real}${verdict}` : "；还没到对答案的时候");
   }).filter(Boolean);
   return card("和上一次比", { aside: h("a", { class: "text-btn", href: `#/pa/run/${encodeURIComponent(p.record_id)}` }, "打开那一次") },
     h("p", { class: "pa-prev" }, p.note),
@@ -264,32 +367,52 @@ const NEXT = [
 ];
 
 /** 预测：概率（附不分条件的基准）、样本数、历史命中率和对照、"不是买卖依据"那句话（meta.prediction_note）一起看到（方案 8.3）。
+ *  AI 模式下一块预测可能是模型给的（basis.method = "ai"）：柱子是模型的概率，下面另写一行程序按历史数的频率（basis.conditional）
+ *  对照；模型给的那块没过核对时换成按历史数的，所以两块可能一块一种，那时各自标出来。
+ *  每块自己带的 note 和 meta 的那句不一样时都列出来（后端以后给模型的预测换说法时不用改这里）。
  *  stats：/api/pa/predictions/stats 的结果，还没取到是 null。 */
 export function predictionCard(r, meta, stats) {
-  const blocks = NEXT.map((spec) => {
+  const specs = NEXT.filter((spec) => r[spec.key]);
+  const byModel = (x) => Boolean(x.basis && x.basis.method === "ai");
+  const kinds = new Set(specs.map((spec) => (byModel(r[spec.key]) ? "ai" : "history")));
+  const mixed = kinds.size > 1;
+  const notes = [];
+  for (const spec of specs) { const t = r[spec.key].note || meta.prediction_note; if (t && !notes.includes(t)) notes.push(t); }
+  if (!notes.length && meta.prediction_note) notes.push(meta.prediction_note);
+  const blocks = specs.map((spec) => {
     const x = r[spec.key];
-    if (!x) return null;
+    const ai = byModel(x);
     const probs = x.probabilities;
     const base = (x.basis && x.basis.base_rate) || {};
     const top = !x.unpredictable && probs ? spec.order.reduce((a, b) => ((probs[b] || 0) > (probs[a] || 0) ? b : a), spec.order[0]) : null;
     const horizon = x.basis && x.basis.horizon ? `（${x.basis.horizon} 根以后）` : "";
+    const cond = ai && x.basis ? x.basis.conditional : null;
+    const tag = ai ? h("span", { class: "tag pa-pred-src" }, "模型给的") : mixed ? h("span", { class: "tag pa-pred-src" }, "按历史数的") : null;
     return h("div", { class: "pa-pred" },
-      h("div", { class: "pa-pred-head" }, h("h3", {}, term(spec.title, spec.field), horizon),
+      h("div", { class: "pa-pred-head" }, h("h3", {}, term(spec.title, spec.field), horizon, tag),
         h("span", { class: `pa-pred-verdict${x.unpredictable ? " is-none" : ""}` }, x.unpredictable ? "看不出来" : `${lab(meta, spec.group, top)} ${probs[top]}%`)),
-      probs ? h("ul", { class: "pa-meters", "aria-label": `${spec.title}的历史频率` }, ...spec.order.filter((k) => isNum(probs[k])).map((k) => h("li", { class: k === top ? "is-top" : "" },
+      probs ? h("ul", { class: "pa-meters", "aria-label": `${spec.title}${ai ? "，模型给的概率" : "的历史频率"}` }, ...spec.order.filter((k) => isNum(probs[k])).map((k) => h("li", { class: k === top ? "is-top" : "" },
         h("span", { class: "pa-meter-name" }, lab(meta, spec.group, k)),
         h("span", { class: `pa-meter pa-meter-${k}` }, h("i", { style: { transform: `scaleX(${Math.max(0, Math.min(100, probs[k])) / 100})` } }),
           isNum(base[k]) ? h("em", { title: `不分条件时 ${base[k]}%`, style: { left: `${Math.max(0, Math.min(100, base[k]))}%` } }) : null),
         h("span", { class: "pa-meter-val num" }, `${probs[k]}%`, isNum(base[k]) ? h("small", {}, ` / ${base[k]}%`) : null)))) : null,
-      h("p", { class: "pa-pred-why" }, x.reasoning));
-  }).filter(Boolean);
-  return card("预测", { cls: "pa-predict", aside: h("span", {}, "历史频率") },
-    h("p", { class: "pa-callout" }, meta.prediction_note),
+      cond && spec.order.some((k) => isNum(cond[k])) ? h("p", { class: "pa-pred-hist" }, "按历史数的（程序模式给的）：",
+        spec.order.filter((k) => isNum(cond[k])).map((k) => `${lab(meta, spec.group, k)} ${cond[k]}%`).join("、")) : null,
+      h("p", { class: "pa-pred-why" }, ai ? `模型的理由：${x.reasoning || ""}` : x.reasoning));
+  });
+  const aside = kinds.has("ai") ? (mixed ? "模型的估计和历史频率" : "模型的估计") : "历史频率";
+  const legend = kinds.has("ai")
+    ? `${mixed ? "按历史数的那块，柱子是这次的条件下的频率；模型给的那块，柱子是模型的概率。" : "柱子是模型给的概率。"}竖线和斜杠后面的数是不分条件时的基准。`
+    : "柱子是这次的条件下的频率，竖线和斜杠后面的数是不分条件时的基准。";
+  return card("预测", { cls: "pa-predict", aside: h("span", {}, aside) },
+    h("div", { class: "pa-callout" }, ...notes.map((t) => h("p", {}, t))),
     ...blocks,
-    blocks.some((b) => b.querySelector(".pa-meters")) ? h("p", { class: "pa-sub pa-legend-note" }, "柱子是这次的条件下的频率，竖线和斜杠后面的数是不分条件时的基准。") : null,
+    blocks.some((b) => b.querySelector(".pa-meters")) ? h("p", { class: "pa-sub pa-legend-note" }, legend) : null,
     hitLine(stats, meta));
 }
 
+/** 历史命中率。AI 模式下模型给的预测和按历史数的分开记、分开对答案（stats.ai，没有模型的记录时是 null）：
+ *  那时分成"按历史数的""模型给的"两组，对照的规则一样就只在小标题里写一次。 */
 function hitLine(stats, meta) {
   if (!stats) return h("p", { class: "pa-hits hint" }, "正在读这只股票以前的预测记录…");
   const one = (x, name) => {
@@ -300,13 +423,22 @@ function hitLine(stats, meta) {
       isNum(b.hit_rate) ? h("span", {}, `；对照 ${rate(b.hit_rate)}`) : null,
       isNum(x.brier) ? h("span", {}, "；", term("Brier", "pa:brier"), ` ${fmtNum(x.brier, 3)}`, isNum(b.brier) ? `，对照 ${fmtNum(b.brier, 3)}` : "") : null);
   };
+  const ruleOf = (x) => (x && x.next_bar && x.next_bar.baseline && x.next_bar.baseline.rule) || "";
+  const ai = stats.ai && stats.ai.recorded ? stats.ai : null;
   const lines = [one(stats.next_bar, "下一根"), one(stats.next_phase, "下一段")].filter(Boolean);
-  const rule = (stats.next_bar && stats.next_bar.baseline && stats.next_bar.baseline.rule) || "";
-  if (!lines.length) {
-    const last = (stats.notes || [])[stats.notes.length - 1];
-    return h("p", { class: "pa-hits hint" }, `这只股票记下了 ${stats.recorded || 0} 次预测。`, last || "");
-  }
-  return h("div", { class: "pa-hits" }, h("p", { class: "pa-sub" }, `历史命中率（对照：${rule}）`), h("ul", { class: "pa-list" }, ...lines));
+  const aiLines = ai ? [one(ai.next_bar, "下一根"), one(ai.next_phase, "下一段")].filter(Boolean) : [];
+  const last = (stats.notes || [])[(stats.notes || []).length - 1] || "";
+  const histNone = h("p", { class: "hint" }, `这只股票记下了 ${stats.recorded || 0} 次${ai ? "按历史数的" : ""}预测。`, last);
+  const aiNone = ai ? h("p", { class: "hint" }, `模型给的预测记下了 ${ai.recorded} 次，还没有对过答案的。`) : null;
+  if (!lines.length && !aiLines.length) return h("div", { class: "pa-hits hint" }, histNone, aiNone);
+  const rule = ruleOf(stats) || ruleOf(ai);
+  const aiRule = ruleOf(ai);
+  return h("div", { class: "pa-hits" },
+    h("p", { class: "pa-sub" }, `历史命中率（对照：${rule}）`),
+    ai ? h("p", { class: "pa-hits-group" }, "按历史数的") : null,
+    lines.length ? h("ul", { class: "pa-list" }, ...lines) : histNone,
+    ai ? h("p", { class: "pa-hits-group" }, `模型给的（记下 ${ai.recorded} 次）${aiRule && aiRule !== rule ? `，对照：${aiRule}` : ""}`) : null,
+    ai ? (aiLines.length ? h("ul", { class: "pa-list" }, ...aiLines) : h("p", { class: "hint" }, "还没有对过答案的。")) : null);
 }
 
 // ------------------------------------------------------------- 后来怎样 ----
@@ -338,7 +470,8 @@ export function checksCard(r, meta, fn) {
 /** 回放时页头下面的一条：这是哪天的记录，可以按现在的行情重新分析。 */
 export function replayBar(r, meta, { onRerun, onLatest }) {
   return h("div", { class: "pa-replay", role: "status" }, icon("history"),
-    h("span", {}, `这是 ${r.as_of} 那根 K 线的分析记录（${r.name} · ${tfName(meta, r.timeframe)} · ${(r.stance || {}).label || ""}）`),
+    h("span", {}, `这是 ${r.as_of} 那根 K 线的分析记录（${r.name} · ${tfName(meta, r.timeframe)} · ${(r.stance || {}).label || ""}`
+      + `${r.mode && r.mode !== "program" ? ` · ${modeName(meta, r.mode, true)}` : ""}）`),
     h("span", { class: "grow" }),
     onLatest ? h("button", { class: "btn btn-small btn-quiet", type: "button", onClick: onLatest }, "回到最新一次") : null,
     h("button", { class: "btn btn-small", type: "button", onClick: onRerun }, "按现在的行情重新分析"));

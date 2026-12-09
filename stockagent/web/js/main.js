@@ -72,10 +72,12 @@ const app = {
   },
   /** 这台设备上的工作区（workspace/workspaces.js）；一次显示一页、读不出来时是 null。 */
   workspace() { return session; },
-  /** AI 接口在设置页里接上或断开了：更新状态，并让助手跟着变（不用刷新页面）。 */
+  /** AI 接口在设置页里接上或断开了：更新状态，并让助手跟着变（不用刷新页面）。别的页要跟着变的（价格行为页的 AI 模式）
+   *  听 document 上的 agentchange。 */
   setAgent(agent) {
     app.status.agent = agent;
     if (views) views.chat.onAgentChange();
+    document.dispatchEvent(new CustomEvent("agentchange", { detail: agent }));
   },
   /** 带一句话去问助手：放进输入框，由用户确认发送。宽屏打开右侧面板，窄屏去助手页。
    *  这时内容区里的页面的 context() 会作为上下文带上（输入框上方看得到，可以去掉）。 */
