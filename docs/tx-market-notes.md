@@ -534,3 +534,5 @@ cookie 握手、没换域名）。leader 05:35 那条消息（12-09 中午才送
 `docs/terminal-plan.md` 8.11 和 `yahoo.py` 的 `USER_AGENT` 上面；`test_request_rules` 加了"429 只发一次、不带 cookie"。
 leader 12:13~12:15 照页面的用法取了 5 次，都取到了（^VIX 报价、AAPL「测一下」和日 K、00700.HK 日 K、AAPL 5 分钟），
 `yahoo.py` 的 `verified` 和 README 看板一节跟着改了；README 那一节也对到了上面这版草稿（3b3ebe2）。
+
+**leader 12-09 傍晚改了一条测试**（这一段是 leader 加的）：`tests/test_market2_providers.py` 的 `test_hub_settings_secrets_and_file` 在 GitHub 的 Windows 机器上不过——查的是设置文件的权限位 0o600，Windows 上没有这回事（读到的是 0o666）。照项目里别处的写法只在 POSIX 上查，读文件时写明 utf-8；`providers.py` 没动。

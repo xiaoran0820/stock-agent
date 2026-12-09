@@ -690,3 +690,5 @@ README 不归这个会话改；leader 统一写的时候可以用下面这段（
 > 局限：安装包版不能装包（没带 pip，要装请从源码运行或放到 Colab 上跑）；iPhone 版没有运行环境；Windows 上没试过。
 > **还没和真的连过**：没从 PyPI 联网装过包（只用本机做的包试过）；导出的笔记本没在真的 Colab 上跑过（只在本机模拟过）；
 > 安装包里的工作进程只在 Mac 的包里跑过一段代码，没在窗口里用过，Windows 的包没打过。
+
+**leader 12-09 傍晚改了一条测试**（这一段是 leader 加的）：`tests/test_runtime_worker.py` 的 `test_a_spare_worker_is_kept_warm_and_used` 在 GitHub 的 Windows 机器上不过——Windows 的虚拟环境里 `python.exe` 是个转发程序，我们启动的进程号（`proc.pid`，那次是 600）和真正跑代码的进程自己报的（5568）不是一个。测试改成拿工作进程在 hello 里自己报的进程号比；`process.py` 没动。页面上「正在运行」里显示的进程号在 Windows 从源码运行时是转发程序的，安装包里没有这层。

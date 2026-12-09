@@ -234,7 +234,10 @@ def test_a_spare_worker_is_kept_warm_and_used(tmp_path):
         spare = service._spare
         assert spare is not None and spare.alive
         second = service.run("import os, sys\nresult = (os.getpid(), 'pandas' in sys.modules)")
-        assert second.values["result"] == (spare.pid, True) and first.values["result"] != spare.pid
+        # 拿工作进程自己报的进程号比：Windows 的虚拟环境里 python.exe 是个转发程序，我们启动的那个进程（spare.pid）
+        # 和真正跑代码的进程不是同一个号（2026-12-09 GitHub 的 Windows 机器上：600 和 5568）
+        mine = spare.hello["pid"]
+        assert second.values["result"] == (mine, True) and first.values["result"] != mine
     finally:
         service.close()
     assert not spare.alive

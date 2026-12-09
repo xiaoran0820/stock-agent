@@ -1,6 +1,6 @@
 {
  "_comment": "由 ios/shared_data.py 从 Python 版导出，不要手改；改 Python 那边再重新导出。",
- "version": "0.1.1",
+ "version": "0.2.0",
  "strategies": [
   {
    "name": "buy_hold",

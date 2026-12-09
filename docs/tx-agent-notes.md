@@ -674,3 +674,5 @@ README 不在我的分工里，没改；leader 写这一轮的 README 时可以�
 > 软件开着时跑，错过的下次打开补跑一次，超过 24 小时不补；「/思考」能选思考强度，但**现在不发给模型，选了不起作用**。和模型服务、
 > 通知、搜索服务的连接都**只对本机模拟的服务验证过，没连过真的**，Ollama、LM Studio 也没连过；页面只在 Chromium 里看过，Mac 版
 > 窗口（WebKit）里没走过；iPhone 版里没有这些。助手没有任何交易能力，不就个人仓位给建议，也不替你从选股结果里挑。
+
+**leader 12-09 傍晚改了一条测试**（这一段是 leader 加的）：`tests/test_agent_notify.py` 的 `test_slow_or_missing_services_fail_fast_and_say_so` 在 GitHub 的 Windows 机器上不过——本机没人的端口，Windows 要两秒左右才回绝，先到的是 0.5 秒的连接超时，说法是「127.0.0.1 在 0.5 秒内连不上或…」而不是「连不上 127.0.0.1」。两种都说清了，测试改成 POSIX 上照旧、Windows 上只要求说到连不上和主机；`notify.py` 没动。

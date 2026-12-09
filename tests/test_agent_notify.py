@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 
@@ -181,7 +182,10 @@ def test_slow_or_missing_services_fail_fast_and_say_so(notifier, fake, monkeypat
     gone.close()                                                              # 端口上没人了
     dead = notifier.create("discord", "没人的", {"webhook": gone.discord()["webhook"]})
     result = notifier.send(dead["id"], "hi")
-    assert not result["ok"] and "连不上 127.0.0.1" in result["detail"]
+    # 没人的端口：POSIX 上马上被拒绝，说"连不上 127.0.0.1"。Windows 上本机没人的端口要两秒左右才回绝，先到的是
+    # 0.5 秒的连接超时，说的是"127.0.0.1 在 0.5 秒内连不上或…"（2026-12-09 GitHub 的 Windows 机器上是这样）。两种都算说清了
+    want = "连不上 127.0.0.1" if os.name == "posix" else "连不上"
+    assert not result["ok"] and want in result["detail"] and "127.0.0.1" in result["detail"]
     no_secrets(notifier.log())
 
 

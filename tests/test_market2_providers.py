@@ -388,7 +388,9 @@ def test_hub_settings_secrets_and_file(tmp_path):
     assert v["ready"] and v["secrets_set"] == {"token": True} and v["settings"] == {"rpm": 120, "plan": "pro"}
     assert secret not in json.dumps(v) and secret not in json.dumps(hub.overview())
     path = tmp_path / "market_sources.json"
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 and secret in path.read_text()
+    if os.name == "posix":                                                  # 权限位只在 POSIX 系统上有意义
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert secret in path.read_text(encoding="utf-8")
     t = hub.test("fake")
     assert t["ok"] and hub.view("fake")["last_test"]["ok"]
     hub.update("fake", secrets={"token": ""})                               # 空着 = 不改
