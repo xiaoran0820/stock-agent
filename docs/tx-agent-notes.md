@@ -322,7 +322,8 @@ MiniMax、硅基流动、Gemini、xAI、OpenRouter、OpenAI 的官方页面）�
 
 - **四家**：Telegram（机器人令牌 + chat_id，接口地址默认 `https://api.telegram.org`）、飞书自定义机器人（webhook 地址，
   可选签名密钥）、Discord（webhook 地址）、PushPlus（token，接口地址默认 `https://www.pushplus.plus`）。
-- **存哪、给谁看**：agent.db 的 `notify_channels` 表（密钥单独一列 JSON）。接口只回打码的样子：令牌给末四位，webhook 给主机和路径、
+- **存哪、给谁看**：agent.db 的 `notify_channels` 表（密钥单独一列 JSON）。运行环境导出 Colab 笔记本前靠这个表名和 `secrets` 列名
+  认出这里的密钥、不让带出去（tx-runtime 0c1bbbd，`tests/test_runtime_colab.py` 有一条核对）：改表名、列名要告诉 tx-runtime。接口只回打码的样子：令牌给末四位，webhook 给主机和路径、
   最后的令牌（Discord 连编号）打码；`secrets_set` 说哪些密钥填过。agent.db 建好后改成只有自己能读写（0600，和 `ai_api.json`
   一样；WAL 文件 SQLite 照库文件的权限建；Windows 上不起作用）。
 - **改地址要重填密钥**：Telegram / PushPlus 改了接口地址、飞书换了 webhook，其余的密钥没有一起重填的不让改（飞书不用签名的就把签名密钥
