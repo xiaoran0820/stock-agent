@@ -202,6 +202,27 @@ MCP 的批准）不受影响。`describe_call` 的标题照查全部模块工具
 tx-agent 名下的 `tests/test_brain_direct.py::test_module_tools_are_offered_too` 造的工具没带标签，会挂，
 已经请它加上 `effects=("read",)`。
 
+### 方案 8.10 最后一条：用户从文件装的模块的工具（2026-12-09 上午，53019ed）
+
+leader 和 tx-agent 12-09 发来的：装上的模块（注册表里 `builtin` 为 False）报的标签是它自己写的、核对不了，自称 `["read"]` 就会进
+不问用户的那条路，MCP 上也不用批准。改法：
+
+- **不问用户的那条路**：`agent_api/api.py` 的 `provider` 只取自带模块的工具（`state.ok and state.builtin`），所以 `tools.extra_tools()`、
+  `find_tool()`、`assistant_tools()`、`execute()` 都碰不到装上的模块的工具，不管它报什么。导出的定义（`module_tool_definitions`）本来就只看
+  `MODULES`（自带的）。`tools.describe_call` 给人看的标题这条路上也没有它们——这条路调不到它们，用不着。
+- **MCP**：选了"列出来、要批准"，没选"不列"。理由：模块是用户自己装的，外部 AI 用得上它；标签核对不了，就照会改东西的工具办——
+  每次批准。`catalog.Entry` 多了 `builtin`，`external_ok` = 只读而且 `builtin`，`mcp_access` 照它；`tools/list` 里 `readOnlyHint` 不替它担保
+  （false），说明后面写"是用户自己装的模块的工具，标签是它自己报的、核对不了：调用前要用户在看盘助手里批准"，`_meta` 带 `kanpan/builtin`；
+  没批准时回的那句也换成这个原因（原来拼的是"会……"，自称只读的拼出来是空的）。批准钩子的请求多了 `source`、`builtin`，
+  助手模块（tx-agent 的 `external_approval`）想在卡片上写"标签核对不了"可以用它；那边现在照样等用户点，没有因为标签是 read 就自动放行。
+- **目录里照样有**：`GET /api/tools` 每项多了 `builtin`，装上的模块的工具 `mcp` 是 `approval`。助手自己的对话那条路（tx-agent，`policy.py`
+  第 8 条）靠目录里有它们才能"先问"，没动。设置页 MCP 那块的说明多一句"你自己从文件装的模块的工具……都要你批准"。
+- **测试**：`tests/test_registry.py` 里 leader 先写的那条（原来是 xfail）换成直接断言；`tests/test_agent_api.py` 的
+  `test_installed_modules_tools_need_approval_even_if_they_claim_read` 装一个自称只读的假模块，核对不问用户的路上没有、按名字调不到、
+  目录里标成要批准、MCP 上没批准不执行、批了才执行、请求里带来源；自带模块的只读工具照旧 `open`。
+- **没改的**：模块之间互相取数的 `registry.read()` 也只认标签是 read 的，装上的模块自称只读的工具别的模块也调得到。那是注册表的
+  （不是这里的文件），而且只有自带模块按名字去调才会碰到，没改，记在这里。
+
 ## 第二部分续：股票池的形态统计（2026-12-08 晚，方案 5.6）
 
 单只股票的挑剔档到不了 30 笔（茅台保守 5 笔、腾讯保守 4 笔），所以同样的规则在股票所在的股票池里逐只统计、合成一条证据。

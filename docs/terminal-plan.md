@@ -635,3 +635,4 @@ leader 12-08 傍晚向用户汇报时，把"实盘下单、连券商、MT5"列�
   （`server/agent/policy.py` 第 8 条，e92b668）。没有把关的那几条路一律不能因为它自称只读就放行：`tools.extra_tools()`
   （原来的对话、Managed Agents）里不能有它们；外部 AI（MCP）调它们要先批准，或者干脆不列。后一半 12-09 09:00 发现还漏着
   （`agent_api/api.py` 的 `provider` 用 `registry.tools()` 全收，`catalog.py` 的 `mcp_access` 对只读的回 `open`），交给后端会话改。
+  **12-09 上午改好了**（后端会话，53019ed）：`provider` 只取自带模块的工具，`tools.extra_tools()` / `find_tool()` 里没有装上的模块的；MCP 上选了"列出来、要批准"而不是不列——模块是用户自己装的，外部 AI 用得上它，批准时卡片带来源（`ask_approval` 的请求多了 `source`、`builtin`，`readOnlyHint` 不替它担保）。工具目录照样列着它们（`builtin: false`），助手模块靠它先问。测试：`test_registry` 里原来的 xfail 换成直接断言，`test_agent_api` 核对 MCP 上不批不执行、批了才执行。
