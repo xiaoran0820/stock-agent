@@ -129,7 +129,7 @@ HTTP 接口走一遍、关应用时撤掉钩子。`brain/direct.py` 没挂助手
   批准以后执行时把卡片上那份放在参数的 `_shown_code` 里交回去（`run_tool` 里核对长短的那一份，就是卡片上显示的那一份）；
   那一格在给人看过以后又被改了（页面上、别的对话、外部 AI），工具就不跑，回"给用户看过以后又改过了"。`_shown_code` 只交给工具，
   不进调用记录。完全档不问，也就不带（跑那时存着的那份，和以前一样）；代码就在参数里的工具不用带（参数本身就是看过的那份）。
-  外部 AI 的请求：批准的回答里多一项 `shown_code`，要工具目录那边执行时放进 `_shown_code`（已告诉后端会话，还没接）。
+  外部 AI 的请求：批准的回答里多一项 `shown_code`，工具目录那边执行时放进 `_shown_code`（后端会话 fe28fa2 接上了：外部调用方自己带的 `_shown_code` 不认，也不进调用记录）。
   测试 `test_the_code_that_runs_is_the_code_shown_on_the_card`、`test_external_ai_requests_wait_for_the_user`。
 - **谁发起的这一轮**：助手页面的三个接口（发消息 `…/send`、从这里改 `…/edit`、计划的同意 / 修改 `…/plan`）按请求标上
   `local` / `remote`（和运行环境的"只认本机"同一个判断：回环地址、Host 是本机地址，`api.origin_of`），放在这一轮的
