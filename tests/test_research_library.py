@@ -171,6 +171,12 @@ def test_strategy_and_result_from_runs(tmp_path):
     assert sweep.wait(60) and sweep.state == "done", sweep.error
     pinned = finish(r, r.library.start_save({"run": sweep.id, "name": "扫描结果"}))
     assert pinned["item"]["kind"] == "result" and pinned["item"]["check"]["ok"] is None
+    run = r.runs.get(sweep.id, with_result=False)                   # 页面不用再去运行记录里按编号找
+    listed = {x["id"]: x for x in r.library.items()}[pinned["item"]["id"]]["latest"]
+    for latest in (pinned["item"]["latest"], listed):
+        assert latest["run_kind"] == "sweep" and latest["run_kind_name"] == "参数扫描" == run["kind_name"]
+        assert latest["run_title"] == run["title"] and latest["figures"] == run["summary"] and run["summary"]["tries"] >= 1
+    assert "run_kind_name" not in item["latest"] and "run_title" not in item["latest"]   # 策略不是「结果」，不加
     exported = json.loads(r.library.export(pinned["item"]["id"])[0])
     assert exported["run"]["id"] == sweep.id and exported["run"]["result"]["grid"]
     with pytest.raises(ResearchError, match="不能更新"):

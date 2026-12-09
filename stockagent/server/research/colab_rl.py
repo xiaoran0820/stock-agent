@@ -30,7 +30,7 @@ import pandas as pd
 
 from ...backtest import rl, rl_tune
 from ...data.service import History
-from ...markets import Symbol, TradingRules
+from ...markets import Symbol, SymbolError, TradingRules, parse_symbol
 from ..quant.engine import EngineConfig
 from ..quant.runner import BacktestSpec, _Prepared
 from .common import ResearchError
@@ -86,10 +86,39 @@ def _settings(params: dict) -> dict:
 
 
 def rounds_view() -> list[dict]:
-    """页面用：rl_tune 调过的几次。"""
+    """页面用：rl_tune 调过的几次。notes 是点导出之前要看到的话（导出以后的说明里也用其中两条，只写这一份）。"""
     return [{"round": rd.no, "end": rd.end, "base": rd.base, "base_title": rl.PRESETS[rd.base].title,
              "tune": len(rd.tune), "holdout": len(rd.holdout), "folds": len(rd.folds), "seeds": len(rd.seeds),
-             "test_seeds": len(rd.test_seeds), "knobs": len(rd.sweep)} for rd in rl_tune.ROUNDS.values()]
+             "test_seeds": len(rd.test_seeds), "knobs": len(rd.sweep), "notes": round_notes(rd)}
+            for rd in rl_tune.ROUNDS.values()]
+
+
+def _is_a_share(code: str) -> bool:
+    try:
+        return parse_symbol(code).exchange in ("SH", "SZ", "BJ")
+    except SymbolError:
+        return False
+
+
+def round_notes(rd) -> list[str]:
+    """导出之前给人看的：要联网取多少行情、要跑多久、这是重跑不是新的检验。"""
+    codes = list(dict.fromkeys(list(rd.tune) + list(rd.holdout)))
+    a_shares = sum(_is_a_share(c) for c in codes)
+    fetch = f"点导出以后先在后台联网取这 {len(codes)} 只股票截止 {rd.end} 的 10 年日线，取完才出笔记本。"
+    if a_shares:
+        fetch += (f"其中 {a_shares} 只是 A 股：腾讯的 A 股复权接口取得太密会暂时拒绝，有一只没取到复权数据就不导出"
+                  "（会说是哪几只），过一会儿再导。")
+    return [fetch, long_run_note(), rerun_note(rd)]
+
+
+def long_run_note() -> str:
+    return ("要跑很久：第二次调参在 M4 Pro 上用 12 个进程约半小时（rl_tune.py 的说明）；Colab 免费版一般只有 2 个 CPU，"
+            "会慢很多（没有实测）。每算几组存一次进度，断了从上到下重跑会接着算；连上 Google 云端硬盘的话，换了机器也接得上。")
+
+
+def rerun_note(rd) -> str:
+    return (f"这是重跑：设置和 README「哪种奖惩最合适」里第 {rd.no} 次的一样，那时测试期已经看过，这次不是新的检验；"
+            "行情是现在重新取的，前复权价会随之后的分红送转变，数和 README 里的可能有出入。")
 
 
 # ---------------------------------------------------------------- 行情 ⇄ npz ----

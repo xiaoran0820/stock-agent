@@ -26,6 +26,7 @@ from . import specs
 from . import strategy as strategy_mod
 from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, jsonable, now_iso, num
 from .db import dumps, loads
+from .runs import KIND_NAMES as RUN_KIND_NAMES
 from .runs import fingerprint, headline
 
 CHECK_POINTS = (0.55, 0.75, 0.92)
@@ -105,6 +106,9 @@ class Library:
     # ---- 读 ----
     def _item(self, row: dict, history: bool = False) -> dict:
         latest = loads(row["latest"], {})
+        if latest.get("run_kind"):          # 「结果」：页面要的运行种类和标题直接带上（figures 就是那次运行的 summary）
+            latest = dict(latest, run_kind_name=RUN_KIND_NAMES.get(latest["run_kind"], latest["run_kind"]),
+                          run_title=self._run_title(latest.get("run")))
         out = {"id": row["id"], "kind": row["kind"], "kind_name": KINDS.get(row["kind"], row["kind"]), "name": row["name"],
                "spec": loads(row["spec"], {}), "created_at": row["created_at"], "updated_at": row["updated_at"],
                "auto_update": bool(row["auto_update"]), "check": loads(row["checks"], {}), "latest": latest,
@@ -114,6 +118,13 @@ class Library:
                               self.db.rows("SELECT id, at, data_end, summary FROM library_history WHERE item=? ORDER BY id DESC",
                                            (row["id"],))]
         return out
+
+    def _run_title(self, run_id) -> str | None:
+        try:
+            run = self.r.runs.get(str(run_id or ""), with_result=False)
+        except ResearchError:
+            return None
+        return run["title"] if run else None
 
     def items(self, kind: str | None = None) -> list[dict]:
         rows = self.db.rows("SELECT * FROM library" + (" WHERE kind=?" if kind else "") + " ORDER BY updated_at DESC",

@@ -110,6 +110,9 @@
 `library_publish.py`）：截在留出期以前这段的 55%、75%、92% 处各重算一遍，截断点以前的值要一样（相对 1e-6、绝对 1e-9），
 有值的变了或者没了就不入库，指出哪只、哪天、截在哪天；策略另查每个调仓日的目标权重（第二天开盘成交的，截断那天不比）。
 一键更新：同一个规格用新数据重算、再查一遍，过了才换，每次记一行历史；可选自动更新。
+「结果」那一项的 `latest`：`run`（运行编号）、`run_kind`、`run_kind_name`（中文，比如"参数扫描"）、`run_title`（那次运行的标题，
+运行记录删掉了就是 null）、`figures`（就是那次运行的 `summary`，和运行记录列表里的一样；扫描、滚动验证、稳健性检查、资产配置
+12-09 各钉了一个核对过，都不是空的）、`data`、`place`。`run_kind_name`、`run_title` 是读的时候从运行记录查的，不存。
 
 ### 2.10 运行记录（`runs.py`）
 每个做完的研究任务记成一次运行：规格、代码、数据指纹、关键数、在哪儿跑的（本机 / 笔记本 / Colab）；完整结果存成压缩 JSON。
@@ -211,7 +214,9 @@ def weights(bars, params):     # 或者直接给目标仓位（只在组合回�
 用 tx-runtime 照 colabtools 源码写的替身；stockagent 只许从导出的源码 import，仓库里的一律 ImportError，
 见 `tests/research_fixtures/colab_run.py`），导回以后和本机直接算的数对照。会话没有登录 Google、没有往外传任何东西。
 
-接口：`GET /api/research/colab`（导出过的、能导的、怎么在 Colab 里打开）、`POST /api/research/colab/export {what, spec}`，
+接口：`GET /api/research/colab`（导出过的、能导的、怎么在 Colab 里打开；`what.rl_tune_rounds` 每一次带 `notes`，是点导出之前
+要看的三句：要联网取多少只股票的 10 年日线、其中几只 A 股会碰上复权接口限流，要跑很久，这是照 README 第几次的设置重跑、
+不是新的检验。后两句和导出以后说明里的是同一份）、`POST /api/research/colab/export {what, spec}`，
 都过运行环境的门槛（本机 + `X-Runtime-Token`，不要求运行环境开着）；下载走 `/api/runtime/colab/{任务号}/files/{文件名}`，
 导回走 `POST /api/runtime/colab/import`（运行环境页、研究页都能导）。
 

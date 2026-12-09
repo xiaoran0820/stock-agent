@@ -196,6 +196,7 @@ def test_a_tune_round_on_colab_comes_back_with_the_same_numbers(tmp_path, setup,
     assert exp["kind"] == "rl_tune" and exp["title"] == "Colab 训练｜强化学习调参第 9 次"
     assert any("调参用：600000；检验用：600001" in d for d in exp["describe"])
     assert any("不带任何密钥" in d for d in exp["describe"]) and any("这是重跑" in d for d in exp["describe"])
+    assert colab_rl.long_run_note() in exp["describe"] and colab_rl.rerun_note(TINY) in exp["describe"]   # 和导出前的同一份
     nb, uploads = exported(col, exp)
     cells = json.loads(nb.read_text(encoding="utf-8"))["cells"]
     assert any("stockagent/backtest/rl_tune.py" in c["source"] for c in cells)
@@ -355,6 +356,18 @@ def test_what_can_go_to_colab_lists_the_tune_rounds(setup):
     assert {"id": "rl_tune", "name": "强化学习调参（重跑 rl_tune 的一次）"} in view["what"]
     rounds = {x["round"]: x for x in view["rl_tune_rounds"]}
     assert set(rounds) == set(rl_tune.ROUNDS) and rounds[2]["holdout"] == 16 and rounds[2]["seeds"] == 3
+    for no, rd in rl_tune.ROUNDS.items():                    # 点导出之前就看得到：要联网取多少、要跑多久、是重跑
+        notes = rounds[no]["notes"]
+        n = len(set(rd.tune) | set(rd.holdout))
+        assert len(notes) == 3 and all(isinstance(x, str) and x.endswith("。") for x in notes)
+        assert f"联网取这 {n} 只股票截止 {rd.end} 的 10 年日线" in notes[0] and "A 股复权接口取得太密会暂时拒绝" in notes[0]
+        assert notes[1] == colab_rl.long_run_note() and "Colab 免费版" in notes[1]
+        assert notes[2] == colab_rl.rerun_note(rd) and f"第 {no} 次" in notes[2] and "不是新的检验" in notes[2]
+    a_shares = sum(parse_symbol(c).exchange in ("SH", "SZ", "BJ") for c in set(rl_tune.ROUNDS[2].tune) | set(rl_tune.ROUNDS[2].holdout))
+    assert f"其中 {a_shares} 只是 A 股" in rounds[2]["notes"][0]
+    only_us = rl_tune.Round(8, "2022-06-30", "cyber", ("AAPL",), ("MSFT",), folds=((0.4, 0.55),), seeds=(1,),
+                            test_seeds=(1,), sweep={})
+    assert "A 股" not in colab_rl.round_notes(only_us)[0]    # 没有 A 股就不提复权接口
 
 
 def test_tune_exports_carry_no_secrets(tmp_path, setup, monkeypatch):
