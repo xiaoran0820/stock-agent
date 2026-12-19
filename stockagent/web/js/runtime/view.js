@@ -389,7 +389,7 @@ export default class RuntimeView {
     sections.push(h("section", { class: "rt-set panel" },
       h("div", { class: "rt-set-head" }, h("h2", {}, "别的设备")),
       h("label", { class: "check" }, remote, "允许别的设备使用"),
-      h("p", { class: "hint" }, "开了以后，用手机、别的电脑打开看盘助手（要先用口令登录）也能跑代码、装包、装模块。代码都在这台电脑上跑。")));
+      h("p", { class: "hint" }, "开了以后，用手机、别的电脑打开 QPan金融终端（要先用口令登录）也能跑代码、装包、装模块。代码都在这台电脑上跑。")));
 
     const kernels = (s.kernels || []).filter((k) => k.state !== "none");
     const rows = [

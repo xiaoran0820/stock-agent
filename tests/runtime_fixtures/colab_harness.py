@@ -3,7 +3,7 @@
 用法：python -I -S colab_harness.py <配置.json>（-S：连 site-packages 都不要，导出的笔记本只能靠标准库和它自己带的东西）
 配置：notebook 笔记本路径；root 设成 KANPAN_ROOT；cwd 起始目录；uploads files.upload() 依次"选"的文件；
 downloads files.download() 复制到的目录；ipython 假装在 IPython 里（每格跑完触发 post_run_cell）；
-allow_changes 跑完辅助代码那一格后设 KANPAN.allow_changes = True；extra 跑完辅助代码后多跑的一格代码。
+allow_changes 跑完辅助代码那一格后设 QPAN.allow_changes = True（改名以前导出的笔记本里叫 KANPAN）；extra 跑完辅助代码后多跑的一格代码。
 
 google.colab 用替身，照 colabtools 的源码（google/colab/files.py）：files.upload() 把选的文件写进当前目录
 （同名的存成"名字 (1).扩展名"），返回 {存下的名字: 内容}；files.download() 文件不在时 FileNotFoundError。
@@ -122,7 +122,7 @@ def main():
         if shell is not None:
             shell.ran(src, ok)
         if cid == "kanpan-setup" and ok and cfg.get("allow_changes"):
-            ns["KANPAN"].allow_changes = True
+            (ns["QPAN"] if "QPAN" in ns else ns["KANPAN"]).allow_changes = True
         if not ok:
             print(json.dumps({"ok": False, "error": error, "cell": cid, "downloads": got}, ensure_ascii=False))
             return

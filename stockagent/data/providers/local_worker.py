@@ -1,4 +1,4 @@
-"""本机程序的工作进程：MT5、IB Gateway / TWS、富途 OpenD 的 Python 包只在这里用，不进看盘助手的主进程。
+"""本机程序的工作进程：MT5、IB Gateway / TWS、富途 OpenD 的 Python 包只在这里用，不进 QPan金融终端的主进程。
 
 主进程（local.py）用 `python -u -m stockagent.data.providers.local_worker <mt5|ib|futu>` 起它，一问一答走标准输入输出，
 一行一个 JSON：

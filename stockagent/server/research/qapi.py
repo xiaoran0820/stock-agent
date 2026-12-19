@@ -39,7 +39,7 @@ _lock = threading.Lock()
 def data_dir() -> Path:
     d = os.environ.get("STOCKAGENT_DATA_DIR", "").strip()
     if not d:
-        raise RuntimeError("没有设环境变量 STOCKAGENT_DATA_DIR：q 不知道数据在哪（在看盘助手的笔记本里会自动设好）")
+        raise RuntimeError("没有设环境变量 STOCKAGENT_DATA_DIR：q 不知道数据在哪（在 QPan金融终端的笔记本里会自动设好）")
     return Path(d)
 
 

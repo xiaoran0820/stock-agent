@@ -84,7 +84,7 @@ def test_catalog_endpoint(client):
     assert by_name["analyze_price_action"]["source"] == "module:pa" and by_name["analyze_price_action"]["mcp"] == "open"
     assert by_name["update_watchlist"]["mcp"] == "approval" and by_name["run_backtest"]["saves_result"]
     assert out["mcp"]["url"] == "http://localhost:8000/mcp" and out["mcp"]["auth"] == "local"
-    assert out["mcp"]["command"] == "claude mcp add --transport http kanpan http://localhost:8000/mcp"
+    assert out["mcp"]["command"] == "claude mcp add --transport http qpan http://localhost:8000/mcp"
     assert "tools" in client.get("/api/status").json()["features"]
     # 给人看的来源和说明（页面照这里显示，不另写一份）
     assert by_name["get_quotes"]["source_name"] == "共用工具" and by_name["analyze_price_action"]["source_name"] == "价格行为"
@@ -324,7 +324,8 @@ def test_initialize_ping_and_list(client):
                                    "clientInfo": {"name": "t", "version": "1"}})
     res = r.json()["result"]
     assert res["protocolVersion"] == "2025-06-18" and res["capabilities"] == {"tools": {"listChanged": False}}
-    assert res["serverInfo"]["name"] == "kanpan"
+    # name 是给程序认的，改名（2026-12-19）以后也不变；给人看的是 title
+    assert res["serverInfo"]["name"] == "kanpan" and res["serverInfo"]["title"] == "QPan金融终端"
     newer = rpc(client, "initialize", {"protocolVersion": "2099-01-01"}).json()["result"]
     assert newer["protocolVersion"] == mcp.PROTOCOL_VERSIONS[0]
     assert rpc(client, "ping", mid="p").json() == {"jsonrpc": "2.0", "id": "p", "result": {}}

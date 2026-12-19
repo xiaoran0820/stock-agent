@@ -4,9 +4,10 @@
     python -m stockagent.desktop --self-check 结果.json    只检查服务能不能启动、页面文件在不在，不开窗口
     python -m stockagent.desktop --smoke-test 结果.json    打开窗口，等页面真的显示出来就自动关掉
 
-安装包里的程序（Mac 的 看盘助手.app、Windows 的 看盘助手.exe）运行的就是它，后两个开关给打包后的检查用。
-打包好的程序把数据放在当前用户的应用数据目录（macOS：~/Library/Application Support/看盘助手，
-Windows：%APPDATA%\\看盘助手）；从源码运行时和网页版一样用项目里的 data/。STOCKAGENT_DATA_DIR 两种情况都优先。
+安装包里的程序（Mac 的 QPan金融终端.app、Windows 的 QPan-Terminal.exe）运行的就是它，后两个开关给打包后的检查用。
+打包好的程序把数据放在当前用户的应用数据目录（macOS：~/Library/Application Support/QPan金融终端，
+Windows：%APPDATA%\\QPan金融终端；改名以前装过的，接着用原来的「看盘助手」目录，见 embedded.user_data_dir）；
+从源码运行时和网页版一样用项目里的 data/。STOCKAGENT_DATA_DIR 两种情况都优先。
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def self_check(server: EmbeddedServer) -> dict:
         page = resp.read().decode("utf-8")
     missing = missing_web_files()
     modules = _module_problems(url)
-    return {"ok": status.get("authenticated") is True and "看盘助手" in page and not missing and not modules,
+    return {"ok": status.get("authenticated") is True and APP_NAME in page and not missing and not modules,
             "version": status.get("version"), "missing": missing, "modules": modules, "data_dir": str(server.data_dir)}
 
 
@@ -166,7 +167,7 @@ def run_window(url: str, smoke: bool) -> dict:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="python -m stockagent.desktop", description="用原生窗口打开看盘助手。")
+    parser = argparse.ArgumentParser(prog="python -m stockagent.desktop", description=f"用原生窗口打开{APP_NAME}。")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--self-check", metavar="结果.json", type=Path, help="只检查服务能否启动，不开窗口")
     group.add_argument("--smoke-test", metavar="结果.json", type=Path, help="打开窗口，页面显示出来后自动退出")

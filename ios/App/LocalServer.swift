@@ -20,7 +20,7 @@ final class LocalServer {
     /// 和 Python 版是同一个目录、同样的文件（stockagent.db、ai_api.json），覆盖安装后数据都还在。
     static var dataDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent(KanpanInfo.appName, isDirectory: true)
+            .appendingPathComponent(KanpanInfo.dataFolderName, isDirectory: true)
     }
 
     /// 网页文件：打包时把仓库里的 stockagent/web 整个复制进 App（Xcode 工程里的 web 文件夹引用）
@@ -76,10 +76,10 @@ final class LocalServer {
     /// 每秒看一次，做完马上还给系统；时间到了也马上还，不然系统会杀掉 App（docs/mobile-ux.md 第 6 条）。
     func finishWorkInBackground() {
         guard let service, service.isBusy, backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "看盘助手：把手上的事做完") { [weak self] in
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "QPan金融终端：把手上的事做完") { [weak self] in
             self?.endBackgroundTask("时间到了")
         }
-        NSLog("看盘助手 后台：手上还有事，向系统多要了时间")
+        NSLog("QPan金融终端 后台：手上还有事，向系统多要了时间")
         waitUntilIdle()
     }
 
@@ -88,7 +88,7 @@ final class LocalServer {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
-        NSLog("看盘助手 后台：%@，把时间还给系统", why)
+        NSLog("QPan金融终端 后台：%@，把时间还给系统", why)
     }
 
     private func waitUntilIdle() {
@@ -133,6 +133,6 @@ enum Launch {
 
     static func mark(_ what: String) {
         let ms = Int(Date().timeIntervalSince(start) * 1000)
-        NSLog("看盘助手启动 +%d ms：%@", ms, what)
+        NSLog("QPan金融终端启动 +%d ms：%@", ms, what)
     }
 }

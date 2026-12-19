@@ -48,7 +48,7 @@ ACCESS = ("open", "approval", "closed")
 ACCESS_NAMES = {"open": "外部 AI 直接能调", "approval": "调用前要批准", "closed": "不对外"}
 ACCESS_NOTES = {
     "open": "只读的自带工具：外部 AI 经 MCP 直接能调，不存结果、不改数据",
-    "approval": "会改东西的，或者你从文件装的模块的：外部 AI 调用前要你在看盘助手里批准，没批准不执行",
+    "approval": "会改东西的，或者你从文件装的模块的：外部 AI 调用前要你在 QPan金融终端里批准，没批准不执行",
     "closed": "动用资金的：不对外列出，也不执行",
 }
 SOURCE_SHARED = "共用工具"

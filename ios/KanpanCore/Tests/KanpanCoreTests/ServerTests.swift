@@ -4,6 +4,13 @@ import XCTest
 
 /// 本地服务：网页文件、接口、访问控制、保持连接、实时推送、端口被占用时换端口。
 final class ServerTests: XCTestCase {
+    func testDataFolderKeepsTheNameFromBeforeTheRename() {
+        // 2026-12-19 改名为「QPan金融终端」：App 外壳（LocalServer.dataDirectory）放数据的目录还是「看盘助手」，
+        // 覆盖安装后自选股、对话、回测记录、AI 设置才都在。给人看的名字（appName）和它分开。
+        XCTAssertEqual(KanpanInfo.dataFolderName, "看盘助手")
+        XCTAssertEqual(KanpanInfo.appName, "QPan金融终端")
+    }
+
     func testStatusMatchesPythonShape() throws {
         let running = try RunningService()
         let response = try RawHTTP.get(port: running.port, "/api/status")
@@ -29,7 +36,7 @@ final class ServerTests: XCTestCase {
         XCTAssertEqual(index.status, 200)
         XCTAssertEqual(index.headers["content-type"], "text/html; charset=utf-8")
         XCTAssertEqual(index.headers["cache-control"], "no-cache")
-        XCTAssertTrue(index.text.contains("看盘助手"))
+        XCTAssertTrue(index.text.contains("QPan金融终端"))
 
         let script = try RawHTTP.get(port: running.port, "/js/main.js")
         XCTAssertEqual(script.headers["content-type"], "text/javascript; charset=utf-8")   // 模块脚本要求 JS 类型

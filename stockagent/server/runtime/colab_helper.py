@@ -1,4 +1,4 @@
-"""看盘助手导出到 Colab 的笔记本里用的辅助代码（只用标准库）。
+"""QPan金融终端导出到 Colab 的笔记本里用的辅助代码（只用标准库）。
 
 导出时这个文件原样放进笔记本的第一格代码（在 Colab 上看得到全文）；本机也 import 它来算指纹，两边用的是同一份算法。
 Colab 用哪个版本的 Python，官方的说明里没写：这里不用 3.9 以后才有的写法，也不写类型注解。
@@ -13,7 +13,7 @@ Colab 的 FAQ（research.google.com/colaboratory/faq.html）：免费版一次�
 具体的限制不公布、会变；虚拟机会被回收。所以分段进度默认存在 /content 下（同一个运行时里重跑能接上），
 想在运行时被回收以后也能接上，就挂载云端硬盘、把进度存在那里。
 
-笔记本类的任务（把看盘助手里的一个笔记本拿到 Colab 上跑）靠 IPython 的 post_run_cell 事件记下跑过哪些格子
+笔记本类的任务（把 QPan金融终端里的一个笔记本拿到 Colab 上跑）靠 IPython 的 post_run_cell 事件记下跑过哪些格子
 （事件的参数 result.info.raw_cell 是格子的原文，result.success 是有没有出错，见 IPython/core/events.py）。
 """
 
@@ -29,9 +29,11 @@ import time
 import zipfile
 import zlib
 
+# 下面两个是导出和导回两边对的暗号：改名（2026-12-19）以前导出的笔记本带着以前的这份辅助代码，跑出来的结果压缩包
+# 也是这个格式、这个文件名，导回时照样要认，所以不能改（tests/test_runtime_colab.py 拿 0.2.0 导出的笔记本守着）。
 FORMAT = 1
 RESULT_NAME = "kanpan_result.json"
-OWN_MARK = "# [看盘助手]"           # 看盘助手自己加的格子开头都是这一行；核对"跑过哪些格子"时不算它们
+OWN_MARK = "# [QPan金融终端]"       # 软件自己加的格子开头都是这一行；核对"跑过哪些格子"时不算它们（只在同一个笔记本里用）
 RESULT_MAX = 512 * 1024 * 1024      # 结果压缩包里的文件合计最多多大
 SKIP_DIRS = ("__pycache__", ".ipynb_checkpoints", ".config")
 _BAD_CHARS = '<>:"|?*\\'
@@ -130,7 +132,7 @@ class Progress(object):
     """长任务分段存进度：progress.step("第 3 段", 函数, 参数…) 第一次算完存下来，重跑时直接读存下的，不再算。
 
     也可以自己存取：progress.put(名字, 值)、progress.get(名字, 默认值)、progress.has(名字)。
-    用 pickle 存在进度目录里：这些文件只在 Colab 上用，不导回看盘助手。"""
+    用 pickle 存在进度目录里：这些文件只在 Colab 上用，不导回 QPan金融终端。"""
 
     def __init__(self, folder):
         self.folder = folder
@@ -168,10 +170,10 @@ class Progress(object):
         return value
 
 
-# ------------------------------------------------- 看盘助手里自带的东西 ----
+# ---------------------------------------------- QPan金融终端里自带的东西 ----
 
 def chart(data, kind="line", title=None):
-    """看盘助手的笔记本里自带的 chart()：这里用 matplotlib 画；没有 matplotlib 就把数据显示出来。"""
+    """QPan金融终端的笔记本里自带的 chart()：这里用 matplotlib 画；没有 matplotlib 就把数据显示出来。"""
     try:
         import matplotlib.pyplot as plt
         import pandas as pd
@@ -184,7 +186,7 @@ def chart(data, kind="line", title=None):
 
 
 class MissingQ(object):
-    """看盘助手里的 q（研究接口）在这里没有：一用就说明原因。"""
+    """QPan金融终端里的 q（研究接口）在这里没有：一用就说明原因。"""
 
     def __init__(self, why):
         object.__setattr__(self, "_why", why)
@@ -200,19 +202,19 @@ class MissingQ(object):
 
 # ----------------------------------------------------------------- 任务 ----
 
-class Kanpan(object):
-    """导出的笔记本里的 KANPAN：放源码和数据、核对指纹、跑、打包结果。"""
+class QPan(object):
+    """导出的笔记本里的 QPAN：放源码和数据、核对指纹、跑、打包结果。"""
 
     def __init__(self, manifest, root=None):
         if manifest.get("format") != FORMAT:
-            raise RuntimeError("这个笔记本是新版看盘助手导出的，这份辅助代码认不了：在看盘助手里重新导出一次。")
+            raise RuntimeError("这个笔记本是新版 QPan金融终端导出的，这份辅助代码认不了：在 QPan金融终端里重新导出一次。")
         self.m = manifest
         self.job_id = manifest["job_id"]
         self.kind = manifest["kind"]
         self.colab = in_colab()
         if root is None:
             base = os.environ.get("KANPAN_ROOT") or ("/content" if self.colab else os.getcwd())
-            root = os.path.join(base, "kanpan-" + self.job_id)
+            root = os.path.join(base, "qpan-" + self.job_id)
         self.root = os.path.abspath(root)
         self.code_dir = os.path.join(self.root, "code")
         self.data_dir = os.path.join(self.root, "data")
@@ -221,7 +223,7 @@ class Kanpan(object):
         for d in (self.code_dir, self.data_dir, self.out_dir, self.progress_root):
             os.makedirs(d, exist_ok=True)
         self.params = {}
-        self.allow_changes = False     # 改成 True：源码、参数改过也照样跑（结果就导不回看盘助手了）
+        self.allow_changes = False     # 改成 True：源码、参数改过也照样跑（结果就导不回 QPan金融终端了）
         self.started = now_iso()
         self.finished = None
         self.seconds = None
@@ -232,7 +234,7 @@ class Kanpan(object):
         self.extra = 0                 # 笔记本任务：跑过几格导出里没有的代码
         self._expected = set(c["sha256"] for c in manifest.get("cells", []))
         if self.kind == "notebook":
-            os.chdir(self.data_dir)    # 格子里用相对路径读写文件，和在看盘助手里一样
+            os.chdir(self.data_dir)    # 格子里用相对路径读写文件，和在 QPan金融终端里一样
             self._track()
         print("任务 %s：%s" % (self.job_id, manifest.get("title", "")))
         print("工作目录：%s" % self.root)
@@ -282,7 +284,7 @@ class Kanpan(object):
         item = self._data_entry(name)
         data = unpack_blob(blob)
         if sha256(data) != item["sha256"]:
-            raise RuntimeError("「%s」和导出时不一样（指纹对不上）：这一格被改过？在看盘助手里重新导出一次。" % name)
+            raise RuntimeError("「%s」和导出时不一样（指纹对不上）：这一格被改过？在 QPan金融终端里重新导出一次。" % name)
         self._write_data(name, data)
 
     def upload_data(self):
@@ -349,7 +351,7 @@ class Kanpan(object):
                 break
         else:
             raise RuntimeError("挂载以后在 %s 下面没找到 MyDrive 或 My Drive" % mount)
-        self.progress_root = os.path.join(base, "kanpan-colab", self.job_id, "progress")
+        self.progress_root = os.path.join(base, "qpan-colab", self.job_id, "progress")
         os.makedirs(self.progress_root, exist_ok=True)
         self.used_drive = True
         print("分段进度存到云端硬盘：%s" % self.progress_root)
@@ -394,8 +396,8 @@ class Kanpan(object):
                 what.append("源码（%s）" % "、".join(changed))
             if params_sha != self.m["params_sha"]:
                 what.append("参数")
-            raise RuntimeError("%s和导出时不一样，这样跑出来的结果导不回看盘助手。要改，在看盘助手里改好再导出一次；"
-                               "只是想试试，先跑 KANPAN.allow_changes = True 再跑这一格（结果就导不回去了）。"
+            raise RuntimeError("%s和导出时不一样，这样跑出来的结果导不回 QPan金融终端。要改，在 QPan金融终端里改好再导出一次；"
+                               "只是想试试，先跑 QPAN.allow_changes = True 再跑这一格（结果就导不回去了）。"
                                % "和".join(what))
         data_sha, bad = self.data_state()
         if bad:
@@ -434,7 +436,7 @@ class Kanpan(object):
         except NameError:
             shell = None
         if shell is None:
-            print("不在 IPython 里（不是 Colab、Jupyter）：没法核对跑了哪些格子，结果导不回看盘助手。")
+            print("不在 IPython 里（不是 Colab、Jupyter）：没法核对跑了哪些格子，结果导不回 QPan金融终端。")
             return
         old = globals().get("_kanpan_hook")
         if old is not None:
@@ -501,10 +503,10 @@ class Kanpan(object):
             if missing and not self.allow_changes:
                 heads = "；".join("第 %d 格（%s）" % (c["n"], c["head"]) for c in missing[:5])
                 raise RuntimeError("这几格代码还没成功跑过，或者在 Colab 上改过：%s。从上到下把格子都跑一遍再打包；"
-                                   "要改代码，在看盘助手里改好再导出。" % heads)
+                                   "要改代码，在 QPan金融终端里改好再导出。" % heads)
             if extra and not self.allow_changes:
-                raise RuntimeError("另外跑过 %d 格导出里没有的代码，结果可能受它们影响，导不回看盘助手。"
-                                   "要改代码，在看盘助手里改好再导出；只是想把文件带回去，先跑 KANPAN.allow_changes = True。"
+                raise RuntimeError("另外跑过 %d 格导出里没有的代码，结果可能受它们影响，导不回 QPan金融终端。"
+                                   "要改代码，在 QPan金融终端里改好再导出；只是想把文件带回去，先跑 QPAN.allow_changes = True。"
                                    % extra)
             if missing or extra:
                 problems.append("格子改过或者多跑过")
@@ -537,7 +539,7 @@ class Kanpan(object):
         os.replace(tmp, path)
         print("结果打好包了：%s（%s，%d 个文件）" % (path, fmt_size(os.path.getsize(path)), len(files)))
         if problems:
-            print("注意：%s，这个结果导不回看盘助手。" % "、".join(problems))
+            print("注意：%s，这个结果导不回 QPan金融终端。" % "、".join(problems))
         if self.colab:
             from google.colab import files as colab_files
             colab_files.download(path)

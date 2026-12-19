@@ -46,7 +46,7 @@ do {
 service.start(preferredPort: port, allowFallback: false) { result in
     switch result {
     case let .success(url):
-        print("看盘助手（Swift 版）已启动：\(url)")
+        print("QPan金融终端（Swift 版）已启动：\(url)")
         print("数据目录：\(data.path)")
         print("网页目录：\(webDirectory.path)")
         fflush(stdout)

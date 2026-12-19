@@ -1,0 +1,61 @@
+{
+ "job_id": "notebook-20261219-0ae9ad",
+ "kind": "notebook",
+ "title": "算平均（看盘助手的笔记本）",
+ "created": "2026-12-19T17:00:34+09:00",
+ "manifest": {
+  "format": 1,
+  "job_id": "notebook-20261219-0ae9ad",
+  "kind": "notebook",
+  "title": "算平均（看盘助手的笔记本）",
+  "created": "2026-12-19T17:00:34+09:00",
+  "made_by": "看盘助手 0.2.0",
+  "cells": [
+   {
+    "n": 1,
+    "sha256": "838f595683ed73b59f169f8fb7f182afbf3ee8a247a46c0ffc987b4c67de7b43",
+    "head": "import csv"
+   },
+   {
+    "n": 2,
+    "sha256": "342572d99554d145c1284a2f99cb24b9a8698dc7b4127446b5bc879916064a6f",
+    "head": "avg = sum(float(r['close']) for r in ro…"
+   },
+   {
+    "n": 3,
+    "sha256": "97cd12589a5893b5dc776f2af38447d8d5c56ba628afaacde16a810b32abe803",
+    "head": "import os"
+   }
+  ],
+  "code_sha": "9ad1d7fae837ae48eee87ed9be3a00acdc76624502ceb27531063ea008b5694a",
+  "params_sha": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+  "data": [
+   {
+    "name": "prices.csv",
+    "sha256": "60adffadbdc72b96c8b5f8bd911bcd7ae704cad4a63bff8c08d79fe29fdda407",
+    "size": 487,
+    "mode": "embed"
+   }
+  ],
+  "data_sha": "88cf885a4452009d3ea6bcd927a5ccada2b1008b3f496a005c08b60858d6af06",
+  "data_archive": null,
+  "import_hint": "在看盘助手的「运行环境 → 笔记本」里点「导回 Colab 的结果」，选这个压缩包。"
+ },
+ "describe": [
+  "3 格代码、1 格文字（原样带上，输出清掉）",
+  "看盘助手的辅助代码（第一格，全文看得到）：自带的 chart() 改用 matplotlib 画",
+  "数据：prices.csv（487 B，打进笔记本）"
+ ],
+ "warnings": [],
+ "meta": {
+  "notebook": "abcdef123456",
+  "name": "算平均"
+ },
+ "files": [
+  {
+   "name": "notebook-20261219-0ae9ad.ipynb",
+   "size": 30885,
+   "what": "笔记本"
+  }
+ ]
+}

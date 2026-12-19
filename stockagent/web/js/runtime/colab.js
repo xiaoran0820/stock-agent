@@ -71,7 +71,7 @@ export async function openColabExport(editor) {
     }))
     : h("p", { class: "hint" }, "工作目录里还没有文件。");
   const warn = [...plan.warnings];
-  if (plan.uses_q) warn.unshift("这个笔记本用到了 q（看盘助手的研究接口）：它读的是这台电脑上的数据仓，Colab 上没有，用到 q 的格子在 Colab 上会报错。");
+  if (plan.uses_q) warn.unshift("这个笔记本用到了 q（QPan金融终端的研究接口）：它读的是这台电脑上的数据仓，Colab 上没有，用到 q 的格子在 Colab 上会报错。");
   const error = h("p", { class: "rt-form-error", role: "alert", hidden: true });
   const go = h("button", { class: "btn btn-primary btn-small", type: "button" }, "导出");
   go.addEventListener("click", async () => {
@@ -90,12 +90,12 @@ export async function openColabExport(editor) {
   });
   fill(body,
     h("p", {}, `导出一个 Colab 能直接打开的 .ipynb：这个笔记本的 ${plan.code_cells} 格代码`,
-      plan.text_cells ? `、${plan.text_cells} 格文字` : "", "原样带过去（输出清掉），前面加一格看盘助手的辅助代码（全文看得到）。",
+      plan.text_cells ? `、${plan.text_cells} 格文字` : "", "原样带过去（输出清掉），前面加一格 QPan金融终端的辅助代码（全文看得到）。",
       "在 Colab 上跑完，最后一格会下载一个结果压缩包，拿回这里导回：格子新写的文件会放到工作目录的 colab 文件夹下。"),
     h("div", { class: "rt-colab-group" }, h("h3", {}, "一起带上的数据文件"),
       h("p", { class: "hint" }, "格子里用相对路径读的文件。小的打进笔记本，大的另给一个压缩包。"), fileList),
     warningBox(warn),
-    h("p", { class: "hint" }, "不带任何密钥：AI 接口、数据源、通知渠道的设置都不会放进去；格子或数据里有你存在看盘助手里的密钥，会拒绝导出。"),
+    h("p", { class: "hint" }, "不带任何密钥：AI 接口、数据源、通知渠道的设置都不会放进去；格子或数据里有你存在 QPan金融终端里的密钥，会拒绝导出。"),
     h("p", { class: "hint" }, plan.not_on_real_colab),
     error,
     h("div", { class: "rt-form-actions" }, h("button", { class: "btn btn-small", type: "button", onClick: close }, "不导了"), go));

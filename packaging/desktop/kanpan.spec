@@ -1,9 +1,11 @@
 # -*- mode: python ; coding: utf-8 -*-
 # 电脑版安装包的 PyInstaller 配置，Mac 和 Windows 共用：
-#   Mac：     dist/看盘助手.app            （build_mac.sh 再把它装进 .dmg）
-#   Windows： dist/Kanpan/Kanpan.exe       （installer.iss 再做成安装程序）
+#   Mac：     dist/QPan金融终端.app                   （build_mac.sh 再把它装进 .dmg）
+#   Windows： dist/QPan-Terminal/QPan-Terminal.exe     （installer.iss 再做成安装程序）
 # 在项目根目录运行：pyinstaller packaging/desktop/kanpan.spec --distpath dist --workpath build/pyinstaller
-# Windows 的程序文件名用英文：个别安装、杀毒工具处理中文文件名有问题；界面上显示的名字仍是"看盘助手"。
+# Windows 的程序文件名用英文：个别安装、杀毒工具处理中文文件名有问题；界面上显示的名字仍是"QPan金融终端"。
+# 2026-12-19 以前叫"看盘助手"（Windows 上是 Kanpan.exe）。bundle id 和图标文件名（kanpan.icns / .ico）没改：
+# 靠同一个 bundle id 覆盖安装、留住窗口里的本地设置。
 
 import sys
 from pathlib import Path
@@ -14,7 +16,7 @@ HERE = Path(SPECPATH)
 ROOT = HERE.parent.parent
 VERSION = "0.2.0"
 MAC = sys.platform == "darwin"
-NAME = "看盘助手" if MAC else "Kanpan"
+NAME = "QPan金融终端" if MAC else "QPan-Terminal"
 
 datas = [
     (str(ROOT / "stockagent" / "web"), "stockagent/web"),                         # 前端页面
@@ -66,7 +68,7 @@ if not MAC:
     version_file = VSVersionInfo(
         ffi=FixedFileInfo(filevers=nums, prodvers=nums),
         kids=[StringFileInfo([StringTable("080404B0", [
-                  StringStruct("FileDescription", "看盘助手"), StringStruct("ProductName", "看盘助手"),
+                  StringStruct("FileDescription", "QPan金融终端"), StringStruct("ProductName", "QPan金融终端"),
                   StringStruct("FileVersion", VERSION), StringStruct("ProductVersion", VERSION),
                   StringStruct("OriginalFilename", f"{NAME}.exe"), StringStruct("InternalName", NAME)])]),
               VarFileInfo([VarStruct("Translation", [0x0804, 1200])])])
@@ -92,8 +94,8 @@ if MAC:
         bundle_identifier="com.kanpanassistant.desktop",
         version=VERSION,
         info_plist={
-            "CFBundleDisplayName": "看盘助手",
-            "CFBundleName": "看盘助手",
+            "CFBundleDisplayName": "QPan金融终端",
+            "CFBundleName": "QPan金融终端",
             "CFBundleShortVersionString": VERSION,
             "LSMinimumSystemVersion": "14.0",     # pip 在 Apple 芯片上装的 numpy 按 macOS 14 编译，更老的系统上打开就报错
             "NSHighResolutionCapable": True,

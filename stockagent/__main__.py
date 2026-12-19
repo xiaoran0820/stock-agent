@@ -92,7 +92,7 @@ def port_problem(host: str, port: int) -> str | None:
         except OSError as exc:
             codes = {exc.errno, getattr(exc, "winerror", None)}
             if codes & PORT_IN_USE:
-                return (f"端口 {port} 已经被占用。可能是看盘助手已经在运行了（直接打开 http://localhost:{port} 就行），"
+                return (f"端口 {port} 已经被占用。可能是 QPan金融终端已经在运行了（直接打开 http://localhost:{port} 就行），"
                         f"也可能是别的程序在用它。要换一个端口，在 .env 里加一行 STOCKAGENT_PORT=8001 再启动。")
             if codes & PORT_FORBIDDEN:
                 return (f"没有权限使用端口 {port}。在 Windows 上，这通常是因为它落在了系统保留的端口范围里"
@@ -138,7 +138,7 @@ def open_when_ready(host: str, port: int, opener: Callable[[str], object] = webb
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m stockagent",
-        description="启动看盘助手的网页服务。监听地址、端口、访问口令写在 .env 里（见 .env.example）。")
+        description="启动 QPan金融终端的网页服务。监听地址、端口、访问口令写在 .env 里（见 .env.example）。")
     parser.add_argument("--open", action="store_true",
                         help="服务就绪后用默认浏览器打开页面")
     return parser.parse_args(argv)
@@ -177,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     from .server.app import create_app
 
     app = create_app(settings, warm=True)
-    print("\n  看盘助手已启动")
+    print("\n  QPan金融终端已启动")
     print(f"  本机访问：  http://localhost:{settings.port}")
     if not settings.is_loopback:
         ip = _lan_ip()

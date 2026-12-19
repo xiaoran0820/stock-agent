@@ -1,4 +1,4 @@
-# 打包 Windows 安装程序，并在 GitHub 提供的 Windows 机器上实际装一遍、开一遍检查。
+# 打包 Windows 安装程序，并在 GitHub 提供的 Windows 机器上实际装一遍、开一遍检查；另一台机器上验覆盖安装（先装改名以前的 0.2.0）。
 # 另一个任务用 iPhone 版的依赖组合（纯 Python 的 pydantic 1、jiter 替身）跑全部测试，免得改代码时把 iPhone 版弄坏。
 # Mac 版和 iPhone 版在 Mac 上打：packaging/desktop/build_mac.sh、packaging/ios/README.md。
 name: 打包
@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data"
-          $p = Start-Process dist\Kanpan\Kanpan.exe -ArgumentList '--self-check', "$env:RUNNER_TEMP\self-check.json" -Wait -PassThru
+          $p = Start-Process dist\QPan-Terminal\QPan-Terminal.exe -ArgumentList '--self-check', "$env:RUNNER_TEMP\self-check.json" -Wait -PassThru
           Get-Content "$env:RUNNER_TEMP\self-check.json"
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\kanpan-data\desktop.log" -ErrorAction SilentlyContinue; exit 1 }
 
@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data"
-          $p = Start-Process dist\Kanpan\Kanpan.exe -ArgumentList '--smoke-test', "$env:RUNNER_TEMP\smoke.json" -Wait -PassThru
+          $p = Start-Process dist\QPan-Terminal\QPan-Terminal.exe -ArgumentList '--smoke-test', "$env:RUNNER_TEMP\smoke.json" -Wait -PassThru
           Get-Content "$env:RUNNER_TEMP\smoke.json" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\kanpan-data\desktop.log" -ErrorAction SilentlyContinue; exit 1 }
 
@@ -89,7 +89,7 @@ jobs:
           $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           $env:STOCKAGENT_DATA_DIR = "$env:RUNNER_TEMP\kanpan-data2"
-          $p = Start-Process "$dir\Kanpan.exe" -ArgumentList '--self-check', "$env:RUNNER_TEMP\installed.json" -Wait -PassThru
+          $p = Start-Process "$dir\QPan-Terminal.exe" -ArgumentList '--self-check', "$env:RUNNER_TEMP\installed.json" -Wait -PassThru
           Get-Content "$env:RUNNER_TEMP\installed.json"
           exit $p.ExitCode
 
@@ -98,6 +98,70 @@ jobs:
           name: kanpan-windows-setup
           path: dist/*-windows-setup.exe
           if-no-files-found: error
+
+  windows-upgrade:
+    # 覆盖安装：先装改名以前发布的 0.2.0（看盘助手，Kanpan.exe）并用一次，再装这次打的。旧的程序文件和快捷方式要清掉、
+    # 「应用」里只剩一条，新版接着用 %APPDATA%\看盘助手 里的数据，卸载不删数据。单独一个任务：这里出了问题，
+    # 上面打好的安装程序照样能下载。2026-12-19 写的，还没在 GitHub 上跑过。
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kanpan-windows-setup
+          path: new
+
+      - name: 下载改名以前的 0.2.0 安装程序
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.2.0 --repo "${{ github.repository }}" --pattern 'Kanpan-0.2.0-windows-setup.exe' --dir old
+
+      - name: 先装 0.2.0 再装这一版，逐项核对
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Install($exe) {
+            $p = Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/TASKS=desktopicon' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "安装失败（退出码 $($p.ExitCode)）：$exe" }
+          }
+          function Check($ok, $what) { if (-not $ok) { throw "没通过：$what" }; Write-Host "通过：$what" }
+          function Entries { @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty -ErrorAction SilentlyContinue |
+                               Where-Object { $_.DisplayName -in @('看盘助手', 'QPan金融终端') }) }
+          $dir = "$env:LOCALAPPDATA\Programs\Kanpan"            # 0.2.0 的默认安装位置；覆盖安装沿用它
+          $menu = [Environment]::GetFolderPath('Programs')
+          $desk = [Environment]::GetFolderPath('Desktop')
+          $oldData = "$env:APPDATA\看盘助手"
+
+          Install (Get-Item old\Kanpan-0.2.0-windows-setup.exe).FullName
+          Check (Test-Path "$dir\Kanpan.exe") '0.2.0 装在 Programs\Kanpan'
+          Check ((Test-Path "$menu\看盘助手.lnk") -and (Test-Path "$desk\看盘助手.lnk")) '0.2.0 的开始菜单、桌面快捷方式'
+          $p = Start-Process "$dir\Kanpan.exe" -ArgumentList '--self-check', "$env:RUNNER_TEMP\old.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\old.json"
+          Check (($p.ExitCode -eq 0) -and (Test-Path "$oldData\stockagent.db")) '0.2.0 用过一次，数据在 %APPDATA%\看盘助手'
+
+          Install (Get-ChildItem new\*-windows-setup.exe | Select-Object -First 1).FullName
+          Check (-not (Test-Path "$dir\Kanpan.exe")) '旧的 Kanpan.exe 删掉了'
+          Check (Test-Path "$dir\QPan-Terminal.exe") '新版装在原来的文件夹里'
+          Check (-not (Test-Path "$menu\看盘助手.lnk")) '旧的开始菜单快捷方式删掉了'
+          Check (-not (Test-Path "$desk\看盘助手.lnk")) '旧的桌面快捷方式删掉了'
+          Check ((Test-Path "$menu\QPan金融终端.lnk") -and (Test-Path "$desk\QPan金融终端.lnk")) '新的开始菜单、桌面快捷方式'
+          $found = @(Entries)                                   # 函数的输出会被拆开，@() 收回成数组
+          Check (($found.Count -eq 1) -and ($found[0].DisplayName -eq 'QPan金融终端')) '「应用」里只有一条，是新名字'
+          $p = Start-Process "$dir\QPan-Terminal.exe" -ArgumentList '--self-check', "$env:RUNNER_TEMP\new.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\new.json"
+          $r = Get-Content "$env:RUNNER_TEMP\new.json" -Raw | ConvertFrom-Json
+          Check (($p.ExitCode -eq 0) -and ($r.data_dir -eq $oldData)) '新版接着用 %APPDATA%\看盘助手'
+          Check (-not (Test-Path "$env:APPDATA\QPan金融终端")) '没有另建 %APPDATA%\QPan金融终端'
+
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          # 卸载程序先把自己复制到临时目录再跑，上面那一步可能没等它做完
+          for ($i = 0; ($i -lt 60) -and (Test-Path "$dir\QPan-Terminal.exe"); $i++) { Start-Sleep -Seconds 1 }
+          Check (-not (Test-Path "$dir\QPan-Terminal.exe")) '卸载了'
+          Check (-not (Test-Path "$menu\QPan金融终端.lnk")) '卸载后开始菜单里没有了'
+          Check (@(Entries).Count -eq 0) '卸载后「应用」里没有了'
+          Check (Test-Path "$oldData\stockagent.db") '卸载不删数据'
 
   ios-dependencies:
     runs-on: ubuntu-latest

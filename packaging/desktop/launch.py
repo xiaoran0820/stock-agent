@@ -1,4 +1,4 @@
-"""电脑版安装包的入口（PyInstaller 从这里开始打包）：用原生窗口打开看盘助手，见 stockagent/desktop.py。
+"""电脑版安装包的入口（PyInstaller 从这里开始打包）：用原生窗口打开 QPan金融终端，见 stockagent/desktop.py。
 
 同一个程序还有第二种启动方式：第一个参数是 RUNTIME_WORKER_FLAG 时不开窗口，当"运行环境"的工作进程用
 （跑用户的 Python：笔记本、Python 指标和策略，见 stockagent/server/runtime/ 和 docs/tx-runtime-notes.md）。

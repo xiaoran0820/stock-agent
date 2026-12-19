@@ -198,7 +198,7 @@ function renderLogin() {
   const err = h("div", { class: "err", role: "alert" });
   const button = h("button", { class: "btn btn-primary", type: "submit" }, "进入");
   fill(root, h("div", { class: "login" }, h("div", { class: "login-box" },
-    brandMark(), h("h1", {}, "看盘助手"), h("p", {}, "这台设备第一次访问，需要输入启动服务时设置的访问口令。"),
+    brandMark(), h("h1", {}, "QPan金融终端"), h("p", {}, "这台设备第一次访问，需要输入启动服务时设置的访问口令。"),
     h("form", { onSubmit: async (e) => {
       e.preventDefault();
       button.disabled = true;
@@ -240,8 +240,8 @@ async function renderShell() {
     icon("search"), h("span", { class: "cmd-label" }, "搜索股票、功能"),
     h("kbd", { "aria-hidden": "true" }, MAC ? "⌘K" : "Ctrl K"));
   const topbar = h("header", { class: "topbar" },
-    h("a", { class: "brand", href: "#/market", "aria-label": "看盘助手：回到行情" }, brandMark("brand-mark"),
-      h("span", { class: "wordmark", "aria-hidden": "true" }, "看盘助手")),
+    h("a", { class: "brand", href: "#/market", "aria-label": "QPan金融终端：回到行情" }, brandMark("brand-mark"),
+      h("span", { class: "wordmark", "aria-hidden": "true" }, "QPan金融终端")),
     modnav, wsnav,
     h("span", { class: "topbar-gap" }),
     cmd, assistBtn,

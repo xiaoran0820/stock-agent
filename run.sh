@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 启动看盘助手（macOS / Linux）。第一次运行会自动创建虚拟环境并安装依赖。
+# 启动 QPan金融终端（macOS / Linux）。第一次运行会自动创建虚拟环境并安装依赖。
 #   ./run.sh           启动服务
 #   ./run.sh test      运行测试
 set -euo pipefail

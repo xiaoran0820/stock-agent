@@ -2,7 +2,7 @@
 
 普通的 Colab 没有公开的接口让别的程序替用户启动运行（方案 8.9），所以是：导出一个自带一切的 .ipynb →
 用户在 Colab 里打开（官方 FAQ："Choose 'Upload notebook' from the File menu"）、从上到下跑 →
-最后一格把结果打成压缩包、浏览器下载 → 在看盘助手里导回。Colab 那边用到的接口和依据写在 colab_helper.py 开头。
+最后一格把结果打成压缩包、浏览器下载 → 在 QPan金融终端里导回。Colab 那边用到的接口和依据写在 colab_helper.py 开头。
 
 两种任务：
 - 训练任务（`export_job`，给 tx-quant 这类模块用）：源码（一个文件一格，看得到原文）、入口函数、参数、数据
@@ -12,7 +12,7 @@
 
 不变量：
 - 导出的东西里没有任何密钥：只放调用方明确给的源码、参数、数据和 colab_helper.py；不读环境变量、不读设置。
-  另外再查一遍：看盘助手自己存的密钥（数据目录里 JSON 设置文件中名字像 key / token / secret / password / webhook 的值）
+  另外再查一遍：QPan金融终端自己存的密钥（数据目录里 JSON 设置文件中名字像 key / token / secret / password / webhook 的值）
   出现在要导出的内容里就拒绝导出（多半是用户把密钥写进了格子）；像密钥的写法（sk-… 这类）出现就提醒。
 - 导回时核对：任务号是这里导出过的；代码、参数、数据的指纹和导出时一样（Colab 上跑的时候现算的）；压缩包里每个文件的
   SHA-256 和清单一样、没有清单以外的文件、路径不跳出目录。对不上就拒收，并说明是哪一样。
@@ -70,7 +70,7 @@ KEYLIKE = [
     (re.compile(r"""(?i)\b(api[_-]?key|secret|token|password|passwd)\b\s*[=:]\s*["'][^"'\s]{8,}["']"""), "key = \"…\""),
 ]
 NOT_ON_REAL_COLAB = "这是按 Colab 的官方说明做的，还没有在真的 Colab 上跑过；第一次跑请留意每一格的输出。"
-DEFAULT_IMPORT_HINT = "在看盘助手的「运行环境 → 笔记本」里点「导回 Colab 的结果」，选这个压缩包。"
+DEFAULT_IMPORT_HINT = "在 QPan金融终端的「运行环境 → 笔记本」里点「导回 Colab 的结果」，选这个压缩包。"
 
 
 @dataclass
@@ -103,7 +103,7 @@ def helper_source() -> str:
     try:
         return Path(helper.__file__).read_text(encoding="utf-8")
     except (OSError, TypeError):
-        raise RuntimeProblem("安装包里没带 colab_helper.py 的源码，导出不了：从源码运行的看盘助手可以导出。") from None
+        raise RuntimeProblem("安装包里没带 colab_helper.py 的源码，导出不了：从源码运行的 QPan金融终端可以导出。") from None
 
 
 def _literal(text: str) -> str:
@@ -269,14 +269,14 @@ class Colab:
     def __init__(self, root: Path, *, files_dir: Path, settings_dir: Path) -> None:
         self.root = Path(root)
         self.files_dir = Path(files_dir)            # 笔记本的工作目录（选数据文件、放导回的文件）
-        self.settings_dir = Path(settings_dir)      # 数据目录：查看盘助手自己存的密钥
+        self.settings_dir = Path(settings_dir)      # 数据目录：查 QPan金融终端自己存的密钥
         self._lock = threading.RLock()
         self._handlers: dict[str, object] = {}
 
     # ------------------------------------------------------------ 查密钥 ----
 
     def known_secrets(self) -> set[str]:
-        """看盘助手自己存的密钥：数据目录里（和下一层目录里）JSON 设置文件中名字像密钥的值，加上数据目录里 SQLite 库的
+        """QPan金融终端自己存的密钥：数据目录里（和下一层目录里）JSON 设置文件中名字像密钥的值，加上数据目录里 SQLite 库的
         secrets 列（`_db_secrets`）。不含运行环境自己的目录（那里是用户的笔记本和数据）。只拿来比对，不打印、不记录。"""
         found: set[str] = set()
         paths = list(self.settings_dir.glob("*.json")) + [
@@ -298,7 +298,7 @@ class Colab:
             return
         for label, blob in parts:
             if any(s in blob for s in known):
-                raise RuntimeProblem(f"{label}里有你存在看盘助手里的密钥（AI 接口、数据源、通知渠道这类设置里的）。"
+                raise RuntimeProblem(f"{label}里有你存在 QPan金融终端里的密钥（AI 接口、数据源、通知渠道这类设置里的）。"
                                      "导出的笔记本不能带密钥：先把它删掉再导出。")
 
     # -------------------------------------------------------------- 导出 ----
@@ -350,20 +350,20 @@ class Colab:
         return (f"{helper.OWN_MARK} 辅助代码（只用标准库，全文就在这一格）：放源码和数据、核对指纹、分段存进度、打包结果。"
                 "不带任何密钥。\n" + helper_source().rstrip("\n") + "\n\n\n"
                 "MANIFEST = json.loads(" + _literal(json.dumps(manifest, ensure_ascii=False, indent=1)) + ")\n"
-                "KANPAN = Kanpan(MANIFEST)\n" + extra)
+                "QPAN = QPan(MANIFEST)\n" + extra)
 
     def _data_cells(self, entries: list[dict], blobs: dict, archive: dict | None) -> list[dict]:
         cells = []
         for i, e in enumerate(x for x in entries if x["mode"] == "embed"):
             cells.append(_code(f"kanpan-data-{i + 1}", (
                 f"{helper.OWN_MARK} 数据：{e['name']}（{helper.fmt_size(e['size'])}，压缩后打进这一格）\n"
-                f"KANPAN.put_data({json.dumps(e['name'], ensure_ascii=False)}, \"\"\"\n"
+                f"QPAN.put_data({json.dumps(e['name'], ensure_ascii=False)}, \"\"\"\n"
                 f"{helper.pack_blob(blobs[e['name']])}\n\"\"\")\n")))
         if archive:
             cells.append(_code("kanpan-upload", (
                 f"{helper.OWN_MARK} 上传数据：选导出时和笔记本一起下载的「{archive['name']}」（{helper.fmt_size(archive['size'])}）。\n"
                 f"# 已经传过、核对无误的，再跑这一格不会再问。\n"
-                "KANPAN.upload_data()\n")))
+                "QPAN.upload_data()\n")))
         return cells
 
     def _write_export(self, job_id: str, record: dict, nb: dict, archive_bytes: bytes | None) -> dict:
@@ -448,23 +448,23 @@ class Colab:
             for i, (path, text) in enumerate(sorted(code.items())):
                 cells.append(_code(f"kanpan-src-{i + 1}", (
                     f"{helper.OWN_MARK} 源码 {i + 1}/{len(code)}：{path}\n"
-                    f"KANPAN.write_source({json.dumps(path, ensure_ascii=False)}, {_literal(text)})\n")))
+                    f"QPAN.write_source({json.dumps(path, ensure_ascii=False)}, {_literal(text)})\n")))
             cells.append(_code("kanpan-params", (
-                f"{helper.OWN_MARK} 参数（在这里改了，结果就导不回看盘助手）\n"
-                f"KANPAN.set_params({_literal(json.dumps(params, ensure_ascii=False, indent=1))})\n")))
+                f"{helper.OWN_MARK} 参数（在这里改了，结果就导不回 QPan金融终端）\n"
+                f"QPAN.set_params({_literal(json.dumps(params, ensure_ascii=False, indent=1))})\n")))
             cells += self._data_cells(entries, blobs, archive)
             cells.append(_code("kanpan-drive", (
                 f"{helper.OWN_MARK} （可选）把分段进度存到谷歌云端硬盘：运行时被回收以后，重跑也能从断的地方接上。\n"
                 "# 要用的话把下一行改成 True 再跑这一格（会弹出授权）。不用的话进度存在 /content 下，同一个运行时里重跑能接上。\n"
                 "USE_DRIVE = False\n"
                 "if USE_DRIVE:\n"
-                "    KANPAN.use_drive()\n")))
+                "    QPAN.use_drive()\n")))
             cells.append(_code("kanpan-run", (
                 f"{helper.OWN_MARK} 开始跑。中途断了（报错、断开），从上到下重跑一遍就从断的地方接着跑。\n"
-                "KANPAN.run()\n")))
+                "QPAN.run()\n")))
             cells.append(_code("kanpan-pack", (
                 f"{helper.OWN_MARK} 打包结果并下载：{manifest['import_hint']}\n"
-                "KANPAN.pack()\n")))
+                "QPAN.pack()\n")))
             nb = _notebook(title, cells, job_id)
             ipynb = dumps(nb)
             self._refuse_secrets([("导出的笔记本", ipynb)])
@@ -495,7 +495,7 @@ class Colab:
                 lines.append(f"- 数据（另给的压缩包）：" + "、".join(f"`{e['name']}`（{helper.fmt_size(e['size'])}）" for e in up))
         lines += [f"- {d}" for d in describe]
         lines += ["", f"指纹：代码 `{_short(m['code_sha'])}`、参数 `{_short(m['params_sha'])}`、数据 `{_short(m['data_sha'])}`。"
-                  "导回时会核对；在这里改了源码、参数或数据，结果就导不回看盘助手。", "",
+                  "导回时会核对；在这里改了源码、参数或数据，结果就导不回 QPan金融终端。", "",
                   f"> {NOT_ON_REAL_COLAB}"]
         return "\n".join(lines)
 
@@ -569,7 +569,7 @@ class Colab:
         self._refuse_secrets([("笔记本的格子", "\n".join(str(c.get("source") or "") for c in nb.get("cells", [])).encode("utf-8"))]
                              + [(f"数据文件「{n}」", b) for n, b in blobs.items()])
         hashes = [helper.sha256(helper.norm_cell(s)) for s in cells_src]
-        title = f"{name}（看盘助手的笔记本）"
+        title = f"{name}（QPan金融终端的笔记本）"
         with self._lock:
             job_id = self._new_id("notebook")
             archive_bytes = self._archive(entries, blobs) if any(e["mode"] == "upload" for e in entries) else None
@@ -585,7 +585,7 @@ class Colab:
             }
             extra = ""                       # chart() 在辅助代码里（改用 matplotlib 画）
             if plan["uses_q"]:
-                extra += ("q = MissingQ(\"q 是看盘助手里的研究接口，读的是你电脑上的数据仓；Colab 上没有。"
+                extra += ("q = MissingQ(\"q 是 QPan金融终端里的研究接口，读的是你电脑上的数据仓；Colab 上没有。"
                           "要在 Colab 上训练研究模块的模型，从研究页导出。\")\n")
             cells = [_md("kanpan-readme", self._readme_notebook(manifest, name, plan, entries)),
                      _code("kanpan-setup", self._setup_cell(manifest, extra))]
@@ -601,16 +601,16 @@ class Colab:
                     cells.append({"cell_type": kind, "id": cid, "metadata": {}, "source": str(cell.get("source") or "")})
             cells.append(_code("kanpan-pack", (
                 f"{helper.OWN_MARK} 打包：把格子在工作目录里新写、改过的文件打成压缩包并下载。{DEFAULT_IMPORT_HINT}\n"
-                "KANPAN.pack()\n")))
+                "QPAN.pack()\n")))
             out_nb = _notebook(title, cells, job_id)
             ipynb = dumps(out_nb)
             self._refuse_secrets([("导出的笔记本", ipynb)])
             warnings = list(notes) + plan["warnings"]
             if plan["uses_q"]:
-                warnings.append("这个笔记本用到了 q（看盘助手的研究接口）：它读的是这台电脑上的数据仓，Colab 上没有，"
+                warnings.append("这个笔记本用到了 q（QPan金融终端的研究接口）：它读的是这台电脑上的数据仓，Colab 上没有，"
                                 "用到 q 的格子在 Colab 上会报错。")
             describe = [f"{len(cells_src)} 格代码、{plan['text_cells']} 格文字（原样带上，输出清掉）",
-                        "看盘助手的辅助代码（第一格，全文看得到）：自带的 chart() 改用 matplotlib 画"]
+                        "QPan金融终端的辅助代码（第一格，全文看得到）：自带的 chart() 改用 matplotlib 画"]
             describe += [f"数据：{e['name']}（{helper.fmt_size(e['size'])}，{'打进笔记本' if e['mode'] == 'embed' else '另给的压缩包'}）"
                          for e in entries]
             record = {"job_id": job_id, "kind": "notebook", "title": title, "created": manifest["created"],
@@ -623,7 +623,7 @@ class Colab:
                  f"{m['made_by']} 在 {_when(m['created'])} 导出的笔记本，任务号 `{m['job_id']}`。", "",
                  "**怎么跑**", "",
                  "1. 在 Colab（colab.research.google.com）里打开这个文件：File 菜单里选 Upload notebook。",
-                 "2. 从上到下一格一格跑：第一格是看盘助手的辅助代码（放数据、记下跑过哪些格子）。"
+                 "2. 从上到下一格一格跑：第一格是 QPan金融终端的辅助代码（放数据、记下跑过哪些格子）。"
                  + (f"跑到「上传数据」那一格会弹出选文件的框，选和笔记本一起下载的 `{m['data_archive']['name']}`。"
                     if m["data_archive"] else ""),
                  f"3. 最后一格把格子新写的文件打成 `{m['job_id']}-result.zip` 并下载。{m['import_hint']}", "",
@@ -631,9 +631,9 @@ class Colab:
                  + ("，数据 " + "、".join(f"`{e['name']}`" for e in entries) if entries else "，没有数据文件") + "。",
                  "",
                  f"指纹：代码 `{_short(m['code_sha'])}`、数据 `{_short(m['data_sha'])}`。导回时会核对：在这里改了格子、"
-                 "或者多跑了别的代码，结果就导不回看盘助手（要改，在看盘助手里改好再导出）。"]
+                 "或者多跑了别的代码，结果就导不回 QPan金融终端（要改，在 QPan金融终端里改好再导出）。"]
         if plan["uses_q"]:
-            lines += ["", "注意：这个笔记本用到了 `q`（看盘助手的研究接口），它读的是你电脑上的数据仓，这里没有，用到它的格子会报错。"]
+            lines += ["", "注意：这个笔记本用到了 `q`（QPan金融终端的研究接口），它读的是你电脑上的数据仓，这里没有，用到它的格子会报错。"]
         lines += ["", f"> {NOT_ON_REAL_COLAB}"]
         return "\n".join(lines)
 
@@ -735,12 +735,12 @@ class Colab:
             except (ValueError, UnicodeDecodeError):
                 raise RuntimeProblem("kanpan_result.json 坏了") from None
             if not isinstance(info, dict) or info.get("format") != helper.FORMAT:
-                raise RuntimeProblem("kanpan_result.json 的格式不认识（是别的版本的看盘助手导出的？）")
+                raise RuntimeProblem("kanpan_result.json 的格式不认识（是别的版本的 QPan金融终端导出的？）")
             job_id = str(info.get("job_id") or "")
             try:
                 record = self._record(job_id)
             except NotFound:
-                raise RuntimeProblem(f"这不是在这台电脑上的看盘助手里导出的任务（任务号「{job_id[:60]}」没有记录），不收。") from None
+                raise RuntimeProblem(f"这不是在这台电脑上的 QPan金融终端里导出的任务（任务号「{job_id[:60]}」没有记录），不收。") from None
             m = record["manifest"]
             problems = []
             if info.get("code_sha") != m["code_sha"]:
@@ -755,7 +755,7 @@ class Colab:
                 problems.append("任务的种类对不上")
             if problems:
                 raise RuntimeProblem("指纹对不上：" + "；".join(problems)
-                                     + "。要改代码或参数，在看盘助手里改好再导出一次，到 Colab 上重新跑。")
+                                     + "。要改代码或参数，在 QPan金融终端里改好再导出一次，到 Colab 上重新跑。")
             listed = info.get("files")
             if not isinstance(listed, dict):
                 raise RuntimeProblem("kanpan_result.json 里没有文件清单")
@@ -872,9 +872,9 @@ def _head(source: str) -> str:
 def _made_by() -> str:
     try:
         import stockagent
-        return f"看盘助手 {stockagent.__version__}"
+        return f"QPan金融终端 {stockagent.__version__}"
     except Exception:  # noqa: BLE001
-        return "看盘助手"
+        return "QPan金融终端"
 
 
 def _notebook(title: str, cells: list[dict], job_id: str) -> dict:

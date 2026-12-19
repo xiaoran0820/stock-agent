@@ -47,7 +47,7 @@ def test_embedded_server_serves_the_app_on_loopback_without_a_password(offline):
         status = json.loads(get(url + "api/status")[1])
         # 只监听本机、不设口令：外面 .env 里的监听地址和口令都不用（否则窗口里要先登录）
         assert status["authenticated"] is True and status["auth_required"] is False
-        assert "看盘助手" in get(url)[1]
+        assert embedded.APP_NAME in get(url)[1]
         assert (offline / "data" / "stockagent.db").exists()           # 数据放在指定的目录
     finally:
         server.stop()
@@ -66,7 +66,33 @@ def test_pick_port_prefers_the_fixed_port_and_falls_back_when_busy():
 
 def test_user_data_dir_is_outside_the_install_location():
     path = embedded.user_data_dir()
-    assert path.name == "看盘助手" and Path.home() in path.parents
+    assert path.name in (embedded.DATA_DIR_NAME, *embedded.OLD_DATA_DIR_NAMES) and Path.home() in path.parents
+
+
+def test_user_data_dir_keeps_the_folder_from_before_the_rename(tmp_path):
+    """2026-12-19 改名：已经有「看盘助手」目录的（装过旧版）接着用它，没有的（新装的）才用新名字；不搬、不改名。"""
+    assert embedded.DATA_DIR_NAME == "QPan金融终端" and embedded.OLD_DATA_DIR_NAMES == ("看盘助手",)
+    assert embedded.user_data_dir(tmp_path) == tmp_path / "QPan金融终端"            # 新装的
+    (tmp_path / "看盘助手").write_text("不是目录", encoding="utf-8")
+    assert embedded.user_data_dir(tmp_path) == tmp_path / "QPan金融终端"            # 同名的文件不算
+    (tmp_path / "看盘助手").unlink()
+    (tmp_path / "看盘助手").mkdir()
+    assert embedded.user_data_dir(tmp_path) == tmp_path / "看盘助手"                # 装过旧版的
+    (tmp_path / "QPan金融终端").mkdir()
+    assert embedded.user_data_dir(tmp_path) == tmp_path / "看盘助手"                # 两个都在时还是旧的（数据在那里）
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["QPan金融终端", "看盘助手"]   # 只看，不搬不删
+
+
+def test_the_installed_app_reuses_the_old_data_folder(monkeypatch, tmp_path):
+    """安装包（FROZEN）走的就是上面那条：旧目录里的数据库、窗口的本地存储（webview）原样接着用。"""
+    monkeypatch.delenv("STOCKAGENT_DATA_DIR", raising=False)
+    monkeypatch.setattr(desktop, "FROZEN", True)
+    monkeypatch.setattr(embedded, "data_base", lambda: tmp_path)
+    assert desktop.data_dir() == tmp_path / "QPan金融终端"
+    old = tmp_path / "看盘助手"
+    (old / "webview").mkdir(parents=True)
+    (old / "stockagent.db").write_bytes(b"")
+    assert desktop.data_dir() == old
 
 
 def test_self_check_reports_a_working_server(offline):

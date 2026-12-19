@@ -13,21 +13,35 @@ import threading
 import time
 from pathlib import Path
 
-APP_NAME = "看盘助手"
+APP_NAME = "QPan金融终端"            # 给人看的名字：窗口标题、出错时的提示、自检认页面
+# 数据目录的名字和上面分开：以后再改给人看的名字，数据目录也不能跟着变（变了就找不到以前的数据）。
+DATA_DIR_NAME = "QPan金融终端"       # 新装的用这个
+# 改名（2026-12-19）以前的数据目录名。已经有这个目录的接着用它：不搬、不改名，自选股、对话、回测记录、AI 设置和
+# 窗口的本地存储（数据目录下的 webview）都在里面，换了目录就全没了。
+OLD_DATA_DIR_NAMES = ("看盘助手",)
 # 固定端口：页面把主题、涨跌配色存在浏览器的本地存储里，存储按"地址 + 端口"区分，端口一变设置就没了。
 # 被占用时退回到系统随便给的端口，只是这一次的显示设置是默认的。
 PREFERRED_PORT = 37415
 
 
-def user_data_dir() -> Path:
-    """当前用户放应用数据的目录。安装目录（.app 包、Program Files）是只读的，自选股、对话、密钥不能放那里。"""
+def data_base() -> Path:
+    """各系统给当前用户放应用数据的地方（里面每个应用一个目录）。"""
     if os.name == "nt":
-        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / APP_NAME
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
+def user_data_dir(base: Path | None = None) -> Path:
+    """当前用户放应用数据的目录。安装目录（.app 包、Program Files）是只读的，自选股、对话、密钥不能放那里。
+
+    以前装过的（有改名以前的目录）用原来的目录，没有的才用新名字。"""
+    base = data_base() if base is None else Path(base)
+    for old in OLD_DATA_DIR_NAMES:
+        if (base / old).is_dir():
+            return base / old
+    return base / DATA_DIR_NAME
 
 
 def pick_port(preferred: int = PREFERRED_PORT) -> int:

@@ -45,7 +45,7 @@ ENTRY = {"quant_model": "stockagent.server.research.colab_entry:run_model",
          "rl_tune": "stockagent.server.research.colab_rl:run_tune"}
 SOURCES = {"quant_model": ["stockagent.server.research.colab_entry"], "quant_dl": ["stockagent.server.research.deep"],
            "rl_tune": ["stockagent.server.research.colab_rl"]}
-IMPORT_HINT = "回到看盘助手的「研究」页，在「Colab」里点「导回结果」选这个压缩包（运行环境页的「导回」也行）。"
+IMPORT_HINT = "回到 QPan金融终端的「研究」页，在「Colab」里点「导回结果」选这个压缩包（运行环境页的「导回」也行）。"
 HOW = ["下载笔记本（.ipynb；数据大的另有一个数据压缩包，一起下载）。",
        "打开 colab.research.google.com，File 菜单里选 Upload notebook，选这个笔记本。",
        "从上到下一格一格跑；跑到「上传数据」那一格时选一起下载的数据压缩包。中途断了，从上到下重跑会接着用存下的进度。",
@@ -157,7 +157,7 @@ class ColabJobs:
                  *([f"网络：{deep.net_text(signal['net'])}"] if deep.is_deep(signal) else []),
                  "在 Colab 上做的：用整段数据滚动训练一遍，再把数据截在 "
                  + "、".join(f"{p:.0%}" for p in CHECK_POINTS) + " 处各重训一遍（导回以后查偷看未来）",
-                 "评估、回测是导回以后在本机用 Colab 算的打分算的。不带任何密钥：只有上面的行情、看盘助手的源码和这次的参数。"]
+                 "评估、回测是导回以后在本机用 Colab 算的打分算的。不带任何密钥：只有上面的行情、QPan金融终端的源码和这次的参数。"]
         return lines + list(notes)
 
     # ---------------------------------------------------------------- 导出：强化学习调参 ----
@@ -223,7 +223,7 @@ class ColabJobs:
             f"（{len(rd.test_seeds)} 个种子取平均）",
             colab_rl.long_run_note(),
             colab_rl.rerun_note(rd),
-            "不带任何密钥：只有上面的行情、看盘助手的源码和这次的参数。",
+            "不带任何密钥：只有上面的行情、QPan金融终端的源码和这次的参数。",
         ]
 
     @staticmethod
@@ -359,7 +359,7 @@ class ColabJobs:
             panel = panel.until(last)
         if len(panel.dates) == 0 or data_digest(panel) != meta.get("digest"):
             raise _problem("本机这个股票池的数据和导出时不一样了（重新下载过、更新改了以前的价格，或者改了留出期），"
-                           "Colab 上算的打分对不上现在的数据，没有导回。在看盘助手里重新导出一次，到 Colab 上再跑。")
+                           "Colab 上算的打分对不上现在的数据，没有导回。在 QPan金融终端里重新导出一次，到 Colab 上再跑。")
         return panel, notes
 
     def _read_scores(self, imp, panel, signal: dict):

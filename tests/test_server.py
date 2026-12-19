@@ -113,12 +113,13 @@ def sse_events(response):
 def test_frontend_is_served_with_security_headers(env):
     client = env()
     page = client.get("/")
-    assert page.status_code == 200 and "看盘助手" in page.text
+    assert page.status_code == 200 and "<title>QPan金融终端</title>" in page.text
     assert "script-src 'self'" in page.headers["content-security-policy"]
     assert page.headers["x-content-type-options"] == "nosniff"
     assert page.headers["x-frame-options"] == "DENY"
     assert client.get("/js/main.js").status_code == 200
-    assert client.get("/manifest.webmanifest").json()["short_name"] == "看盘助手"
+    manifest = client.get("/manifest.webmanifest").json()
+    assert (manifest["name"], manifest["short_name"]) == ("QPan金融终端", "QPan")   # 主屏幕上地方小，用简称
     missing = client.get("/api/does-not-exist")
     assert missing.status_code == 404 and missing.json() == {"error": "接口不存在"}
 

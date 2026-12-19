@@ -71,14 +71,14 @@ AI 助手的测试（`AIBrainTests`、`AIModelListTests`、`AIServerTests`）会
 .venv/bin/python ios/compare_live.py --python http://127.0.0.1:8101 --swift http://127.0.0.1:8100
 ```
 
-量启动耗时：加上环境变量启动，系统日志里「看盘助手启动」开头的几行是从进程启动算起的时间线。
+量启动耗时：加上环境变量启动，系统日志里「QPan金融终端启动」开头的几行是从进程启动算起的时间线。
 
 ```bash
 SIMCTL_CHILD_KANPAN_LAUNCH_TIMING=1 xcrun simctl launch "iPhone 16" com.kanpanassistant.kanpan
 ```
 
 ```bash
-xcrun simctl spawn "iPhone 16" log show --last 1m --style compact --predicate 'eventMessage CONTAINS "看盘助手启动"'
+xcrun simctl spawn "iPhone 16" log show --last 1m --style compact --predicate 'eventMessage CONTAINS "QPan金融终端启动"'
 ```
 
 ## 装到自己的 iPhone 上

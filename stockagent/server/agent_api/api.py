@@ -24,13 +24,13 @@ FILE_NAME = "agent_api.db"
 def mcp_info(request: Request, settings) -> dict:
     url = str(request.base_url).rstrip("/") + "/mcp"
     needs_token = bool(getattr(settings, "app_password", ""))
-    command = f"claude mcp add --transport http kanpan {url}"
+    command = f"claude mcp add --transport http qpan {url}"
     if needs_token:
         command += ' --header "Authorization: Bearer <你的访问口令>"'
     return {"url": url, "command": command, "auth": "bearer" if needs_token else "local",
             "protocol_versions": list(mcp.PROTOCOL_VERSIONS),
             "notes": ["只读的工具外部 AI 直接能调（回测、选股这类不会顺手存结果）；会改数据、删数据、跑代码、往外发送的，"
-                      "要你在看盘助手里批准，没批准不会执行。",
+                      "要你在 QPan金融终端里批准，没批准不会执行。",
                       "你自己从文件装的模块的工具，标签是它自己报的、核对不了，不管报的什么都要你批准。",
                       "没设访问口令时只有这台电脑上的程序能连；设了口令要在请求头里带上它（不要放进网址）。",
                       f"每个回答最多 {catalog.MAX_CHARS} 字符，超了会报错让对方缩小范围，不会悄悄截断。"]}

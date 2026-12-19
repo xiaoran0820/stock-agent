@@ -17,7 +17,7 @@
 - 某一天的值只能用那天及以前的数据。公式语言在写法上就保证了这一点，代码保证不了，所以用代码的因子评估、回测、扫描都查
   "偷看未来"（`library.lookahead`：截在 55%、75%、92% 处重算，截断点以前的值要一样），结果里写明过没过；没过的不能存进成果库。
 - 每算一次都换一个新的工作进程（上一次的变量、缓存带不过来）；任务叫停时先中断，2 秒没停就杀掉进程。
-- 出错时指到你代码的第几行：代码原样放在最前面，看盘助手加的三行接在后面，工作进程给的行号就是你代码里的。
+- 出错时指到你代码的第几行：代码原样放在最前面，QPan金融终端加的三行接在后面，工作进程给的行号就是你代码里的。
 - 没有沙箱：代码以你的用户身份和权限运行（运行环境的说明）。运行环境的开关没开时跑不了，说明里写清去哪儿打开。
 """
 
@@ -183,7 +183,7 @@ def finish(out, entry: str, b) -> dict:
 
 
 def tail(entry: str) -> str:
-    return ("\n\n# ---- 下面三行是看盘助手加的，不是你写的 ----\n"
+    return ("\n\n# ---- 下面三行是 QPan金融终端加的，不是你写的 ----\n"
             "import stockagent.server.research.pycode as __kanpan\n"
             f"{BARS} = __kanpan.bars({DATA})\n"
             f"{RESULT} = __kanpan.finish({entry}({BARS}, {PARAMS}), {entry!r}, {BARS})\n")
@@ -263,7 +263,7 @@ def explain(res, code: str, timeout: float) -> ResearchError:
     if isinstance(line, int) and 1 <= line <= len(lines):
         detail.update(line=line, source=lines[line - 1].strip()[:200])
         return CodeError(f"Python 代码第 {line} 行出错：{ename}: {evalue[:500]}", detail)
-    if ename in ("TypeError", "ValueError") and evalue:           # 看盘助手加的那几行查返回值时报的：说明就是 evalue
+    if ename in ("TypeError", "ValueError") and evalue:           # QPan金融终端加的那几行查返回值时报的：说明就是 evalue
         return CodeError(f"Python 代码的结果不对：{evalue[:500]}", detail)
     return CodeError(f"跑 Python 代码时出错：{ename}: {evalue[:500]}", detail)
 

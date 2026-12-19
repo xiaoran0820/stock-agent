@@ -173,7 +173,7 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
             webView.load(URLRequest(url: url))
             if Launch.detailed { watchForContent(deadline: Date().addingTimeInterval(5)) }
         case let .failed(message):
-            webView.loadHTMLString(PageController.messagePage("看盘助手没能启动：<br>" + PageController.escape(message)),
+            webView.loadHTMLString(PageController.messagePage("QPan金融终端没能启动：<br>" + PageController.escape(message)),
                                    baseURL: nil)
         }
     }
@@ -267,11 +267,11 @@ final class PageController: UIViewController, WKNavigationDelegate, WKUIDelegate
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let origin = object["origin"] as? Double, let rows = object["rows"] as? [[Any]] else { return }
             let base = origin - Launch.startEpochMs
-            NSLog("看盘助手启动 页面导航开始于 +%d ms", Int(base))
+            NSLog("QPan金融终端启动 页面导航开始于 +%d ms", Int(base))
             for row in rows {
                 guard let name = row.first as? String, row.count >= 3,
                       let begin = row[1] as? Double, let end = row[2] as? Double else { continue }
-                var line = String(format: "看盘助手启动 文件 %@：+%d → +%d ms", name, Int(base + begin), Int(base + end))
+                var line = String(format: "QPan金融终端启动 文件 %@：+%d → +%d ms", name, Int(base + begin), Int(base + end))
                 if row.count > 3, let dcl = row[3] as? Double { line += String(format: "（DOMContentLoaded +%d ms）", Int(base + dcl)) }
                 NSLog("%@", line)
             }

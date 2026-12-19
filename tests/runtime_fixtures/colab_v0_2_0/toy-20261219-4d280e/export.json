@@ -1,0 +1,74 @@
+{
+ "job_id": "toy-20261219-4d280e",
+ "kind": "toy",
+ "title": "小训练",
+ "created": "2026-12-19T17:00:34+09:00",
+ "manifest": {
+  "format": 1,
+  "job_id": "toy-20261219-4d280e",
+  "kind": "job",
+  "title": "小训练",
+  "created": "2026-12-19T17:00:34+09:00",
+  "made_by": "看盘助手 0.2.0",
+  "entry": "toyjob.train:main",
+  "code": [
+   {
+    "path": "toyjob/__init__.py",
+    "sha256": "fadb5e99ddbdf7a7059d430b542499e8742fe2efda8676fa8f129bc4b821ccdd",
+    "size": 103
+   },
+   {
+    "path": "toyjob/mathx.py",
+    "sha256": "e40aa4ab3ed711e8ee66850a0a6f1fdef0011ab54253499a5a4776b7684d5f3d",
+    "size": 269
+   },
+   {
+    "path": "toyjob/train.py",
+    "sha256": "e561c1f8387b3c29b0899641f3145581fe345739e03e1250e45780624f9d5ce3",
+    "size": 1417
+   }
+  ],
+  "code_sha": "4f2d478b4ad435df7f0de77dfd0abffbeb677e0064abfc762652de85767c380c",
+  "params_sha": "97a19690cb4b425abd12ca8b02559909942d2d1c4c6502d11676258933a9b460",
+  "data": [
+   {
+    "name": "big/weights.json",
+    "sha256": "f3485c9855e5bc77e55dcca0ae08577281c543bacc42adc625059c97989a02ba",
+    "size": 2000,
+    "mode": "upload"
+   },
+   {
+    "name": "prices.csv",
+    "sha256": "60adffadbdc72b96c8b5f8bd911bcd7ae704cad4a63bff8c08d79fe29fdda407",
+    "size": 487,
+    "mode": "embed"
+   }
+  ],
+  "data_sha": "ecf877249d6b1e4438fd3ed3a4b3b7b085f18d6d44a97a95a9dfacf8446fccfd",
+  "data_archive": {
+   "name": "toy-20261219-4d280e-data.zip",
+   "sha256": "1c5bc26f5ec3f2a8d817a2e73470408ea998b588c60aaad29aa3dcd1d89a30e2",
+   "size": 177
+  },
+  "import_hint": "在看盘助手的「运行环境 → 笔记本」里点「导回 Colab 的结果」，选这个压缩包。"
+ },
+ "describe": [
+  "28 天的收盘价"
+ ],
+ "warnings": [],
+ "meta": {
+  "who": "test"
+ },
+ "files": [
+  {
+   "name": "toy-20261219-4d280e.ipynb",
+   "size": 34585,
+   "what": "笔记本"
+  },
+  {
+   "name": "toy-20261219-4d280e-data.zip",
+   "size": 177,
+   "what": "数据压缩包"
+  }
+ ]
+}

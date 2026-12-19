@@ -4,7 +4,7 @@
 `GET /api/research/jobs/{id}` 看进度、取结果，`POST /api/research/jobs/{id}/cancel` 叫停。
 
 规格里有 Python 代码（pycode.py）的请求，和运行环境自己的接口一个门槛：运行环境打开了、请求来自本机
-（或者允许了别的设备）、来源是看盘助手自己的页面、带着 X-Runtime-Token（见 docs/tx-runtime-notes.md）。
+（或者允许了别的设备）、来源是 QPan金融终端自己的页面、带着 X-Runtime-Token（见 docs/tx-runtime-notes.md）。
 """
 
 from __future__ import annotations

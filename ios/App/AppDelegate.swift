@@ -1,6 +1,6 @@
 import UIKit
 
-/// 看盘助手 iPhone 版的入口。整个后端（Swift 写的，在 KanpanCore 包里）跑在 App 自己的本地服务上，
+/// QPan金融终端 iPhone 版的入口。整个后端（Swift 写的，在 KanpanCore 包里）跑在 App 自己的本地服务上，
 /// 界面是一个铺满全屏的网页视图，打开 http://127.0.0.1:37415/ ——和电脑版是同一套网页。
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {

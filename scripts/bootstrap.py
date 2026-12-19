@@ -1,4 +1,4 @@
-"""准备好虚拟环境，再启动看盘助手或运行测试。Windows 上从源码运行就用它（命令里的 python 换成 py -3）。
+"""准备好虚拟环境，再启动 QPan金融终端或运行测试。Windows 上从源码运行就用它（命令里的 python 换成 py -3）。
 
     python scripts/bootstrap.py --open     启动服务，就绪后打开浏览器（参数原样交给 python -m stockagent）
     python scripts/bootstrap.py test       运行测试（其余参数交给 pytest）
@@ -53,7 +53,7 @@ def requirements_digest(root):
 
 def check_python(version=sys.version_info):
     if tuple(version[:2]) < MIN_PYTHON:
-        raise Failure("看盘助手需要 Python {}.{} 或更新的版本，当前用的是 {}（{}）。\n"
+        raise Failure("QPan金融终端需要 Python {}.{} 或更新的版本，当前用的是 {}（{}）。\n"
                       "请到 {} 下载安装新版本（推荐 3.13），装好后重新运行。".format(
                           MIN_PYTHON[0], MIN_PYTHON[1], ".".join(str(n) for n in version[:3]), sys.executable,
                           DOWNLOAD_URL))
@@ -84,7 +84,7 @@ def ensure_venv(root):
         say("首次运行：创建虚拟环境（.venv）…")
         command = [sys.executable, "-m", "venv", str(venv)]
     if subprocess.call(command) != 0 or not venv_works(python):
-        raise Failure("创建虚拟环境失败，上面是报错。如果看盘助手正在另一个窗口里运行，先关掉它；"
+        raise Failure("创建虚拟环境失败，上面是报错。如果 QPan金融终端正在另一个窗口里运行，先关掉它；"
                       "还不行就删掉项目里的 .venv 文件夹再试。")
     return python
 

@@ -6,7 +6,11 @@ public enum KanpanInfo {
     /// 固定端口：页面把主题、涨跌配色存在网页视图的本地存储里，存储按「地址 + 端口」区分，端口一变设置就没了。
     /// 和 Python 版（embedded.py）用同一个端口，换成 Swift 版后这些设置还在。
     public static let preferredPort: UInt16 = 37415
-    public static let appName = "看盘助手"
+    /// 给人看的名字（2026-12-19 起；以前叫「看盘助手」）
+    public static let appName = "QPan金融终端"
+    /// App 沙盒里放数据的目录名：还是改名以前的「看盘助手」，不跟着 appName 改——改了覆盖安装后自选股、对话、
+    /// 回测记录、AI 设置就找不到了（和 Python 版的 Library/Application Support/看盘助手 是同一个目录）
+    public static let dataFolderName = "看盘助手"
 }
 
 public struct KanpanConfig {

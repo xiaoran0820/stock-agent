@@ -29,7 +29,7 @@ final class RunningService {
     var port: UInt16 { UInt16(url.port!) }
 
     init(preferredPort: UInt16 = 0) throws {
-        web.write("index.html", "<!doctype html><title>看盘助手</title>")
+        web.write("index.html", "<!doctype html><title>QPan金融终端</title>")
         web.write("js/main.js", "console.log('hi')")
         web.write("css/app.css", "body{}")
         web.write("third_party/lib.js", "var lib")

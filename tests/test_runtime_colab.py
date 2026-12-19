@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -151,7 +152,7 @@ def test_a_rerun_after_a_break_picks_up_the_saved_progress(tmp_path):
     col = make_colab(tmp_path)
     job_id = col.export_job(toy_job())["job_id"]
     nb_path, data_zip = exported(col, job_id)
-    root = tmp_path / "run" / "root" / f"kanpan-{job_id}"
+    root = tmp_path / "run" / "root" / f"qpan-{job_id}"
     root.mkdir(parents=True)
     (root / "crash_once").write_text("x")                       # toyjob 第一次跑到第 2 段时停下
     first = run_harness(tmp_path, nb_path, uploads=[data_zip])
@@ -172,11 +173,11 @@ def test_code_or_params_changed_in_colab_are_caught_twice(tmp_path):
     edited = edit_cell(nb_path, tmp_path / "edited.ipynb", "kanpan-src-3", "round(sum(segments), 6)", "round(sum(segments), 2)")
     out = run_harness(tmp_path, edited, uploads=[data_zip])
     assert not out["ok"] and out["cell"] == "kanpan-run"
-    assert "源码（toyjob/train.py）和导出时不一样" in out["error"] and "导不回看盘助手" in out["error"]
+    assert "源码（toyjob/train.py）和导出时不一样" in out["error"] and "导不回 QPan金融终端" in out["error"]
     # 说了"只是试试"也能跑，但结果导不回来
     out = run_harness(tmp_path, edited, name="anyway", uploads=[data_zip], allow_changes=True)
     assert out["ok"], out["stderr"]
-    assert "这个结果导不回看盘助手" in out["stdout"]
+    assert "这个结果导不回 QPan金融终端" in out["stdout"]
     with pytest.raises(RuntimeProblem, match="代码和导出时不一样"):
         col.import_result(Path(out["downloads"][0]).read_bytes())
     params = edit_cell(nb_path, tmp_path / "params.ipynb", "kanpan-params", '"alpha": 0.3', '"alpha": 0.5')
@@ -234,7 +235,7 @@ def test_import_refuses_anything_that_does_not_check_out(tmp_path):
     col, job_id, good = _genuine(tmp_path)
     cases = [
         (b"not a zip", "这不是压缩包"),
-        (_rezip(good, record=lambda r: r.update(job_id="toy-20200101-abcdef")), "不是在这台电脑上的看盘助手里导出的"),
+        (_rezip(good, record=lambda r: r.update(job_id="toy-20200101-abcdef")), "不是在这台电脑上的 QPan金融终端里导出的"),
         (_rezip(good, record=lambda r: r.update(data_sha="0" * 64)), "数据和导出时不一样"),
         (_rezip(good, record=lambda r: r.update(params_sha="0" * 64)), "参数和导出时不一样"),
         (_rezip(good, record=lambda r: r.update(format=99)), "格式不认识"),
@@ -371,15 +372,15 @@ def test_a_stored_secret_typed_into_the_export_is_refused(tmp_path, monkeypatch)
     col = make_colab(tmp_path)
     _store_fake_secrets(tmp_path / "data", monkeypatch)
     nb = normalize({"cells": [{"cell_type": "code", "source": f"client = make_client('{FAKE['ai']}')"}]})
-    with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥") as err:
+    with pytest.raises(RuntimeProblem, match="存在 QPan金融终端里的密钥") as err:
         col.export_notebook("abcdef123456", nb, "带了密钥", [])
     assert FAKE["ai"] not in str(err.value)                        # 说明里不复述密钥
     for typed in (FAKE_DB["telegram"], DISCORD_TOKEN, FAKE_DB["feishu_sign"]):      # 助手存的通知渠道密钥也认得出
         cell = normalize({"cells": [{"cell_type": "code", "source": f"send('{typed}', 'hi')"}]})
-        with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥") as err:
+        with pytest.raises(RuntimeProblem, match="存在 QPan金融终端里的密钥") as err:
             col.export_notebook("abcdef123456", cell, "带了通知渠道的密钥", [])
         assert typed not in str(err.value)
-    with pytest.raises(RuntimeProblem, match="存在看盘助手里的密钥"):
+    with pytest.raises(RuntimeProblem, match="存在 QPan金融终端里的密钥"):
         col.export_job(toy_job(params={"segments": 4, "alpha": 0.3, "token": FAKE["datasource"]}))
     (col.files_dir / "conf.txt").write_text(f"hook={FAKE['webhook']}\n", encoding="utf-8")
     ok = normalize({"cells": [{"cell_type": "code", "source": "print(1)"}]})
@@ -464,7 +465,7 @@ def test_q_is_missing_on_colab_and_says_why(tmp_path):
     exp = col.export_notebook("abcdef123456", nb, "用 q", [])
     assert any("用到了 q" in w for w in exp["warnings"])
     out = run_harness(tmp_path, exported(col, exp["job_id"])[0], ipython=True)
-    assert not out["ok"] and "q 是看盘助手里的研究接口" in out["error"]
+    assert not out["ok"] and "q 是 QPan金融终端里的研究接口" in out["error"]
 
 
 # ------------------------------------------------------------- 收源码 ----
@@ -559,7 +560,7 @@ def test_notify_channels_saved_by_the_assistant_block_an_export(client):
         cells = [{"cell_type": "code", "source": f"send('{typed}', '收盘了')"}]
         nb_id = client.post("/api/runtime/notebooks", json={"name": "发通知", "notebook": {"cells": cells}}).json()["id"]
         resp = client.post(f"/api/runtime/notebooks/{nb_id}/colab", json={"files": []})
-        assert resp.status_code == 409 and "存在看盘助手里的密钥" in resp.json()["error"], resp.text
+        assert resp.status_code == 409 and "存在 QPan金融终端里的密钥" in resp.json()["error"], resp.text
         assert typed not in resp.text
     assert client.get("/api/runtime/colab").json()["exports"] == []
 
@@ -584,3 +585,57 @@ def test_runtime_publishes_its_colab_for_modules_registered_earlier(tmp_path, mo
     assert len(got) == 1 and got[0]["colab"] is app.state.runtime.colab
     app.state.runtime.kernels.close()
     app.state.runtime.close()
+
+
+# ------------------------------------------------- 改名以前导出的 ----
+# 2026-12-19 改名（看盘助手 → QPan金融终端）。在那以前导出、还在 Colab 上跑着或者跑完还没导回的笔记本，升级以后照样要导得回来。
+# 素材是用 0.2.0 的代码导出的（tests/runtime_fixtures/colab_v0_2_0，怎么造的见那里的 make.py），里面的辅助代码还是旧的。
+
+OLD_EXPORTS = FIX / "colab_v0_2_0"
+
+
+def old_export(col: Colab, prefix: str) -> str:
+    """把 0.2.0 导出的那份放进导出目录：像是改名以前导出的，升级以后才导回。"""
+    src = next(OLD_EXPORTS.glob(f"{prefix}-*"))
+    shutil.copytree(src, col.root / src.name)
+    nb = (src / f"{src.name}.ipynb").read_text(encoding="utf-8")
+    assert "KANPAN = Kanpan(MANIFEST)" in nb and "# [看盘助手]" in nb and "QPan" not in nb     # 真是旧代码导出的
+    return src.name
+
+
+def test_names_both_sides_of_a_colab_round_trip_rely_on_stay_put():
+    # 旧笔记本的最后一格照这两样打包，导回的一方照这两样认：改了哪一样，改名以前导出的就导不回来了
+    assert helper.RESULT_NAME == "kanpan_result.json" and helper.FORMAT == 1
+
+
+def test_a_training_job_exported_before_the_rename_still_comes_back(tmp_path, monkeypatch):
+    col = make_colab(tmp_path)
+    seen = []
+    col.on_import("toy", lambda imp: seen.append((imp.result, imp.files["curve.csv"].read_bytes()))
+                  or {"text": "记成了一次运行"})
+    job_id = old_export(col, "toy")
+    assert col.get(job_id)["title"] == "小训练"
+    nb_path, data_zip = exported(col, job_id)
+    out = run_harness(tmp_path, nb_path, uploads=[data_zip])
+    assert out["ok"], out["stderr"]
+    info = col.import_result(Path(out["downloads"][0]).read_bytes())
+    assert info["again"] is False and info["text"] == "记成了一次运行"
+    assert seen == [local_run(tmp_path, monkeypatch)]
+
+
+def test_a_notebook_exported_before_the_rename_still_comes_back_and_is_still_checked(tmp_path):
+    col = make_colab(tmp_path)
+    job_id = old_export(col, "notebook")
+    nb_path, data_zip = exported(col, job_id)
+    assert data_zip is None
+    out = run_harness(tmp_path, nb_path, ipython=True)
+    assert out["ok"], out["stderr"]
+    assert _avg() in out["stdout"]
+    info = col.import_result(Path(out["downloads"][0]).read_bytes())
+    assert f"colab/{job_id}" in info["text"]
+    assert (col.files_dir / "colab" / job_id / "out" / "avg.txt").read_text() == _avg()
+    # 在 Colab 上多跑了别的代码、又硬要打包（旧笔记本里叫 KANPAN.allow_changes）：照样拦下
+    out = run_harness(tmp_path, nb_path, name="anyway", ipython=True, extra="print('看一眼')", allow_changes=True)
+    assert out["ok"], out["stderr"]
+    with pytest.raises(RuntimeProblem, match="代码和导出时不一样"):
+        col.import_result(Path(out["downloads"][0]).read_bytes())

@@ -1,6 +1,6 @@
 {
-  "name": "看盘助手",
-  "short_name": "看盘助手",
+  "name": "QPan金融终端",
+  "short_name": "QPan",
   "description": "A股、港股、美股的行情、新闻、策略回测和 AI 研究助手",
   "lang": "zh-CN",
   "start_url": "/",

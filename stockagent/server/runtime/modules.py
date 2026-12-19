@@ -728,7 +728,7 @@ class Modules:
     def _namespace(self) -> None:
         pkg = sys.modules.get(PACKAGE_ROOT)
         if pkg is None or not hasattr(pkg, "__path__"):
-            pkg = types.ModuleType(PACKAGE_ROOT, "从文件装的模块（看盘助手的运行环境）")
+            pkg = types.ModuleType(PACKAGE_ROOT, "从文件装的模块（QPan金融终端的运行环境）")
             pkg.__package__ = PACKAGE_ROOT
             sys.modules[PACKAGE_ROOT] = pkg
         pkg.__path__ = [str(self.code_root)]        # 一个进程里只有一个服务；测试里先后起的几个应用各用各的

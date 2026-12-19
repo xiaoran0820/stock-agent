@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// 看盘助手 iPhone 版的核心逻辑：本地服务、行情、回测、强化学习、AI 助手、存储。
+// QPan金融终端 iPhone 版的核心逻辑：本地服务、行情、回测、强化学习、AI 助手、存储。
 // 只用系统自带的框架（Foundation、Network、SQLite3），在 Mac 上 `swift test` 就能跑全部测试。
 // App 外壳在 ../App，Xcode 工程 ../Kanpan.xcodeproj 把这个包当作本地依赖。
 

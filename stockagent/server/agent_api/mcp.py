@@ -45,12 +45,12 @@ MAX_FAILURES, LOCK_SECONDS = 10, 60.0
 SERVER_NAME = "kanpan"
 
 INSTRUCTIONS = (
-    "看盘助手（A 股、港股、美股的研究工具）的只读工具：行情、K 线、指标、新闻、选股、策略信号、回测、"
+    "QPan金融终端（A 股、港股、美股的研究工具）的只读工具：行情、K 线、指标、新闻、选股、策略信号、回测、"
     "价格行为分析和量化证据。数据来自公开的行情接口，可能有延迟或缺漏。"
     "这里的结果都是按写明的规则对历史数据的统计，不是投资建议，也不是推荐；策略是纪律，不是预测："
     "这个项目自己的研究里（35 种强化学习练法、38 个找规律的检验、三个自有买卖策略），没有一种办法稳定跑赢买入持有。"
     "每个回答最多 20000 字符，超了会报错，请缩小范围或分几次取。"
-    "只读的工具直接调用；会改数据、删数据、跑代码、往外发送的工具，要用户在看盘助手里批准，没批准不会执行。"
+    "只读的工具直接调用；会改数据、删数据、跑代码、往外发送的工具，要用户在 QPan金融终端里批准，没批准不会执行。"
     "没有任何下单、交易的工具。"
 )
 
@@ -114,7 +114,7 @@ def _why_approval(e: catalog.Entry) -> str:
 def tool_view(e: catalog.Entry) -> dict:
     description = e.description
     if not e.external_ok:
-        description += f"（{_why_approval(e)}：调用前要用户在看盘助手里批准，没批准不会执行）"
+        description += f"（{_why_approval(e)}：调用前要用户在 QPan金融终端里批准，没批准不会执行）"
     return {"name": e.name, "title": e.title, "description": description, "inputSchema": e.input_schema,
             "annotations": {"title": e.title, "readOnlyHint": e.external_ok,       # 装上的模块自称只读，这里不替它担保
                             "destructiveHint": "delete" in e.effects, "openWorldHint": True},
@@ -147,7 +147,7 @@ def ask_approval(entry: catalog.Entry, args: dict, client: str) -> tuple[bool, s
     就是批准卡片上的那份；执行时放进参数的 _shown_code，那一格在给人看过以后又被改了工具就不跑（tx-agent-notes 2.1）。"""
     fn = _approver
     if fn is None:
-        return False, "看盘助手这边还没有接上批准", None
+        return False, "QPan金融终端这边还没有接上批准", None
     try:
         got = fn({"tool": entry.name, "title": entry.title, "effects": list(entry.effects), "args": args,
                   "origin": "external", "client": client, "source": entry.source, "builtin": entry.builtin})
@@ -235,7 +235,7 @@ class McpEndpoint:
             return _rpc_result(mid, {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": SERVER_NAME, "title": "看盘助手", "version": __version__},
+                "serverInfo": {"name": SERVER_NAME, "title": "QPan金融终端", "version": __version__},
                 "instructions": INSTRUCTIONS,
             })
         if method == "ping":
@@ -269,7 +269,7 @@ class McpEndpoint:
         else:
             allowed, reason, shown = ask_approval(entry, args, client)
             if not allowed:
-                text = (f"没有执行：{entry.title} {_why_approval(entry)}，外部调用要用户在看盘助手里批准，"
+                text = (f"没有执行：{entry.title} {_why_approval(entry)}，外部调用要用户在 QPan金融终端里批准，"
                         f"这次没有批准（{reason}）。")
                 result = legacy.ToolResult({"error": text}, is_error=True)
                 calls.record(origin="external", tool=name, effects=entry.effects, args=args, result=result,

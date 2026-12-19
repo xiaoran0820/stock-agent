@@ -92,7 +92,7 @@ export const EDITION = {
     {
       id: "tools", title: "工具和外部 AI",
       items: [
-        { id: "mcp", needs: "tools", title: "让 Claude Code 这类外部 AI 调用看盘助手", go: "#/tools/mcp", action: "看怎么接",
+        { id: "mcp", needs: "tools", title: "让 Claude Code 这类外部 AI 调用 QPan金融终端", go: "#/tools/mcp", action: "看怎么接",
           text: "「工具和调用记录」页里有 MCP 地址和一行接入命令。只读的工具外部 AI 直接能调，会改东西的要你先批准。还没有真的接过一个 MCP 客户端，只用测试验过。" },
         { id: "calls", needs: "tools", title: "工具调用记录", go: "#/tools/calls", action: "看记录",
           text: "助手和外部 AI 每调用一次工具都记一条：谁调的、成没成、参数，留 30 天。工具目录里写着每个工具会做什么、外部 AI 能不能直接调。" },

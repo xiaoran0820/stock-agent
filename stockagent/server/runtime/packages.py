@@ -43,7 +43,7 @@ JOB_SECONDS = 30 * 60           # 一次最多跑多久（pip 自己连不上时
 KILL_GRACE = 3.0                # 停下时先 SIGTERM，等多久还没停就 SIGKILL
 PTH_NAME = "_kanpan_bundled.pth"
 CONSTRAINTS_NAME = "kanpan-constraints.txt"
-REQ_HEADER = "# 看盘助手「装包」里装的包（pip 的写法，一行一个）。软件自带的包不在这里。\n"
+REQ_HEADER = "# QPan金融终端「装包」里装的包（pip 的写法，一行一个）。软件自带的包不在这里。\n"
 OWN_TOOLS = {"pip"}             # venv 自己带的，不算用户装的，也不进版本表
 
 FROZEN = ("安装包版不能装第三方包：里面没有 pip，也没有能建环境的 Python。要装的话请从源码运行（README「快速开始」），"
@@ -550,7 +550,7 @@ class Packages:
         except UnicodeEncodeError:
             (site / PTH_NAME).write_text("".join(f"{f}\n" for f in folders), encoding="utf-8")
         constraints = self.env_dir / CONSTRAINTS_NAME
-        constraints.write_text("# 软件自带的包，版本不能换（看盘助手每次装包前重写）\n" +
+        constraints.write_text("# 软件自带的包，版本不能换（QPan金融终端每次装包前重写）\n" +
                                "".join(f"{d['name']}=={d['version']}\n" for k, d in sorted(own.items())
                                        if k not in OWN_TOOLS), encoding="utf-8")
         return constraints

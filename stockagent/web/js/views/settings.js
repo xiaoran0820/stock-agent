@@ -6,7 +6,7 @@ import { EDITION } from "../whatsnew.js";
 import { overrides, SCOPED } from "../workspace/settings.js";
 
 // 密钥存在哪：电脑版存在运行它的电脑的 data 文件夹，iPhone 版存在 App 自己的存储里
-const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（看盘助手自己的存储里）" : "密钥保存在运行看盘助手的电脑上（data 文件夹）";
+const KEY_HOME = inApp ? "密钥只保存在这台 iPhone 上（QPan金融终端自己的存储里）" : "密钥保存在运行 QPan金融终端的电脑上（data 文件夹）";
 
 const LIST_ROWS = 200;       // 模型列表一次最多画多少行，再多就请用户筛选
 
@@ -158,7 +158,7 @@ export class SettingsView {
           } }, "退出登录")))) : null,
       h("div", { class: "set-group" }, h("h2", {}, "关于"),
         h("div", { class: "panel about" },
-          h("p", {}, `看盘助手 ${status.version}。行情、K 线和新闻来自腾讯财经、东方财富、财联社等公开数据源，可能有延迟或差错，请以交易所和券商数据为准。`),
+          h("p", {}, `QPan金融终端 ${status.version}。行情、K 线和新闻来自腾讯财经、东方财富、财联社等公开数据源，可能有延迟或差错，请以交易所和券商数据为准。`),
           h("p", {}, "这是一个研究工具：回测基于历史数据和简化的成交假设，AI 的分析可能出错。它不提供投资建议，也没有任何下单能力，买卖决定请自己做。"),
           // 图表库要求的署名（NOTICE 原文 + 官网链接）。图上不放它的 logo，所以放在这里，见 charts.js 的 attributionLogo
           h("p", {}, "图表使用 TradingView Lightweight Charts™（Copyright (c) 2025 TradingView, Inc.，Apache License 2.0），",
@@ -194,7 +194,7 @@ export class SettingsView {
         m.builtin ? h("small", {}, "重启一次服务试试；还是这样的话，把原因告诉开发者。") : null),
       m.builtin
         ? h("button", { class: "btn btn-line btn-small", type: "button",
-          onClick: () => copyText(`看盘助手 ${this.app.status.version}：「${m.name}」（${m.id}）没能启动。${reason(m)}`, "已复制原因") }, "复制原因")
+          onClick: () => copyText(`QPan金融终端 ${this.app.status.version}：「${m.name}」（${m.id}）没能启动。${reason(m)}`, "已复制原因") }, "复制原因")
         : h("a", { class: "btn btn-line btn-small", href: "#/runtime/modules" }, "去处理"),
       i === 0 && items.length > 1
         ? h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-expanded": String(this.attnOpen),
@@ -530,7 +530,7 @@ export class SettingsView {
     fill(this.aiBox,
       this.statusRow(),
       ignored.length ? h("div", { class: "set-row" }, h("div", { class: "label" }, "未采用的环境变量",
-        h("small", {}, `${ignored.join("、")}。它们是这台电脑上别的工具的模型设置，看盘助手不会使用。`))) : null,
+        h("small", {}, `${ignored.join("、")}。它们是这台电脑上别的工具的模型设置，QPan金融终端不会使用。`))) : null,
       form);
   }
 }
