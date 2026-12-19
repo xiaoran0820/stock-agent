@@ -1,6 +1,6 @@
 # 向同方向的项目学什么、这一轮做什么（2026-12-19 起）
 
-用户 2026-12-19 的要求：先找和这个项目方向相同或差不多的竞品，学它们的做法来优化；然后把项目改名为「QFin金融终端」（QFin-Terminal）。这份文档是调研的记录和这一轮的分工，各会话照第 3 节做。
+用户 2026-12-19 的要求：先找和这个项目方向相同或差不多的竞品，学它们的做法来优化；然后把项目改名（用户一开始说的是 QPan，当天改定为「QPan金融终端」、QPan-Terminal，经过见第 5 节）。这份文档是调研的记录和这一轮的分工，各会话照第 3 节做。
 
 ## 1. 看了谁
 
@@ -55,7 +55,7 @@
 - 先读 `CLAUDE.md`（尤其是「终端版」一节）、`docs/terminal-plan.md` 8.5 / 8.10 / 8.11、`docs/terminal-ui-notes.md`「加一个模块页」。
 - 都在这个工作目录、这个分支（`claude/stock-software-optimization-94dc6d`）上干活，各管各的文件（下面写明），提交用 `git commit -q -m … -- <自己的路径>`。**不推送**，不动主目录和里面没提交的文件，不动用户的 `data/` 和 8000、37415 端口。
 - 共用的文件只有 leader 改：`README.md`、`CLAUDE.md`、`docs/REUSE_LOG.md`、`stockagent/server/registry.py`、`stockagent/web/js/registry.js`、`ui.js`、`glossary.js`、`whatsnew.js`、`app.css`、`index.html`。要往里加东西（名词解释、图标、从别的页进来的入口），写在自己的记录文件「要 leader 合进共用文件的」一节，写明加在哪、加什么。
-- 项目要改名叫「QFin金融终端」，改名由 leader 最后统一做。新写的给人看的文字里不要出现「看盘助手」，能不提产品名就不提；`stockagent` 这个包名、`STOCKAGENT_*` 环境变量、数据目录这些内部名字不改。
+- 项目要改名叫「QPan金融终端」，改名由 leader 最后统一做。新写的给人看的文字里不要出现「看盘助手」，能不提产品名就不提；`stockagent` 这个包名、`STOCKAGENT_*` 环境变量、数据目录这些内部名字不改。
 - 新功能做成注册表里的模块或加在上一轮的模块里，iPhone 版不搬。两个新模块 leader 已经在前后端的注册表里登记好（后端排在 `runtime` 前面，`tests/test_registry.py` 要求 `runtime` 最后），图标也加了，还放了占位文件：`stockagent/server/<模块>/api.py`、`stockagent/web/js/<模块>/view.js`、`stockagent/web/css/<模块>.css`，直接改写。`register` 返回的功能名分别是 `pulse`、`review`（前端那一行的 `need` 按这个写的，报了功能名入口才出现）。
 - 测试不联网（`tests/conftest.py` 的断网保护）：数据接口的返回先联网看清楚、录成样本，测试用样本做替身。联网看接口时一个接口只取几次，被限流就停，照 8.11 不换请求头、不换地址去绕。模型服务、通知服务不连真的，只对本机的替身验。
 - 每个口径都要写明、局限都要写明（做成脚注）；数字的算法要有手工核对过的测试样例。
@@ -114,13 +114,13 @@
 
 ## 5. 改名（会话 qfin-rename，记录写在 `docs/qfin-rename-notes.md`）
 
-名字：中文「QFin金融终端」，英文和文件名 `QFin-Terminal`，简称 QFin。以前叫「看盘助手」，英文文件名用过 `Kanpan`。
+名字：中文「QPan金融终端」，英文和文件名 `QPan-Terminal`，简称 QPan。以前叫「看盘助手」，英文文件名用过 `Kanpan`。
 
-2026-12-19 查到的两件事，汇报时要让用户知道，由用户定：`QFIN` 是纳斯达克上市公司 Qfin Holdings（奇富科技，2025-07 改的名）的股票代码，它在 GitHub 上的组织叫 `QFIN-tech`；GitHub 上已经有一个别人的同名仓库 `jamienatorX/QFin-Terminal`（2026-07 建的，没写说明）。
+名字是这样定下来的（2026-12-19）：用户一开始要的是 QFin（QFin-Terminal）。leader 查到两件事——`QFIN` 是纳斯达克上市公司 Qfin Holdings（奇富科技，2025-07 改的名）的股票代码，它在 GitHub 上的组织叫 `QFIN-tech`；GitHub 上已经有一个别人的同名仓库 `jamienatorX/QFin-Terminal`（2026-07 建的，没写说明）。告诉用户以后，用户说换一个。leader 查了几个备选（GitHub 上按名字搜，网上各搜了一次），用户选了 **QPan**：GitHub 上没有同名的项目（名字以 qpan 开头的只有量子计算的 QPanda），网上没搜到叫 QPan 的公司或产品。
 
 ### 5.1 改什么
 
-所有给人看的地方：窗口标题、页面标题和左上角的字标、`manifest.webmanifest`、设置页和报错里的名字、启动时的横幅和提示、MCP 的 `serverInfo.title` 和工具说明、导出到 Colab 的笔记本里的说明文字、Mac 的 .app 名和 dmg 名及卷标、Windows 安装程序的名字、快捷方式、程序文件名、版本信息里的产品名、iPhone 版的显示名、`README.md`、`CLAUDE.md`、`ios/README.md`、新功能页、代码注释里指产品的地方。发版的文件名以后是 `QFin-Terminal-<版本>-mac.dmg`、`QFin-Terminal-<版本>-windows-setup.exe`，`.github/workflows/build.yml` 里的路径跟着改。
+所有给人看的地方：窗口标题、页面标题和左上角的字标、`manifest.webmanifest`、设置页和报错里的名字、启动时的横幅和提示、MCP 的 `serverInfo.title` 和工具说明、导出到 Colab 的笔记本里的说明文字、Mac 的 .app 名和 dmg 名及卷标、Windows 安装程序的名字、快捷方式、程序文件名、版本信息里的产品名、iPhone 版的显示名、`README.md`、`CLAUDE.md`、`ios/README.md`、新功能页、代码注释里指产品的地方。发版的文件名以后是 `QPan-Terminal-<版本>-mac.dmg`、`QPan-Terminal-<版本>-windows-setup.exe`，`.github/workflows/build.yml` 里的路径跟着改。
 
 `stockagent/server/agent/notify.py` 里的两处先不动（qfin-extras 会话正在改这个文件），列进记录，leader 最后改。`README.md`、`CLAUDE.md` 这一轮改名期间归你改，只换名字和安装包的文件名，别的内容不动。
 
@@ -135,7 +135,7 @@
 
 ### 5.3 数据不能丢
 
-- **数据目录**：现在是「应用数据目录 / 看盘助手」（`stockagent/embedded.py` 的 `user_data_dir`，名字和窗口标题共用 `APP_NAME`）。改成：已经有 `看盘助手` 这个目录的接着用它，没有的（新装的）用 `QFin金融终端`；不搬动、不改名已有的目录。窗口的本地存储（`data_dir()/webview`）跟着数据目录走，不用另管。iPhone 版沙盒里的目录不变。加测试：旧目录在时用旧的，不在时用新的。
+- **数据目录**：现在是「应用数据目录 / 看盘助手」（`stockagent/embedded.py` 的 `user_data_dir`，名字和窗口标题共用 `APP_NAME`）。改成：已经有 `看盘助手` 这个目录的接着用它，没有的（新装的）用 `QPan金融终端`；不搬动、不改名已有的目录。窗口的本地存储（`data_dir()/webview`）跟着数据目录走，不用另管。iPhone 版沙盒里的目录不变。加测试：旧目录在时用旧的，不在时用新的。
 - **Windows**：`AppId` 不变，新安装程序覆盖旧的；旧的快捷方式和旧的程序文件（`Kanpan.exe`）要在安装时清掉，不留两个入口；卸载时不删数据目录这一条照旧（新旧两个名字都不删）。
 - **Mac**：.app 改了名，新旧两个会并排在「应用程序」里，README 里写明把旧的拖进废纸篓（数据不在 .app 里）。
 - **导出到 Colab 的笔记本**：改名前导出的笔记本在 Colab 上跑出来的结果，改名后要照样导得回来。结果文件名、记号这类两边要对上的东西，要么不改，要么新旧都认；加测试。
