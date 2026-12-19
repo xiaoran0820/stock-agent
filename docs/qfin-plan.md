@@ -111,3 +111,41 @@
 - **Docker 镜像**（多数项目有）：这台电脑没装 Docker，做了也验不了。
 - **更多市场**（日、韩、台、澳）：没做。
 - **游资席位名单**：不做，核对不了。
+
+## 5. 改名（会话 qfin-rename，记录写在 `docs/qfin-rename-notes.md`）
+
+名字：中文「QFin金融终端」，英文和文件名 `QFin-Terminal`，简称 QFin。以前叫「看盘助手」，英文文件名用过 `Kanpan`。
+
+2026-12-19 查到的两件事，汇报时要让用户知道，由用户定：`QFIN` 是纳斯达克上市公司 Qfin Holdings（奇富科技，2025-07 改的名）的股票代码，它在 GitHub 上的组织叫 `QFIN-tech`；GitHub 上已经有一个别人的同名仓库 `jamienatorX/QFin-Terminal`（2026-07 建的，没写说明）。
+
+### 5.1 改什么
+
+所有给人看的地方：窗口标题、页面标题和左上角的字标、`manifest.webmanifest`、设置页和报错里的名字、启动时的横幅和提示、MCP 的 `serverInfo.title` 和工具说明、导出到 Colab 的笔记本里的说明文字、Mac 的 .app 名和 dmg 名及卷标、Windows 安装程序的名字、快捷方式、程序文件名、版本信息里的产品名、iPhone 版的显示名、`README.md`、`CLAUDE.md`、`ios/README.md`、新功能页、代码注释里指产品的地方。发版的文件名以后是 `QFin-Terminal-<版本>-mac.dmg`、`QFin-Terminal-<版本>-windows-setup.exe`，`.github/workflows/build.yml` 里的路径跟着改。
+
+`stockagent/server/agent/notify.py` 里的两处先不动（qfin-extras 会话正在改这个文件），列进记录，leader 最后改。`README.md`、`CLAUDE.md` 这一轮改名期间归你改，只换名字和安装包的文件名，别的内容不动。
+
+### 5.2 不改什么（内部名字，改了会断数据或兼容）
+
+- Python 包名 `stockagent`、环境变量 `STOCKAGENT_*`、页面本地存储的 `sa-*`、端口 37415、`User-Agent` 里的 `stockagent/<版本>`；
+- Mac 和 iPhone 的 bundle id、Windows 安装程序的 `AppId`（靠它们覆盖安装、留住页面设置）；
+- Swift 那边的包名和工程名（`KanpanCore`、`Kanpan.xcodeproj`）、`kanpan.spec` 这个文件名、`window.kanpanShell`、`--kanpan-runtime-worker`、CI 的产物名 `kanpan-windows-setup`、`sw.js` 的缓存名、`.claude/launch.json`；
+- 已经不用的 `packaging/ios/`；
+- `docs/` 里以前各轮的记录和方案（历史不改写）、以前的 release；
+- GitHub 上的仓库地址（`xiaoran0820/stock-agent`）：仓库改不改名等用户说，现在不动。
+
+### 5.3 数据不能丢
+
+- **数据目录**：现在是「应用数据目录 / 看盘助手」（`stockagent/embedded.py` 的 `user_data_dir`，名字和窗口标题共用 `APP_NAME`）。改成：已经有 `看盘助手` 这个目录的接着用它，没有的（新装的）用 `QFin金融终端`；不搬动、不改名已有的目录。窗口的本地存储（`data_dir()/webview`）跟着数据目录走，不用另管。iPhone 版沙盒里的目录不变。加测试：旧目录在时用旧的，不在时用新的。
+- **Windows**：`AppId` 不变，新安装程序覆盖旧的；旧的快捷方式和旧的程序文件（`Kanpan.exe`）要在安装时清掉，不留两个入口；卸载时不删数据目录这一条照旧（新旧两个名字都不删）。
+- **Mac**：.app 改了名，新旧两个会并排在「应用程序」里，README 里写明把旧的拖进废纸篓（数据不在 .app 里）。
+- **导出到 Colab 的笔记本**：改名前导出的笔记本在 Colab 上跑出来的结果，改名后要照样导得回来。结果文件名、记号这类两边要对上的东西，要么不改，要么新旧都认；加测试。
+- **MCP**：客户端里已经配好的连接照样能用。
+
+### 5.4 怎么算完
+
+- `git grep 看盘助手` 剩下的每一处都说得出为什么留（历史文档、兼容旧数据、等 leader 改的两处）；记录里列出来；
+- Python 全量测试、`swift test --package-path ios/KanpanCore` 都过；改了共用数据或提示词的话照 CLAUDE.md 重新导出（`ios/shared_data.py export`、`ios/fixtures.py expect`、`python -m stockagent.brain.setup export`）；
+- Mac 安装包照 CLAUDE.md 的办法从干净副本打一次（`build_mac.sh --smoke`，在临时目录里，不动 `dist/` 里现有的文件），自检和开窗口都过；
+- 覆盖安装照 CLAUDE.md 里 0.2.0 那次的办法用源码验一遍：`git archive v0.2.0` 的代码在临时数据目录里造数据，新代码接着用，自选股、回测记录、对话、AI 设置都在；
+- Windows 的安装程序只能推到 GitHub 以后在 Actions 上打，这一轮不推送：`installer.iss`（CRLF、带 BOM，按字节改）和 `build.yml` 改完自己逐行核对，记录里写明没有真的打过；
+- 不改版本号（发不发版、发哪个版本号等用户说）。
