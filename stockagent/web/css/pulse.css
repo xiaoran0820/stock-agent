@@ -1,1 +1,200 @@
-/* 盘面：涨停梯队、龙虎榜、资金流向。只用 app.css 里的令牌和通用件（docs/qfin-plan.md 3.2）。 */
+/* 盘面（js/pulse/）：涨停梯队、龙虎榜、资金流向。只用 app.css 的令牌和通用件（数值的出处在 app.css 开头），类名都以 pl- 开头：
+   · 面板头 38 高（--panel-head-h）、内边距 14（--pad）、表格行 30（--row）、正文 13 / 表格 12 / 小字 11
+   · 布局按内容区宽度切换（@container stage），断点沿用项目里已有的：600（窄屏，表格收起次要的列）、1100（两张表并排、
+     龙虎榜名单 + 席位并排；和看板的三个涨跌榜并排用的是同一个数）
+   · 颜色：涨跌、流入流出只用涨跌色（--up / --down，红涨绿跌可以在设置里换），而且总带正负号；琥珀（--watch）= 盘中还会变、
+     几天合计这类要留意的；橙只给选中的那一行；链接用正文色加下划线
+   · 窄屏网格的列都写 minmax(0, 1fr)，子元素 min-width: 0（CLAUDE.md「手机和平板」） */
+
+/* ---------------------------------------------------------------- 外框 ---- */
+.view-pulse .pl-part, .view-pulse .pl-stack { display: grid; gap: var(--sp-4); align-content: start; min-width: 0; }
+.pl-part > *, .pl-stack > * { min-width: 0; }
+.pl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.pl-date { width: auto; min-width: 150px; }
+.pl-stamp { font: var(--fs-xs) var(--font-num); color: var(--text-2); white-space: nowrap; }
+.pl-grow { flex: 1 1 auto; }
+.pl-empty { padding: var(--sp-4) var(--pad); font-size: var(--fs); color: var(--text-2); line-height: var(--lead-note); }
+.pl-notices { display: grid; gap: var(--sp-1); }
+.pl-notices p { text-wrap: pretty; }
+.pl-sub { margin: var(--sp-3) 0 var(--sp-1h); padding: 0 var(--pad); font-size: var(--fs-sm); font-weight: 600; color: var(--text-2); }
+.pl-code { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+.view-pulse .footnotes { margin-top: 0; }
+
+/* 面板：标题 + 右边一句说明 + 工具（放不下时工具换到下一行） */
+.pl-panel { min-width: 0; overflow: hidden; }
+.pl-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h) var(--sp-3);
+  min-height: var(--panel-head-h); padding: var(--sp-1h) var(--pad); border-bottom: 1px solid var(--line);
+}
+.pl-panel-head h2 { flex: 0 1 auto; min-width: 0; font-size: var(--fs-sm); font-weight: 600; line-height: 20px; }
+.pl-aside { flex: 1 1 auto; min-width: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1h);
+  font-size: var(--fs-xs); color: var(--text-2); }
+.pl-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.pl-panel-body { min-width: 0; }
+.pl-panel-body > .notice-box, .pl-panel-body > .error-box { margin: var(--sp-3) var(--pad); }
+.pl-panel-body > .skeleton { padding: var(--sp-2) var(--pad); }
+
+/* 名称 + 代码：链到行情页的（a）和选中一行的（button）一个样子 */
+.pl-stock, .pl-pick { display: inline-grid; justify-items: start; padding: 3px 0; border: 0; background: none; text-align: left;
+  color: var(--text); text-decoration: none; min-width: 0; }
+.pl-stock b, .pl-pick b { font: 500 var(--fs-sm)/1.3 var(--font-ui); letter-spacing: var(--track); max-width: 12em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-stock span, .pl-pick span { font: var(--fs-2xs)/1.2 var(--font-num); color: var(--text-2); }
+@media (hover: hover) { .pl-stock:hover b, .pl-pick:hover b { text-decoration: underline; text-underline-offset: 2px; } }
+.pl-pick { cursor: pointer; }
+.view-pulse table.data td:first-child { padding-top: 1px; padding-bottom: 1px; }
+
+/* 关键数字：格子多（涨停梯队 7 个），宽的时候一行排下 */
+/* 涨停梯队有 7 个数：一行 4 格（app.css 的 .metrics）时最后一行只剩 3 个，空出来的那格没有分隔线，像缺了一块；
+   让最后一个占两格（一行 2 格时同理）。宽到能一行排下时（≥ 1100）各占一格 */
+.pl-metrics > .metric:last-child:nth-child(odd) { grid-column: span 2; }
+@container stage (min-width: 560px) {
+  .pl-metrics > .metric:last-child:nth-child(odd) { grid-column: auto; }
+  .pl-metrics > .metric:last-child:nth-child(4n+3) { grid-column: span 2; }
+}
+@container stage (min-width: 1100px) {
+  .pl-metrics { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .pl-metrics > .metric:last-child:nth-child(odd), .pl-metrics > .metric:last-child:nth-child(4n+3) { grid-column: auto; }
+}
+.pl-metrics { margin: 0; }
+.pl-metrics .metric .k .term { font-size: inherit; }
+.pl-metrics .metric .s .tag { margin-left: 0; }
+
+/* 表格：窄屏收起次要的列（宽度不够时整张表在自己的框里横向滚，不撑出屏幕） */
+.pl-table { min-width: 0; }
+@container stage (max-width: 599px) { .view-pulse .pl-wide { display: none; } }
+.view-pulse table.data td.wrap { min-width: 180px; }
+/* 窄屏上龙虎榜名单的上榜原因不折行：折成三行时它大半在屏幕外，却把每一行撑得很高；
+   不折行时一行一只、名称钉在左边，横着滚看原因（点名称看席位时原因也在上面） */
+@container stage (max-width: 599px) { .pl-bb-list table.data td.wrap { white-space: nowrap; min-width: 0; } }
+/* 文字列（行业、上榜原因、席位、板块名）靠左，数字列照 app.css 靠右 */
+.view-pulse table.data td.text, .view-pulse table.data th.text,
+.view-pulse table.data td.wrap, .view-pulse table.data th.wrap { text-align: left; }
+.pl-reasons { font-size: var(--fs-xs); color: var(--text-2); line-height: var(--lead-note); }
+.pl-netcell { display: inline-flex; align-items: center; gap: var(--sp-1h); }
+
+/* 两块并排（炸板 / 跌停；板块的最多 / 最少）：宽的时候左右，窄的时候上下 */
+.pl-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+.pl-pair > * { min-width: 0; }
+@container stage (min-width: 1100px) { .pl-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pl-pair-tight { gap: 0; }
+@container stage (min-width: 1100px) { .pl-pair-tight > .pl-col + .pl-col { box-shadow: -1px 0 0 var(--line); } }
+.pl-more { padding: var(--sp-2h) var(--pad) var(--sp-3); border-top: 1px solid var(--line); }
+
+/* ============================================================ 涨停梯队 ==== */
+/* 每一级连板一行：左边是几连板、几只，右边是这一级的股票（放不下就换行） */
+.pl-ladder { display: grid; }
+.pl-rung { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-3) var(--pad);
+  border-bottom: 1px solid var(--line); }
+.pl-rung:last-child { border-bottom: 0; }
+@container stage (min-width: 600px) { .pl-rung { grid-template-columns: 96px minmax(0, 1fr); gap: var(--sp-3); } }
+.pl-rung-head { display: flex; align-items: baseline; gap: var(--sp-2); }
+@container stage (min-width: 600px) { .pl-rung-head { display: grid; align-content: start; gap: 2px; } }
+.pl-rung-head b { font: 500 var(--fs-num)/1.2 var(--font-num); letter-spacing: var(--track-tight); }
+.pl-rung-head span { font-size: var(--fs-xs); color: var(--text-2); }
+.pl-rung-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: var(--sp-2); }
+.pl-limit-item { display: grid; gap: 2px; min-width: 0; padding: var(--sp-1h) var(--sp-2h); border: 1px solid var(--line);
+  border-radius: var(--r-sm); background: var(--card); }
+.pl-limit-item .pl-stock { padding: 0; }
+.pl-meta { display: flex; flex-wrap: wrap; gap: 0 var(--sp-2); font-size: var(--fs-2xs); line-height: 1.5; color: var(--text-2); }
+.pl-meta > span { white-space: nowrap; font-family: var(--font-num); letter-spacing: var(--track-tight); }
+.pl-meta .pl-opened { color: var(--watch-text); }
+.pl-meta .pl-ind { font-family: var(--font-ui); letter-spacing: var(--track); }
+@container stage (max-width: 599px) { .pl-rung-items { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); } }
+
+/* 昨日涨停：分组的小表在上（宽的时候在左），名单在下（在右） */
+.pl-y { display: grid; grid-template-columns: minmax(0, 1fr); }
+.pl-y > * { min-width: 0; }
+.pl-y-groups { border-bottom: 1px solid var(--line); }
+@container stage (min-width: 1100px) {
+  .pl-y { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .pl-y-groups { border-bottom: 0; box-shadow: 1px 0 0 var(--line); }
+}
+/* 名单只在和分组小表并排时（≥ 1100）限高、自己滚；窄屏上照常排下去，不在页面里再套一层滚动 */
+@container stage (min-width: 1100px) { .pl-y-list .table-wrap { max-height: 520px; overflow-y: auto; } }
+
+/* ============================================================== 龙虎榜 ==== */
+/* 窄一些时席位在名单上面；内容区 ≥ 1100 时名单在左、席位在右并吸在顶栏下面 */
+.pl-bb { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+.pl-bb > * { min-width: 0; }
+.pl-bb-detail[hidden] { display: none; }
+@container stage (min-width: 1100px) {
+  .pl-bb { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); grid-template-areas: "list detail"; align-items: start; }
+  .pl-bb-list { grid-area: list; }
+  .pl-bb-detail { grid-area: detail; position: sticky; top: calc(var(--top) + var(--sp-3));
+    max-height: calc(var(--stage-h, 100dvh) - var(--top) - var(--sp-6)); overflow-y: auto; border-radius: var(--r); }
+}
+.pl-links { display: inline-flex; gap: var(--sp-3); }
+@container stage (min-width: 1100px) { .pl-close { display: none; } }
+.pl-link { font-size: var(--fs-sm); color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+@media (hover: hover) { .pl-link:hover { color: var(--text); } }
+.pl-year { padding: var(--sp-3) var(--pad); border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.pl-year b { color: var(--text); font-weight: 500; }
+.pl-recent { display: grid; gap: 2px; margin-top: var(--sp-2); }
+.pl-recent li { display: grid; grid-template-columns: 84px 76px minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; font-size: var(--fs-xs); }
+.pl-recent li > :nth-child(2) { text-align: right; }
+.pl-recent .pl-reasons { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-record { border-bottom: 1px solid var(--line); padding-bottom: var(--sp-2); }
+.pl-record:last-child { border-bottom: 0; }
+.pl-record-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-3) var(--pad) var(--sp-1); font-size: var(--fs-sm); font-weight: 500; }
+.pl-record-head p { flex: 1 1 100%; line-height: var(--lead-note); }
+.pl-totals { padding: 0 var(--pad) var(--sp-1); font-size: var(--fs-xs); color: var(--text-2); line-height: var(--lead-note); }
+.pl-totals b { font-weight: 500; color: var(--text); }
+.pl-seats h3 { margin: var(--sp-2) 0 0; padding: 0 var(--pad); font-size: var(--fs-xs); font-weight: 600; color: var(--text-2); }
+/* 投资者类别里「其中」那两行（自然人的两部分）缩进一级、字色淡一档 */
+.pl-part-of { padding-left: var(--sp-3); color: var(--text-2); }
+/* 席位名照抄、不截断（「国泰海通证券股份有限公司湛江万豪世家证券营业部」这么长），放不下就折行 */
+.view-pulse table.data td.pl-seat { min-width: 150px; line-height: 1.4; }
+
+/* ============================================================ 资金流向 ==== */
+.pl-rank { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+.view-pulse table.data td .pl-rank { display: inline-block; min-width: 2ch; }
+.pl-sector-name { font-weight: 500; }
+.pl-leader { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.pl-leader .pl-stock { padding: 0; }
+.pl-leader .pl-stock span { display: none; }
+
+.pl-form { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.pl-input { width: 230px; }
+@container stage (max-width: 599px) { .pl-form { flex: 1 1 100%; } .pl-input { width: auto; flex: 1 1 auto; } }
+.pl-stock-box { min-width: 0; padding-bottom: var(--sp-2); }
+.pl-stock-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3) var(--pad) 0; }
+.pl-stock-head .pl-stock b { font-size: var(--fs-lg); max-width: 16em; }
+.pl-stock-box > .metrics { margin: var(--sp-3) 0 0; }
+.pl-stock-box > .notice-box, .pl-stock-box > .error-box { margin: var(--sp-3) var(--pad) 0; }
+.pl-stock-box > .skeleton { padding: var(--sp-2) var(--pad); }
+.pl-figure { margin: var(--sp-3) var(--pad) 0; }
+.pl-chart { display: block; width: 100%; height: 120px; }
+.pl-chart rect.up { fill: var(--up); }
+.pl-chart rect.down { fill: var(--down); }
+.pl-chart .pl-zero { stroke: var(--line-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.pl-figure figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); margin-top: var(--sp-1);
+  font-size: var(--fs-2xs); color: var(--text-2); }
+.pl-figure figcaption > span:first-child, .pl-figure figcaption > span:last-child { flex: none; white-space: nowrap; }
+.pl-figure figcaption > span:nth-child(2) { text-align: center; text-wrap: balance; }
+.pl-day { white-space: nowrap; }
+@container stage (max-width: 599px) { .pl-yr { display: none; } }
+
+/* 窄屏上放不下、要横着滚的几张表（龙虎榜名单、席位、个股资金流向；390 宽时量过，别的表把次要的列藏了、排得下），
+   第一列（名称、席位、日期）钉在左边，照选股结果表（app.css 的 .sc-table）的做法；排得下的表不钉，免得多一道竖线。
+   钉住的格子要不透明：底色用 --panel，选中、悬停的颜色叠在它上面（那两种颜色是半透明的） */
+@container stage (max-width: 599px) {
+  :is(.pl-bb-list, .pl-seats, .pl-stock-box) .table-wrap table.data :is(th, td):first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 0 var(--line); }
+  :is(.pl-bb-list, .pl-seats, .pl-stock-box) .table-wrap table.data th:first-child { z-index: 2; }
+  .pl-bb-list .table-wrap table.data tr[aria-selected="true"] td:first-child {
+    background: linear-gradient(var(--ember-select), var(--ember-select)), var(--panel); box-shadow: inset 2px 0 0 var(--ember), 1px 0 0 var(--line); }
+}
+@media (hover: hover) {
+  @container stage (max-width: 599px) {
+    :is(.pl-bb-list, .pl-seats, .pl-stock-box) .table-wrap table.data tbody tr:hover td:first-child {
+      background: linear-gradient(var(--w-025), var(--w-025)), var(--panel); }
+  }
+}
+
+/* 触屏：点按目标放大（app.css 的 comfortable 档已经放大了控件和表格行，这里只补自己的小按钮） */
+@media (pointer: coarse) {
+  .pl-pick, .pl-stock { min-height: 36px; align-content: center; }
+  .pl-input { font-size: 16px; }
+}
