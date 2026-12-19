@@ -89,7 +89,7 @@
 
 ## 2026-12-19 这一轮看的同方向项目
 
-- 读了什么：GitHub 上 24 个同方向项目的 **README**（`gh api repos/<仓库>/readme` 取的）。名单、星数和许可在 `docs/qfin-plan.md` 第 1 节的表里（19 个）；另外 5 个读了、没什么可学的，没列进表：`Austin-Patrician/eastmoney`、`DR-lin-eng/stock-scanner`、`Wind-Alice/AliceMarket`、`hengruiyun/AI-Stock-Master`、`virattt/dexter`。
+- 读了什么：GitHub 上 24 个同方向项目的 **README**（`gh api repos/<仓库>/readme` 取的）。名单、星数和许可在 `docs/qpan-plan.md` 第 1 节的表里（19 个）；另外 5 个读了、没什么可学的，没列进表：`Austin-Patrician/eastmoney`、`DR-lin-eng/stock-scanner`、`Wind-Alice/AliceMarket`、`hengruiyun/AI-Stock-Master`、`virattt/dexter`。
   **没有打开任何一家的源码、提示词或数据文件**，leader 和各会话都一样；GPL / AGPL 的三家（go-stock、FinceptTerminal、QuantMind）也只读了 README。
-- 用了什么：只有「别家有哪些功能」这一层，对照下来补了这些（`docs/qfin-plan.md` 第 2、3 节）：A 股盘面（涨停梯队、龙虎榜、资金流向）、每日复盘、个股体检、「多空对照」技能、几个 A 股常用指标、钉钉 / 企业微信 / 邮件三个通知渠道、自选表批量导入。算法、口径、文字都是这个项目自己写的；数据接口和各家通知服务的格式查的是数据方和服务方自己的文档或返回，查了什么记在各会话的记录里（`docs/qfin-*-notes.md`）。
+- 用了什么：只有「别家有哪些功能」这一层，对照下来补了这些（`docs/qpan-plan.md` 第 2、3 节）：A 股盘面（涨停梯队、龙虎榜、资金流向）、每日复盘、个股体检、「多空对照」技能、几个 A 股常用指标、钉钉 / 企业微信 / 邮件三个通知渠道、自选表批量导入。算法、口径、文字都是这个项目自己写的；数据接口和各家通知服务的格式查的是数据方和服务方自己的文档或返回，查了什么记在各会话的记录里（`docs/qpan-*-notes.md`）。
 - 没有用它们的：代码、提示词、文案、整理好的名单（「知名游资席位名单」没做，核对不了）。别家给评分、买卖点位、目标价的做法没有学，和这个项目「不荐股」的边界冲突。

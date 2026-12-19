@@ -1,6 +1,6 @@
-// 盘面（docs/qfin-plan.md 3.2，后端 server/pulse）：A 股的涨停梯队、龙虎榜、资金流向。只摆已经发生的事实。
+// 盘面（docs/qpan-plan.md 3.2，后端 server/pulse）：A 股的涨停梯队、龙虎榜、资金流向。只摆已经发生的事实。
 // 登记在 js/registry.js（id "pulse"，要后端有 "pulse" 这个功能）；约定见 docs/terminal-ui-notes.md 第 1 节，
-// 这个模块的说明、数据从哪来、验了什么在 docs/qfin-pulse-notes.md。
+// 这个模块的说明、数据从哪来、验了什么在 docs/qpan-pulse-notes.md。
 //
 // 路由：#/pulse/limit[/<日期>]、#/pulse/billboard[/<日期>[/<代码>]]、#/pulse/flow[/<板块>[/<代码>]]（板块 hy / hy2 / gn；
 // 代码前面写 stock 表示板块不变）。页内的位置都写进路由，能直接链接、刷新后还在。

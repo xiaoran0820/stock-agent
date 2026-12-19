@@ -1,7 +1,7 @@
 """复盘模块测试共用的替身（这个文件里没有测试）。
 
 - 日 K：`install_history` 把 `data.service.get_history` 换成按代码给合成行情；默认每只都到 2026-12-18（周五）。
-- 别的模块的工具：`FakeRegistry` 照 docs/qfin-plan.md 3.6 和各模块现在的返回造数；没登记的工具抛 ToolUnavailable，
+- 别的模块的工具：`FakeRegistry` 照 docs/qpan-plan.md 3.6 和各模块现在的返回造数；没登记的工具抛 ToolUnavailable，
   和 deps.registry.read 在那个模块没装上时一样。
 - 策略信号：`install_signals` 把 `quant.signals.for_watchlist` / `for_symbol` 换成按给定状态出结果，不跑回测。
 - 行情、财报、事件、新闻：`install_stock_data` 换掉体检用到的数据层函数。

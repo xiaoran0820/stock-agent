@@ -1,4 +1,4 @@
-// 复盘页（#/review）：docs/qfin-plan.md 3.3。不用模型、不打分、不下结论。
+// 复盘页（#/review）：docs/qpan-plan.md 3.3。不用模型、不打分、不下结论。
 //
 // 地址：#/review（最近一个收完盘的交易日的复盘）、#/review/daily/<日期>（存下来的某一天）、#/review/history（以前的复盘）、
 //       #/review/stock（个股体检，还没选股票）、#/review/<代码>（这只股票的体检）。代码里没有斜杠，也不会是

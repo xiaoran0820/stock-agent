@@ -133,7 +133,7 @@ async function overviewPage(view) {
     const lastText = last ? `最近一条 ${stamp(last.at)} ${last.ok ? "发出去了" : `没发出去：${last.detail}`}` : "";
     rows.push(link("notify", "通知", channels.channels.length
       ? [`${channels.channels.length} 个渠道`, lastText].filter(Boolean).join(" · ")
-      : "还没有渠道：Telegram、飞书、Discord、PushPlus", Boolean(last && !last.ok)));
+      : "还没有渠道：Telegram、飞书、Discord、PushPlus、钉钉、企业微信、邮件", Boolean(last && !last.ok)));
   }
   if (mem && persona) {
     const call = persona.call ? `称呼你「${persona.call}」` : "";

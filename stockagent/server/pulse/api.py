@@ -1,4 +1,4 @@
-"""盘面模块的路由：/api/pulse/…（挂法见 server/registry.py 开头的说明；方案在 docs/qfin-plan.md 3.2、3.6）。
+"""盘面模块的路由：/api/pulse/…（挂法见 server/registry.py 开头的说明；方案在 docs/qpan-plan.md 3.2、3.6）。
 
 A 股的涨停梯队、龙虎榜、资金流向。只摆已经发生的事实，没有任何交易能力；给助手的工具都是只读的。
 register 里不联网：第一次有人打开页面或调用工具时才去取数。

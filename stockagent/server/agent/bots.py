@@ -123,7 +123,7 @@ TASK_PRESETS = [
     {"id": "signals", "name": "自选股的策略信号", "tool": "get_strategy_signals",
      "args": {"watchlist": True, "strategy": "ma_cross"},
      "schedules": [{"kind": "daily", "time": "15:45", "weekdays": [0, 1, 2, 3, 4]}]},
-    # 复盘模块的（docs/qfin-plan.md 3.3）。18:00：龙虎榜这类盘后数据多半已经出来；涨跌家数、行业的快照在下一个交易日
+    # 复盘模块的（docs/qpan-plan.md 3.3）。18:00：龙虎榜这类盘后数据多半已经出来；涨跌家数、行业的快照在下一个交易日
     # 开盘前都还是这一天收盘时的。没装复盘模块时不列（meta 按工具在不在筛）。
     {"id": "review", "name": "每日复盘", "tool": "review_daily", "args": {},
      "schedules": [{"kind": "daily", "time": "18:00", "weekdays": [0, 1, 2, 3, 4]}]},

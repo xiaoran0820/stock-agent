@@ -1,6 +1,6 @@
 # 指标、通知渠道、自选表导入（qfin-extras）记录
 
-2026-12-19（周六）做的，任务在 `docs/qfin-plan.md` 3.1、3.4。
+2026-12-19（周六）做的，任务在 `docs/qpan-plan.md` 3.1、3.4。
 
 **结论**：三件都做完了。图表页加了 6 个指标（BBI、神奇九转、MACD 背离、RSI 背离、涨跌停价位线、筹码分布），能加、能改参数，深色浅色都对；
 通知渠道加了钉钉（带加签和关键词）、企业微信、邮件（SMTP），设置页能加、试发一条到本机的替身都成功；自选表能粘贴或选 CSV 导入
@@ -15,7 +15,7 @@
 | `stockagent/server/chart/cnday.py`（新） | A 股每天的不复权收盘、复权因子、流通股本：算涨跌停价、换手率。经 `ctx["cn"]` 交给指标，`series` / `alerts` / `api`（助手的工具）/ `extras`（导出）四处建 ctx 的地方都带上了 |
 | `stockagent/server/chart/series.py`、`alerts.py`、`api.py`、`extras.py` | 带上 `ctx["cn"]`；`alerts.Frame` 多了 `adjust`（记下这份 K 线是前复权还是不复权，警报里的涨跌停价按它换算）；筹码分布拿整段（含预热） |
 | `stockagent/web/js/chart/layers.js`、`pane.js`、`panels.js` | 九转的数字、背离连线（指标栏和价格区各一条）、筹码分布（价格区右边的横条 + 平均成本虚线）三种画法；图例里筹码分布写获利比例、平均成本、90% 成本区间、集中度；参数浮层多一行「局限」 |
-| `stockagent/server/agent/notify.py` | 钉钉、企业微信、邮件三家；令牌在查询参数里的 webhook 打码；可选项（下拉框）；按 `docs/qfin-rename-notes.md` 第六节把默认标题和测试通知里的产品名换成了 QPan金融终端 |
+| `stockagent/server/agent/notify.py` | 钉钉、企业微信、邮件三家；令牌在查询参数里的 webhook 打码；可选项（下拉框）；按 `docs/qpan-rename-notes.md` 第六节把默认标题和测试通知里的产品名换成了 QPan金融终端 |
 | `stockagent/web/js/agent/notify.js` | 下拉框（邮件的加密方式）；说明里列七家 |
 | `stockagent/server/market/watch_io.py`（新）、`market/api.py` | 导入预览、导入、导出 CSV 三个路由；`lookup` 多了 `detail`（按代码还是按名称认的、候选） |
 | `stockagent/web/js/market2/lists.js`、`api.js` | 「⋯ → 导入：粘贴或选 CSV」（两步）、「⋯ → 导出 CSV」；原来的「批量添加」换成了导入 |
@@ -129,7 +129,7 @@ https、路径 `/robot/send` 和只有一个 `access_token` 参数（企业微�
 3. **whatsnew.js**：这一轮的新功能里可以列「图表多了 6 个 A 股常看的指标」「通知可以发到钉钉、企业微信、邮箱」「自选表能粘贴或用 CSV 导入、导出 CSV」。
 4. **glossary.js**：图表指标的解释由后端给（参数浮层），不用加；要在别的页面用到「神奇九转」「背离」「筹码分布」这几个词时再加，文字可以取 `library.py` 里的说明。
 5. **CLAUDE.md** 可以考虑加一句：「图表指标要用 A 股每天的不复权收盘、复权因子、流通股本的，从 `ctx["cn"]`（`chart/cnday.py`）取；建 ctx 的四处（series、alerts、api、extras）都要带上。通知的令牌在查询参数里的（钉钉、企业微信）打码的是参数的值；邮件只走加密连接，『不加密』只许本机。」
-6. `notify.py` 里的两处旧产品名（`DEFAULT_TITLE`、测试通知的文字）我照 `docs/qfin-rename-notes.md` 第六节的建议改了，那一条可以划掉。
+6. `notify.py` 里的两处旧产品名（`DEFAULT_TITLE`、测试通知的文字）我照 `docs/qpan-rename-notes.md` 第六节的建议改了，那一条可以划掉。
 7. `tests/fake_notify.py` 改了（加了钉钉、企业微信、`FakeSMTP`），`tests/test_agent_bots.py` 也用它，原来的四家没变。
 8. 看到的一个旧问题，没改：「默认自选」里新加的股票排在原来那几只前面（`watchlists._items` 里原来的股票没有排序记录、按 1000000 + 序号排，新加的从 1 起）。导入和原来的搜索添加都这样。
 9. 电脑版窗口（pywebview）没开下载：`build/venv-desktop` 里的 pywebview 6.2.1，Mac（cocoa）和 Windows（edgechromium）的实现都只在 `webview.settings['ALLOW_DOWNLOADS']` 打开时才处理下载（Mac 上存进「下载」文件夹），默认关着，`desktop.py` 没开。所以所有「导出」类的按钮（图表、量化、运行环境原有的，加上这次的自选表）在电脑版窗口里大概都存不下文件；没在窗口里验证，要改是 `desktop.py` 的事。

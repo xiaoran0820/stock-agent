@@ -155,6 +155,11 @@ def _windows_message(text: str) -> None:
 def run_window(url: str, smoke: bool) -> dict:
     import webview
 
+    # 让页面上的「导出 / 下载」存得下文件。pywebview 默认把下载一律取消（ALLOW_DOWNLOADS 关着）：窗口里点导出什么都不
+    # 发生，也没有提示——Colab 笔记本、图表和研究的导出、自选表的 CSV、复盘的 .md 都走浏览器的下载。开了以后弹系统的
+    # 保存框（默认在「下载」文件夹），存不存、存到哪由用户在框里定。2026-12-19 在 Mac 的真窗口里验过（保存框用替身答应）；
+    # Windows 上是 WebView2 的 DownloadStarting 加保存框，没有在 Windows 上试过。
+    webview.settings["ALLOW_DOWNLOADS"] = True
     window = webview.create_window(APP_NAME, url, width=1280, height=820, min_size=(420, 560), text_select=True,
                                    background_color="#0E131B" if system_dark() else "#EEF1F5")
     result: dict = {"ok": False}

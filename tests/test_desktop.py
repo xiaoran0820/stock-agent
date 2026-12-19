@@ -129,6 +129,21 @@ def test_every_package_uses_the_same_version():
         f"ios/Kanpan.xcodeproj 里的版本号不是 {version}：{marketing}"
 
 
+def test_the_window_lets_pages_save_files(monkeypatch, tmp_path):
+    """窗口库默认把下载都取消掉：安装包里点「导出」「下载」什么都不发生。开窗口以前要把它打开。"""
+    import types
+
+    seen = {}
+    fake = types.ModuleType("webview")
+    fake.settings = {"ALLOW_DOWNLOADS": False}
+    fake.create_window = lambda *a, **k: seen.setdefault("at_create", fake.settings["ALLOW_DOWNLOADS"]) and object()
+    fake.start = lambda *a, **k: seen.setdefault("at_start", fake.settings["ALLOW_DOWNLOADS"])
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    monkeypatch.setenv("STOCKAGENT_DATA_DIR", str(tmp_path))
+    desktop.run_window("http://127.0.0.1:1/", smoke=False)
+    assert seen == {"at_create": True, "at_start": True}
+
+
 def test_check_flags_exclude_each_other():
     assert desktop.parse_args(["--self-check", "a.json"]).self_check == Path("a.json")
     assert desktop.parse_args([]).smoke_test is None

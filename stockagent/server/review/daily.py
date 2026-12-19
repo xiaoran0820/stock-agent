@@ -1,4 +1,4 @@
-"""每日复盘：不用模型，按写明的规则把 A 股最近一个收完盘的交易日汇总成一份（docs/qfin-plan.md 3.3）。
+"""每日复盘：不用模型，按写明的规则把 A 股最近一个收完盘的交易日汇总成一份（docs/qpan-plan.md 3.3）。
 
 一份里有七段：指数、涨跌家数、盘面、行业涨跌、自选股（当天表现和策略信号有没有变）、触发过的警报、之后 7 天的事件。
 每一段自己取数，取不到的那一段写明「没取到」和原因（`status: "missing"`），其余照常出。
@@ -7,7 +7,7 @@
 - 日期、指数、自选股的涨跌：原有的数据服务（`ds.get_history` + `ds.complete_bars`），只用已经定下来的日 K；
 - 策略信号：原有的 `quant.signals.for_watchlist`，和回测走同一套代码；
 - 涨跌家数、行业涨跌：行情模块的 `market_overview`、`market_sectors`；
-- 盘面：盘面模块的 `pulse_summary`（字段照 docs/qfin-plan.md 3.6）；
+- 盘面：盘面模块的 `pulse_summary`（字段照 docs/qpan-plan.md 3.6）；
 - 警报：图表模块的 `chart_list_alerts`；事件：行情模块的 `market_watchlist_events`。
 别的模块的数一律经 `deps.registry.read`（这里的 `Sources.read`）取，不 import 它们。
 

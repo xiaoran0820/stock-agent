@@ -1,4 +1,4 @@
-"""盘面的用词：工具说明、脚注、返回里的提示都守 docs/qfin-plan.md 第 3 节和 tests/test_tools_screen_signals.py 同一条规矩——
+"""盘面的用词：工具说明、脚注、返回里的提示都守 docs/qpan-plan.md 第 3 节和 tests/test_tools_screen_signals.py 同一条规矩——
 不出现"推荐 / 建议买入 / 建议卖出 / 目标价 / 必涨 / 稳赚"（"不是推荐"这种否定说法除外），并且写明只是已经发生的事实。"""
 
 from __future__ import annotations

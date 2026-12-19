@@ -1,4 +1,4 @@
-"""盘面的算法和缓存：涨停梯队、龙虎榜、资金流向，以及给别的模块的两份汇总（docs/qfin-plan.md 3.2、3.6）。
+"""盘面的算法和缓存：涨停梯队、龙虎榜、资金流向，以及给别的模块的两份汇总（docs/qpan-plan.md 3.2、3.6）。
 
 几条口径（文字版在 texts.py，页面的脚注就是那几句）：
 - 交易日以上证指数的日 K 为准（`ds.get_history`，指数不取复权接口）；取不到时按周一到周五估，并写明分不出节假日。
@@ -87,6 +87,14 @@ class _Cache:
 def _sum(rows: list[dict], key: str) -> float | None:
     vals = [r[key] for r in rows if r.get(key) is not None]
     return round(sum(vals), 0) if vals else None
+
+
+def _reason(why) -> str:
+    """原因本身。数据层的说法有的已经是「某某没取到：原因」（source._refused），外面再套一句「某某没取到：」就说了两遍
+    （2026-12-19 在体检页上看到过「资金流向没取到：个股资金流向没取到：连不上…」），只留冒号后面那段。"""
+    text = str(why)
+    head, sep, tail = text.partition("没取到：")
+    return tail if sep and tail and len(head) <= 16 else text
 
 
 def _mean(vals: list) -> float | None:
@@ -238,10 +246,10 @@ class Pulse:
     def limit(self, day: date) -> dict:
         rows, errors, not_yet = self._pools(day)
         if not rows and errors and not not_yet:
-            raise DataError("涨停池、炸板池、跌停池都没取到：" + next(iter(errors.values())))
+            raise DataError("涨停池、炸板池、跌停池都没取到：" + _reason(next(iter(errors.values()))))
         iso = day.isoformat()
         pending = self.pools_pending(day)
-        notes = [f"{src.POOL_NAMES[k]}没取到：{v}" for k, v in errors.items()]
+        notes = [f"{src.POOL_NAMES[k]}没取到：{_reason(v)}" for k, v in errors.items()]
         available = any(rows.values())
         if not available:
             if not_yet:
@@ -488,7 +496,7 @@ class Pulse:
 
     # ------------------------------------------------------ 给别的模块的 ----
     def summary(self, text_day=None) -> dict:
-        """pulse_summary（docs/qfin-plan.md 3.6）：哪一块没取到给 None，原因放进 notes。"""
+        """pulse_summary（docs/qpan-plan.md 3.6）：哪一块没取到给 None，原因放进 notes。"""
         day = self.resolve_day(text_day)
         iso = day.isoformat()
         notes: list[str] = []
@@ -505,7 +513,7 @@ class Pulse:
                                     "symbols": [r["symbol"] for r in g["items"]]} for g in got["ladder"]]
                 limit["yesterday"] = s["yesterday"]
         except DataError as exc:
-            notes.append(f"涨停梯队没取到：{exc}")
+            notes.append(f"涨停梯队没取到：{_reason(exc)}")
 
         billboard = None
         try:
@@ -522,7 +530,7 @@ class Pulse:
                 billboard = {"count": 0, "top": [], "bottom": []}
                 notes.append(f"东方财富没有 {iso} 的龙虎榜记录")
         except DataError as exc:
-            notes.append(f"龙虎榜没取到：{exc}")
+            notes.append(f"龙虎榜没取到：{_reason(exc)}")
 
         flow = None
         if day != self.latest_day():
@@ -541,12 +549,12 @@ class Pulse:
                     notes.append(f"板块资金流向是 {got['date']} 取的，不是 {iso} 的")
                 notes += [n for n in got["notes"] if n not in notes]
             except DataError as exc:
-                notes.append(f"板块资金流向没取到：{exc}")
+                notes.append(f"板块资金流向没取到：{_reason(exc)}")
         return {"date": iso, "pending": self.pools_pending(day), "limit": limit, "billboard": billboard, "flow": flow,
                 "notes": notes, "reminder": texts.FACTS_ONLY}
 
     def stock(self, symbol) -> dict:
-        """pulse_stock（docs/qfin-plan.md 3.6）。不是 A 股个股的给 {"symbol", "supported": false, "notes"}。"""
+        """pulse_stock（docs/qpan-plan.md 3.6）。不是 A 股个股的给 {"symbol", "supported": false, "notes"}。"""
         sym = self.stock_symbol(symbol)
         try:
             self.check_a_stock(sym)
@@ -559,7 +567,7 @@ class Pulse:
         limit = None
         rows, errors, not_yet = self._pools(day)
         if errors or not_yet or not any(rows.values()):
-            why = "；".join(f"{src.POOL_NAMES[k]}没取到：{v}" for k, v in errors.items()) or f"东方财富还没有 {day.isoformat()} 的涨停池"
+            why = "；".join(f"{src.POOL_NAMES[k]}没取到：{_reason(v)}" for k, v in errors.items()) or f"东方财富还没有 {day.isoformat()} 的涨停池"
             notes.append(f"涨停、跌停的状态没取到（{why}）")
         else:
             def find(kind):
@@ -586,7 +594,7 @@ class Pulse:
             if bb["name"]:
                 names.append(bb["name"])
         except DataError as exc:
-            notes.append(f"龙虎榜没取到：{exc}")
+            notes.append(f"龙虎榜没取到：{_reason(exc)}")
 
         flow = None
         try:
@@ -602,6 +610,6 @@ class Pulse:
             if f["name"]:
                 names.append(f["name"])
         except DataError as exc:
-            notes.append(f"资金流向没取到：{exc}")
+            notes.append(f"资金流向没取到：{_reason(exc)}")
         return {"symbol": sym.canonical, "name": names[0] if names else "", "supported": True, "date": day.isoformat(),
                 "limit": limit, "billboard": billboard, "flow": flow, "notes": notes, "reminder": texts.FACTS_ONLY}

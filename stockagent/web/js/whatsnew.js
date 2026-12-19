@@ -8,15 +8,48 @@
 // 每条的地址都在页面上打开过，说法对过页面上的字和各会话的 notes（核对记录在 docs/terminal-ui-notes.md 3.15）。
 
 export const EDITION = {
-  // 12-09 补全这一轮各模块时换了 id（原来是 2026-winter-terminal，只有三章）：看过旧一版的人小点再出现一次
-  id: "2026-winter-terminal-2",
+  // 12-09 补全这一轮各模块时换了 id（原来是 2026-winter-terminal，只有三章）：看过旧一版的人小点再出现一次。
+  // 12-19 又换了一次：加了第一章「这次新加的」（盘面、复盘和体检、6 个指标、三家通知渠道、自选表导入导出、改名），
+  // 后面几章还是终端版那一轮的，没动。
+  id: "2026-winter-terminal-3",
   season: "2026 冬",
   name: "终端版",
   // 开场那句话里说这一期加了什么（看不到的跳过）
-  lede: [["market", "看板"], ["chart", "图表工作台"], ["pa", "价格行为分析"], ["research", "研究"], ["runtime", "Python 运行环境"]],
+  lede: [["pulse", "盘面"], ["review", "复盘和个股体检"], ["market", "看板"], ["chart", "图表工作台"], ["pa", "价格行为分析"],
+    ["research", "研究"], ["runtime", "Python 运行环境"]],
   // 最要紧的几条（按顺序，看不到的跳过，最多 3 条）
-  top: ["board", "chart", "pa", "workspace", "palette", "shell"],
+  top: ["review", "pulse", "review-stock", "board", "chart", "pa", "workspace", "palette", "shell"],
   chapters: [
+    {
+      // 2026-12-19 这一轮（docs/qpan-plan.md）。每条的说法对过各会话的记录（docs/qpan-*-notes.md）和页面上的字
+      id: "dec19", title: "这次新加的",
+      items: [
+        { id: "rename", title: "改名叫 QPan金融终端",
+          text: "以前叫「看盘助手」。改的只是名字：自选股、对话、回测记录、接入的 AI 设置都还在原来的地方，不用搬。" },
+        { id: "review", needs: "review", title: "每日复盘", go: "#/review", action: "看复盘",
+          text: "收盘后按写明的规则汇总一份：指数、涨跌家数、行业、盘面、自选股和策略信号有没有变、触发过的警报、之后 7 天的事件。"
+            + "能翻以前的、能转成 Markdown，也能用定时任务每天发到通知渠道。不用模型，不打分，不下结论。" },
+        { id: "pulse", needs: "pulse", title: "盘面：涨停梯队、龙虎榜、资金流向", go: "#/pulse", action: "去盘面",
+          text: "A 股某一天涨停、跌停、炸板各多少只，连板一级一级排；龙虎榜上榜的股票和买卖席位；板块和个股的主力资金净流入。"
+            + "口径和局限写在脚注里，都是已经发生的事实，不是推荐。" },
+        { id: "review-stock", needs: "review", title: "个股体检", go: "#/review/stock", action: "去体检",
+          text: "一只股票的走势位置、各内置策略现在的信号、价格行为、估值和财务、盘面、之后的事件、新闻汇在一页，最后是一张核对清单："
+            + "每条是写明的条件和取到的数，结果只有是、否、没取到、不适用。行情页的「体检」按钮也能进来。" },
+        { id: "bull-bear", needs: "review", title: "助手自带的技能「多空对照」", go: "#/agent/skills", action: "看技能",
+          text: "接入模型以后，在体检页点「多空对照」：助手先用工具把事实取齐，再把支持看多的事实、支持看空的事实、分歧和还要核对的事分开写，"
+            + "不给买卖结论。只对本机的模拟模型试过，还没有连过真的模型。" },
+        { id: "chart-cn", needs: "chart", title: "图表多了 6 个指标", go: "#/chart/600519.SH", action: "去图表",
+          text: "多空指标 BBI、神奇九转、MACD 背离、RSI 背离、涨跌停价位线、筹码分布。每个的算法、依据和局限写在参数浮层里；"
+            + "筹码分布是按换手率估的，不是真实持仓。" },
+        { id: "notify-cn", needs: "agent", title: "通知可以发到钉钉、企业微信和邮箱", go: "#/agent/notify", action: "去设通知",
+          text: "加上原来的 Telegram、飞书、Discord、PushPlus 一共七家。邮件只走加密连接。新加的这三家只对本机的模拟服务试过，还没有连过真的。" },
+        { id: "watch-io", needs: "market", title: "自选表能导入、导出", go: "#/board/lists", action: "看自选表",
+          text: "粘贴一串代码或名称，或者选一个 CSV：先列出认出来的和没认出来的，核对后再加进表里。也能把一个表导出成 CSV。" },
+        { id: "desktop-save", needs: "market", title: "电脑版里「导出」「下载」能存下文件了",
+          text: "以前在电脑版的窗口里点导出，文件存不下来，窗口还会跳到文件内容那一页。现在会弹出系统的保存框。"
+            + "在 Mac 上验过，Windows 版还没有在真的电脑上试过。" },
+      ],
+    },
     {
       id: "board", title: "看板",
       items: [
@@ -30,7 +63,7 @@ export const EDITION = {
         { id: "board-formula", needs: "market", title: "用一句公式选股", go: "#/board/formula", action: "去写公式",
           text: "比如「市净率 < 2 and 总市值 > 100亿」，在沪深300、全部 A 股、港股主板这些池里筛，边写边查错；列出的是符合条件的，不是推荐。" },
         { id: "sources", needs: "market", title: "数据源一览", go: "#/board/sources", action: "看数据源",
-          text: "用到的 20 个公开接口最近成没成、失败的原因，可以测一下。另有十家能自己打开的数据源（Yahoo Finance、CoinGecko、Tushare、IB……），"
+          text: "用到的 23 个公开接口最近成没成、失败的原因，可以测一下。另有十家能自己打开的数据源（Yahoo Finance、CoinGecko、Tushare、IB……），"
             + "默认都关着；要密钥的几家和券商的本机程序（只取行情）都还没有真的连过。" },
       ],
     },

@@ -62,8 +62,8 @@ MODULES: list[tuple[str, str, str]] = [
     ("research", "量化研究", "stockagent.server.research"),
     ("agent", "助手", "stockagent.server.agent"),
     ("workspace", "工作区", "stockagent.server.workspace"),
-    ("pulse", "盘面", "stockagent.server.pulse"),              # 涨停梯队、龙虎榜、资金流向（docs/qfin-plan.md 3.2）
-    ("review", "复盘", "stockagent.server.review"),            # 每日复盘、个股体检（docs/qfin-plan.md 3.3）
+    ("pulse", "盘面", "stockagent.server.pulse"),              # 涨停梯队、龙虎榜、资金流向（docs/qpan-plan.md 3.2）
+    ("review", "复盘", "stockagent.server.review"),            # 每日复盘、个股体检（docs/qpan-plan.md 3.3）
     ("runtime", "运行环境", "stockagent.server.runtime"),      # 笔记本、跑 Python 的工作进程、从文件装模块
 ]
 

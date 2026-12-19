@@ -1,6 +1,6 @@
 # QPan金融终端（stock-agent）
 
-A 股 / 港股 / 美股研究工具：FastAPI 后端 + 原生 JS 前端（无构建步骤）。面向用户的说明在 README.md，用中文和用户交流。2026-12-19 以前叫「看盘助手」：改的只是给人看的名字，`stockagent`、`kanpan` 这类内部名字和数据目录、结果文件名照旧，哪些旧名字是故意留的、为什么，见 `docs/qfin-rename-notes.md`。
+A 股 / 港股 / 美股研究工具：FastAPI 后端 + 原生 JS 前端（无构建步骤）。面向用户的说明在 README.md，用中文和用户交流。2026-12-19 以前叫「看盘助手」：改的只是给人看的名字，`stockagent`、`kanpan` 这类内部名字和数据目录、结果文件名照旧，哪些旧名字是故意留的、为什么，见 `docs/qpan-rename-notes.md`。
 
 ## 常用命令
 
@@ -67,3 +67,19 @@ A 股 / 港股 / 美股研究工具：FastAPI 后端 + 原生 JS 前端（无构
 - **思考强度只存不发**：`/think` 能选、存进那段对话的设置，但不发给模型——各家的参数不一样，要逐家对照文档才能填（和模型名一样不能凭记忆）。12-08 助手会话让子代理去查各家文档时被安全检查拦下过一次（`docs/tx-agent-notes.md` 第 7 节），没有绕过去；要做先问用户。
 - **最后集成时逐页检查的办法**（12-09 用的）：`git archive HEAD` 导出干净副本，用临时数据目录在别的端口起实例；浏览器里逐个地址（49 个：十三个顶层页加各页的分栏）看脚本错误、有没有横向溢出、分栏选没选对，1440 / 1024 / 390 三种宽度；WebKit 用 `build/venv-desktop` 里的 pywebview 开一个真的 WKWebView 窗口照样走一遍（`window.run_js`）。屏幕不亮时图表的画布也不画（`requestAnimationFrame` 不走），和上面动画那条是同一个原因，不是页面的问题。
 - **几个会话同时干活时**：都在同一个工作目录、同一个分支，各管各的文件（方案 8.5 的表），提交用 `git commit -- <自己的路径>`。命令里不写带变量的删除或还原，也**不要在 `cd …` 后面接 `rm`**（删临时目录里的东西也算）：桌面应用会弹只有用户能点的确认框，用户不在时那个会话就一直卡着，别的会话停不了它也替不了。12-09 夜里界面会话、行情会话各这样卡了几个小时。要干净的目录用 `mktemp -d` 新建。各会话起服务验证用各自的端口和临时数据目录（方案 8.5），8000 和 37415 是用户的。
+
+## 2026-12-19 这一轮：改名、盘面、复盘（还没推送、没发版）
+
+用户要的是：先找方向相同的竞品、学它们的做法来优化，再改名。调研了什么、定了做什么、没做什么在 `docs/qpan-plan.md`，各会话做了什么、没验到什么在 `docs/qpan-*-notes.md`，读过哪些项目的 README 在 `docs/REUSE_LOG.md` 最后一节。下面只记不看代码不容易知道的。
+
+- **名字是 QPan金融终端（QPan-Terminal）**。用户一开始要的是 QFin：`QFIN` 是纳斯达克上市公司奇富科技的股票代码，GitHub 上也已经有一个叫 QFin-Terminal 的项目，所以当天换了（经过在 `docs/qpan-plan.md` 第 5 节）。以后再改名，先查重名再动手。
+- **改名只改给人看的**，内部名字（`stockagent`、`kanpan` 开头的那些）故意没动，清单和理由在 `docs/qpan-rename-notes.md` 第二节，别顺手"统一"。最容易改坏的三样：数据目录（`embedded.DATA_DIR_NAME` 是新装的用的，`OLD_DATA_DIR_NAMES` 里的旧目录在就接着用，不搬、不改名；iPhone 是 `KanpanInfo.dataFolderName`）；Colab 两边要对上的结果文件名 `kanpan_result.json` 和格式号（改名前导出的笔记本要导得回来，`tests/runtime_fixtures/colab_v0_2_0/` 是拿 0.2.0 的代码导出的素材）；Windows 的 `AppId`。CI 里新加的 `windows-upgrade` 任务（先装 0.2.0 再装新的、逐项核对）**还没跑过**，推到 main 以后第一次跑，挂了先分清是检查脚本的问题还是安装程序的问题。
+- **盘面**（`server/pulse/`，功能名 `pulse`，只有 A 股）：数据源的脾气写在 `pulse/source.py` 开头，改之前先读。涨停类四个池子（push2ex）只给最近两三周，返回里的 `qdate` 是"最近的交易日"、不是这份数的日期，要的日子比它晚就当还没有，不拿别的日子顶；个股资金流向（push2his）取十来次就开始连上即断；板块排行本来想用东方财富的 push2 clist，取十来次就回 502，所以用腾讯的（只有主力一档，和东方财富的数对不上）。每台主机两次请求隔 1 秒，被拒只发一次。给人看的口径、局限、名词解释只在 `pulse/texts.py`。**盘中的样子没看到**（做的那天是周六）。
+- **复盘**（`server/review/`，功能名 `review`）：每日复盘和个股体检都不用模型、不打分、不下结论，核对清单的结果只有「是 / 否 / 没取到 / 不适用」。别的模块的数一律经 `deps.registry.read` 取（`market_overview`、`market_sectors`、`pulse_summary`、`pulse_stock`、`chart_list_alerts`、`market_watchlist_events`、`analyze_price_action`），哪个没装或者改了字段，对应那段写「没取到」，其余照常出。`pulse_summary`、`pulse_stock` 的字段约定在 `docs/qpan-plan.md` 3.6，改了要两边一起改；`tests/test_review_fakes.py` 的替身照的是 12-19 各模块的字段。存下来的复盘在数据目录的 `review.db`。
+- **软件自带的技能**（`server/agent/builtin_skills.py`，现在只有「多空对照」）：不能改、不能删、可以关；要用的工具不在就不出现；用户写了同名的用用户的。文字自己写，不照搬别家的提示词，过 `_no_recommending`。
+- **图表里要用 A 股不复权收盘、复权因子、流通股本的指标**（涨跌停价位线、筹码分布）从 `ctx["cn"]`（`chart/cnday.py`）取，建 ctx 的四处（series、alerts、api、extras）都要带上。筹码分布是按换手率估的，说明里必须写明不是真实持仓。
+- **通知渠道**（`server/agent/notify.py`，七家）：钉钉、企业微信的令牌在查询参数里，给页面看时打码的是参数的值；邮件只走加密连接，服务器不支持 STARTTLS 就不发、不退回明文，「不加密」只许发往本机（给替身用，页面上不给选）。
+- **电脑版窗口要开下载**（`desktop.run_window` 里的 `webview.settings["ALLOW_DOWNLOADS"] = True`）：pywebview 默认把下载都取消，0.2.0 里点任何「导出」文件都存不下来，整个窗口还会跳到那个 blob 地址。各页的导出都是 blob 地址 + `<a download>` + `click()`。12-19 在 Mac 的真窗口里验的办法：用 `build/venv-desktop` 的 pywebview 开窗口连一个临时实例，把 `webview.platforms.cocoa.AppKit.NSSavePanel` 换成直接答应的替身，`window.run_js` 调页面自己的下载代码，看文件有没有落进替身给的目录。Windows 上没验。
+- **逐页检查用 `scripts/pagecheck.py`**（无界面的 Edge 加调试协议，只用标准库）：`python3 scripts/pagecheck.py <服务地址> <输出目录> scripts/pagecheck_pages.json`，每页三种宽度、深浅两色各载入一次，记脚本错误、失败的请求、横向溢出，并截图。加了新页面往清单里加一行。这台 Mac 上 urllib 默认走系统代理，连 127.0.0.1 要 `ProxyHandler({})`（脚本里已经这样做）。
+- **这一轮没连过真的**：钉钉、企业微信、邮件服务器；「多空对照」只对模拟模型走过；定时任务「每日复盘」没有真的到点发过；Windows 安装程序没打过（这一轮没推送）。README 各节的局限里照实写着，以后连过哪样就改哪样。
+- **竞品里 GPL / AGPL 的项目只读了 README**（go-stock、FinceptTerminal、QuantMind）：和 PA Agent 一样，只取"别人有什么功能"，不打开源码、提示词、数据文件。

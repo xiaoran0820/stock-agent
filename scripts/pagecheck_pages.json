@@ -1,0 +1,394 @@
+[
+ {
+  "name": "market",
+  "hash": "#/market",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "market-detail",
+  "hash": "#/market/600519.SH",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "board-cn",
+  "hash": "#/board/cn",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "board-events",
+  "hash": "#/board/events",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "board-lists",
+  "hash": "#/board/lists",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "board-formula",
+  "hash": "#/board/formula",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "board-sources",
+  "hash": "#/board/sources",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "screen",
+  "hash": "#/screen",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "backtest",
+  "hash": "#/backtest",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "pulse-limit",
+  "hash": "#/pulse",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "pulse-billboard",
+  "hash": "#/pulse/billboard",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "pulse-flow",
+  "hash": "#/pulse/flow",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "review-daily",
+  "hash": "#/review",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "review-history",
+  "hash": "#/review/history",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "review-stock-empty",
+  "hash": "#/review/stock",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "review-stock",
+  "hash": "#/review/600519.SH",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "pa",
+  "hash": "#/pa",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "chart",
+  "hash": "#/chart/600519.SH",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "quant",
+  "hash": "#/quant",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "news",
+  "hash": "#/news",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "runtime",
+  "hash": "#/runtime",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "agent",
+  "hash": "#/agent",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "agent-tasks",
+  "hash": "#/agent/tasks",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "agent-notify",
+  "hash": "#/agent/notify",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "agent-skills",
+  "hash": "#/agent/skills",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "tools",
+  "hash": "#/tools",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "settings",
+  "hash": "#/settings",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ },
+ {
+  "name": "whatsnew",
+  "hash": "#/whatsnew",
+  "widths": [
+   1440,
+   1024,
+   390
+  ],
+  "themes": [
+   "dark",
+   "light"
+  ],
+  "settle": 1.2
+ }
+]

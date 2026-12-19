@@ -1,6 +1,6 @@
 """把存下来的每日复盘转成 Markdown（下载、复制、给助手看）和一段纯文字（发到通知渠道）。读的时候现转，不存。
 
-只摆数，不加评语：用词守着 docs/qfin-plan.md 第 3 节，`tests/test_review_daily.py` 用 `_no_recommending` 查。
+只摆数，不加评语：用词守着 docs/qpan-plan.md 第 3 节，`tests/test_review_daily.py` 用 `_no_recommending` 查。
 """
 
 from __future__ import annotations

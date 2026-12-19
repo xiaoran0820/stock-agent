@@ -205,7 +205,7 @@ def test_sector_flow(pulse_net):
 
 
 def test_summary_contract(pulse_net):
-    """docs/qfin-plan.md 3.6 的字段一个不少。"""
+    """docs/qpan-plan.md 3.6 的字段一个不少。"""
     got = make_pulse().summary(None)
     assert set(got) >= {"date", "limit", "billboard", "flow", "notes"} and got["date"] == "2026-12-18"
     lim = got["limit"]
@@ -253,3 +253,16 @@ def test_stock_contract(pulse_net):
     for code in ("00700.HK", "AAPL", "510300", "000300.SH"):
         other = make_pulse().stock(code)
         assert other["supported"] is False and other["notes"] and set(other) >= {"symbol", "supported", "notes"}
+
+
+def test_a_missing_block_says_not_fetched_once(pulse_net):
+    """数据层的说法已经是「个股资金流向没取到：原因」，notes 里不再套一遍（体检页上见过「资金流向没取到：个股资金流向没取到：…」）。"""
+    from stockagent.server.pulse.service import _reason
+
+    assert _reason(DataError("个股资金流向没取到：连不上东方财富（x，ConnectionError）")) == "连不上东方财富（x，ConnectionError）"
+    assert _reason("东方财富的涨停池接口暂时不给数（HTTP 503）") == "东方财富的涨停池接口暂时不给数（HTTP 503）"     # 没有这种开头的原样
+
+    pulse_net.override(lambda u, p: "fflow" in u, FakeResponse("gone", 404))
+    got = make_pulse().stock("000721")
+    assert got["flow"] is None and got["limit"]["state"] == "up"            # 这一块没取到，别的照常
+    assert got["notes"] == ["资金流向没取到：数据源 push2his.eastmoney.com 返回 HTTP 404"]

@@ -48,6 +48,9 @@ PROBES = {
 NOT_TESTED = {
     "eastmoney_article": "要给一篇具体的文章才能测，打开快讯里的文章时会用到它",
     "sina_history": "只有离线的研究工具（backtest/rl_pool、signal_lab）用它，网页不用",
+    # 盘面模块（server/pulse）的两台主机：取数的代码在那个模块里，这里不 import 别的模块；状态照样记、照样显示
+    "eastmoney_pool": "打开「盘面」页的涨停梯队就会用到它，在那里看得到取没取到",
+    "eastmoney_fflow": "在「盘面」页查一只股票的资金流向时用到它；这个接口取得密了会断开连接，所以不在这里另发请求",
 }
 
 _lock = threading.Lock()

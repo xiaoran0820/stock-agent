@@ -65,7 +65,7 @@
 
 ### 3.2 会话 A：盘面（模块 `pulse`，导航上叫「盘面」）
 
-文件：`stockagent/server/pulse/**`、`stockagent/web/js/pulse/**`、`stockagent/web/css/pulse.css`、`tests/test_pulse_*.py`、`tests/` 下自己的样本文件，记录写在 `docs/qfin-pulse-notes.md`。
+文件：`stockagent/server/pulse/**`、`stockagent/web/js/pulse/**`、`stockagent/web/css/pulse.css`、`tests/test_pulse_*.py`、`tests/` 下自己的样本文件，记录写在 `docs/qpan-pulse-notes.md`。
 
 - **涨停梯队**：某个交易日的涨停池按连板数分组（首板也算一组），炸板池、跌停池，昨天涨停的今天怎么样；汇总：涨停数、跌停数、炸板率、最高连板。
 - **龙虎榜**：某天上榜的股票（上榜原因、净买额）；点一只看买卖席位；一只股票近一年上过几次。别家整理的「知名游资席位名单」不做——名单核对不了。
@@ -76,7 +76,7 @@
 
 ### 3.3 会话 B：复盘和体检（模块 `review`，导航上叫「复盘」）
 
-文件：`stockagent/server/review/**`、`stockagent/web/js/review/**`、`stockagent/web/css/review.css`、`tests/test_review_*.py`，记录写在 `docs/qfin-review-notes.md`。助手模块里只动定时任务和技能相关的文件（不动 `notify.py`，那是会话 C 的）。
+文件：`stockagent/server/review/**`、`stockagent/web/js/review/**`、`stockagent/web/css/review.css`、`tests/test_review_*.py`，记录写在 `docs/qpan-review-notes.md`。助手模块里只动定时任务和技能相关的文件（不动 `notify.py`，那是会话 C 的）。
 
 - **每日复盘**（不用模型，按规则汇总）：最近一个收完盘的交易日（照 `markets.DAY_BAR_FINAL`）——指数、涨跌家数、盘面的汇总（取 `pulse_summary`）、行业涨跌前后几名、自选股当天的表现和策略信号有没有变、触发过的图表警报、之后 7 天自选股的事件（财报、解禁、分红）。别的模块的数据一律用 `deps.registry.read` 取，取不到的那一段写明「没取到」和原因，其余照常出。结果存下来能翻以前的；能转成 Markdown。
 - 在助手的「定时任务」里加一种「每日复盘」，到点发到通知渠道。
@@ -86,7 +86,7 @@
 
 ### 3.4 会话 C：指标、通知渠道、自选表导入
 
-文件：`stockagent/server/chart/**`、`stockagent/web/js/chart/**`、`stockagent/web/css/chart.css`、`tests/test_chart_*.py`；`stockagent/server/agent/notify.py`、助手设置页里通知那一块、`tests/test_agent_notify*.py`；`stockagent/server/market/**` 和 `stockagent/web/js/market2/**` 里自选表那一部分、`tests/test_market2_*.py`。记录写在 `docs/qfin-extras-notes.md`。
+文件：`stockagent/server/chart/**`、`stockagent/web/js/chart/**`、`stockagent/web/css/chart.css`、`tests/test_chart_*.py`；`stockagent/server/agent/notify.py`、助手设置页里通知那一块、`tests/test_agent_notify*.py`；`stockagent/server/market/**` 和 `stockagent/web/js/market2/**` 里自选表那一部分、`tests/test_market2_*.py`。记录写在 `docs/qpan-extras-notes.md`。
 
 - **图表指标**：神奇九转、MACD / RSI 的背离标注、筹码分布、涨跌停价位线、BBI。照图表模块现有内置指标的做法加；每个指标的算法、参数和局限写明（筹码分布是按换手率估的，不是真实持仓）；有手工核对的样例。
 - **通知渠道**：钉钉（自定义机器人，支持加签）、企业微信（群机器人）、邮件（SMTP）。格式以各家的官方文档为准，动手前查文档，把网址和日期记进记录文件；和现有渠道一样，令牌只发往那一家的主机；只对本机的替身验。
@@ -112,7 +112,7 @@
 - **更多市场**（日、韩、台、澳）：没做。
 - **游资席位名单**：不做，核对不了。
 
-## 5. 改名（会话 qfin-rename，记录写在 `docs/qfin-rename-notes.md`）
+## 5. 改名（会话 qfin-rename，记录写在 `docs/qpan-rename-notes.md`）
 
 名字：中文「QPan金融终端」，英文和文件名 `QPan-Terminal`，简称 QPan。以前叫「看盘助手」，英文文件名用过 `Kanpan`。
 

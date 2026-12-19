@@ -1,6 +1,6 @@
 # 改名记录：看盘助手 → QPan金融终端
 
-会话 qfin-rename，2026-12-19。照 `docs/qfin-plan.md` 第 5 节做（名字怎么定下来的也记在那一节）。名字：中文「QPan金融终端」，英文和文件名 `QPan-Terminal`，简称 QPan。
+会话 qfin-rename，2026-12-19。照 `docs/qpan-plan.md` 第 5 节做（名字怎么定下来的也记在那一节）。名字：中文「QPan金融终端」，英文和文件名 `QPan-Terminal`，简称 QPan。
 
 ## 结论
 
@@ -93,6 +93,6 @@
 ## 六、留给 leader 的
 
 - `stockagent/server/agent/notify.py`：第 66 行 `DEFAULT_TITLE = "看盘助手"` 建议改成 `"QPan金融终端"`；第 668 行测试通知的文字建议改成「这是 QPan金融终端发的测试通知。收到这条，说明这个渠道配好了。」。`tests/test_agent_notify.py` 第 421 行只看开头是不是「测试通知」，改这两处不影响它。
-- `docs/qfin-*.md` 这几个文件名没动（包括这份）。
+- `docs/qpan-*.md` 这几个文件名没动（包括这份）。
 - 我自己定的几件事，不合适就改：.app 用中文名、dmg 和 exe 用英文名；网页 `short_name` 用 QPan、iPhone 显示名和 `apple-mobile-web-app-title` 用全名；MCP 命令里建议的名字 `qpan`；Colab 笔记本里看得见的名字（标记、`QPAN`、工作目录、云端硬盘文件夹）跟着改；README、CLAUDE.md 开头各加了一句说明以前叫什么。
 - 版本号没改（还是 0.2.0）。发版时 release 里的文件名照新的 `QPan-Terminal-<版本>-…`，CLAUDE.md 已经改了。
