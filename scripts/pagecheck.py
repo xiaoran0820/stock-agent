@@ -2,7 +2,8 @@
 
 用法：python3 pagecheck.py <服务地址> <输出目录> <页面清单.json> [--dpr 1]
 页面清单：[{"name": "pulse", "hash": "#/pulse", "widths": [1440, 1024, 390], "themes": ["dark", "light"],
-           "shot": true, "after": "要在截图前跑的一段 JS（可不给）", "settle": 1.0}]
+           "shot": true, "after": "要在截图前跑的一段 JS（可不给）", "settle": 1.0, "height": 1000}]
+"height" 不给时按宽度取（1440 → 900、1024 → 768、390 → 844）。
 每一页每种宽度、主题都重新载入一次，记下：最后停在哪个地址、脚本错误、失败的请求、横向溢出的像素、页面里的大标题。
 """
 import base64
@@ -149,7 +150,7 @@ def settle(page, quiet=1.0, limit=25.0):
 
 
 def check(page, base, item, width, theme, out, dpr):
-    height = HEIGHTS.get(width, 900)
+    height = item.get("height") or HEIGHTS.get(width, 900)
     mobile = width < 600
     page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=dpr if not mobile else 2,
               mobile=mobile)

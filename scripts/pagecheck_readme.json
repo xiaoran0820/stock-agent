@@ -1,0 +1,44 @@
+[
+ {
+  "name": "market",
+  "hash": "#/market/600519.SH",
+  "widths": [
+   1440
+  ],
+  "themes": [
+   "dark"
+  ],
+  "shot": true,
+  "settle": 1.5,
+  "height": 1000,
+  "after": "localStorage.setItem('sa-assist','closed'); localStorage.setItem('sa-guide', JSON.stringify({done:{},folded:false,closed:true})); setTimeout(() => location.reload(), 50); 1"
+ },
+ {
+  "name": "pulse",
+  "hash": "#/pulse",
+  "widths": [
+   1440
+  ],
+  "themes": [
+   "dark"
+  ],
+  "shot": true,
+  "settle": 1.5,
+  "height": 1000,
+  "after": "localStorage.setItem('sa-assist','closed'); localStorage.setItem('sa-guide', JSON.stringify({done:{},folded:false,closed:true})); setTimeout(() => location.reload(), 50); 1"
+ },
+ {
+  "name": "review-stock",
+  "hash": "#/review/600519.SH",
+  "widths": [
+   1440
+  ],
+  "themes": [
+   "dark"
+  ],
+  "shot": true,
+  "settle": 1.5,
+  "height": 1000,
+  "after": "localStorage.setItem('sa-assist','closed'); localStorage.setItem('sa-guide', JSON.stringify({done:{},folded:false,closed:true})); setTimeout(() => location.reload(), 50); 1"
+ }
+]
