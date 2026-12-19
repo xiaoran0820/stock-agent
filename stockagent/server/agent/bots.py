@@ -123,6 +123,10 @@ TASK_PRESETS = [
     {"id": "signals", "name": "自选股的策略信号", "tool": "get_strategy_signals",
      "args": {"watchlist": True, "strategy": "ma_cross"},
      "schedules": [{"kind": "daily", "time": "15:45", "weekdays": [0, 1, 2, 3, 4]}]},
+    # 复盘模块的（docs/qfin-plan.md 3.3）。18:00：龙虎榜这类盘后数据多半已经出来；涨跌家数、行业的快照在下一个交易日
+    # 开盘前都还是这一天收盘时的。没装复盘模块时不列（meta 按工具在不在筛）。
+    {"id": "review", "name": "每日复盘", "tool": "review_daily", "args": {},
+     "schedules": [{"kind": "daily", "time": "18:00", "weekdays": [0, 1, 2, 3, 4]}]},
 ]
 
 
@@ -270,6 +274,8 @@ def render_result(result: ToolResult) -> str:
     data = result.data if isinstance(result.data, dict) else {"result": result.data}
     if result.is_error:
         return "没取到：" + str(data.get("error") or "工具出错")
+    if isinstance(data.get("notify_text"), str) and data["notify_text"].strip():
+        return data["notify_text"].strip()          # 工具自己写好了发通知用的文字（每日复盘），照发
     return "\n".join(render(data)).strip() or "（没有内容）"
 
 
@@ -372,11 +378,13 @@ class Bots:
     def meta(self) -> dict:
         """页面要的：角色、能叫醒 Bot 的事件、模板、定时任务能用的工具、最密多久一次。"""
         tools = [{"name": e.name, "title": e.title} for e in self.svc.catalog.entries() if e.trusted_read]
+        have = {t["name"] for t in tools}
         return {"roles": [{"id": k, **v} for k, v in ROLES.items()],
                 "events": [{"topic": k, "label": v["label"],
                             "filters": [{"key": f, "label": t} for f, t in v["filters"].items()]}
                            for k, v in EVENTS.items()],
-                "bot_presets": BOT_PRESETS, "task_presets": TASK_PRESETS, "task_tools": tools,
+                "bot_presets": BOT_PRESETS, "task_presets": [p for p in TASK_PRESETS if p["tool"] in have],
+                "task_tools": tools,
                 "min_bot_minutes": MIN_BOT_MINUTES, "min_task_minutes": MIN_TASK_MINUTES, "states": STATES,
                 "connected": bool(self.connected()),
                 "notes": ["Bot 只在「设置 → AI 接口」接入以后运行；定时任务不用模型，没接入也能用。",

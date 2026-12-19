@@ -717,7 +717,7 @@ def register(deps) -> dict:
 
     @app.get("/api/agent/skills")
     def agent_skills():
-        return {"skills": service.skills.list(), "presets": SKILL_PRESETS}
+        return {"skills": service.skills.list(), "builtin": service.skills.builtins(), "presets": SKILL_PRESETS}
 
     @app.post("/api/agent/skills")
     def agent_skill_add(body: SkillBody):
@@ -731,7 +731,7 @@ def register(deps) -> dict:
 
     @app.delete("/api/agent/skills/{sid}")
     def agent_skill_delete(sid: str):
-        if not service.skills.delete(sid[:40]):
+        if not _own(service.skills.delete, sid[:40]):
             raise HTTPException(404, "没有这个技能")
         return {"ok": True}
 

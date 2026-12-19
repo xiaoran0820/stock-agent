@@ -231,7 +231,22 @@ export async function skillsPage(view) {
         : [emptyRow("还没有技能。把常做的事（复盘、盘前看什么）写成几步，以后在输入框里打「/名字」就照着做。")]),
       notes(["在输入框里打「/名字 要说的话」：这一轮带上这个技能的全文。打 / 会列出开着的技能。",
         "技能是你写好的做事方法：它不能替你批准任何操作，也改不了软件的规则（不荐股，权限由软件管）。",
-        "关着的技能不出现在列表里，也叫不出来。"])));
+        "关着的技能不出现在列表里，也叫不出来。"])),
+    ...((data.builtin || []).length ? [group("自带的技能", {},
+      ...data.builtin.map((s) => builtinRow(view, s)),
+      notes(["自带的技能不能改、不能删，可以关掉。想按自己的习惯改，就照着它新建一份同名的，之后用的是你写的那个。",
+        "它们要用的工具来自对应的模块，那个模块没装上时不出现。"]))] : []));
+}
+
+function builtinRow(view, s) {
+  const more = h("button", { class: "icon-btn", type: "button", "aria-label": `「${s.name}」的更多操作`, "aria-haspopup": "menu" }, icon("more"));
+  more.addEventListener("click", () => openMenu(more, [
+    { label: "照着它新建一份", icon: "pencil", onClick: () => editSkill(view, null, s) },
+  ], "技能的操作"));
+  return h("div", { class: "set-row ag-item" },
+    h("div", { class: "label" }, h("button", { class: "ag-name ag-mono", type: "button", onClick: () => editSkill(view, null, s) }, `/${s.name}`),
+      h("small", {}, [s.description, "软件自带", `${s.chars} 字`].filter(Boolean).join(" · "))),
+    toggle(s.enabled, "开着", async (on) => { await agentApi.saveSkill(s.id, { enabled: on }); view.refresh(); }), more);
 }
 
 function skillRow(view, s) {

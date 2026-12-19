@@ -1,1 +1,277 @@
-/* 复盘和体检：每日复盘、个股体检。只用 app.css 里的令牌和通用件（docs/qfin-plan.md 3.3）。 */
+/* 复盘页（js/review/）：每日复盘、以前的复盘、个股体检（docs/qfin-plan.md 3.3）。
+   只用 app.css 的令牌和通用件，数值从价格行为页（pa.css）的卡片推过来，两页并排放在工作区里时看着是一套：
+   · 卡片头 38 高（--panel-head-h）、内边距 14（--pad）、行 30（--row）、正文 13 / 表格 12 / 小字 11
+   · 内容区宽 ≥ 940（和回测、价格行为同一个断点）排两栏，宽的段（指数、盘面、自选股、走势、信号、新闻、清单）占一整行；
+     窄于 940 排成一列。窄屏的宽表格在 .table-wrap 里自己横着滚，不把页面撑宽
+   · 颜色：红绿只给涨跌（价格、回测收益、资金净额的正负）；「没取到」用琥珀（--watch = 留意，不是出错）；
+     核对清单的「是 / 否」都用中性色——清单不打分，「是」不等于好，「否」也不等于坏；橙只给焦点 */
+
+/* ---------------------------------------------------------------- 工具栏 ---- */
+.rv-bar { margin: calc(-1 * var(--sp-1)) 0 var(--sp-4); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.rv-bar:empty { display: none; }
+.rv-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.rv-bar-row .grow { flex: 1 1 auto; }
+.rv-bar-row .text-btn { padding-left: 0; }
+.rv-bar-hint { min-width: 0; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.rv-pick { flex: 1 1 220px; min-width: 0; max-width: 320px; }
+.rv-pick .search { max-width: none; }
+.rv-ask:empty { display: none; }
+.rv-bar .btn .spinner { width: 12px; height: 12px; }
+@container stage (max-width: 599px) {
+  .rv-pick { flex: 1 1 100%; max-width: none; }
+  .rv-bar-hint { flex: 1 1 100%; }
+}
+
+/* 正在重新生成、重新体检（已经有结果时）：旧结果调暗、不能点，新的到了就换上 */
+.rv-body { transition: opacity var(--slow) var(--ease); }
+.rv-body.is-busy { opacity: .45; pointer-events: none; }
+.rv-body > .error-box { margin-bottom: var(--sp-4); }
+.rv-body .toc { margin-bottom: var(--sp-4); }
+
+/* 这一份的一句话摘要：结果的第一行 */
+.rv-headline { max-width: 60em; margin: 0 0 var(--sp-4); font-size: var(--fs); line-height: var(--lead-prose); color: var(--text); text-wrap: pretty; }
+
+/* ------------------------------------------------------------ 两栏布局 ---- */
+.rv-grid { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); align-items: start; }
+.rv-grid > * { min-width: 0; }
+@container stage (min-width: 940px) {
+  .rv-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv-grid > .rv-wide { grid-column: 1 / -1; }
+}
+
+/* ---------------------------------------------------------------- 卡片 ---- */
+.rv-card { scroll-margin-top: calc(var(--top) + var(--sp-3)); }
+.rv-card-head { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--panel-head-h); padding: 0 var(--pad); border-bottom: 1px solid var(--line); }
+.rv-card-head h2 { flex: 1 1 auto; min-width: 0; font-size: var(--fs-sm); font-weight: 600; }
+.rv-card-head .fn-refs { margin-left: var(--sp-1); font-weight: 400; }
+.rv-aside { flex: none; display: flex; align-items: center; gap: var(--sp-2); max-width: 60%; font-size: var(--fs-xs); color: var(--text-2); text-align: right; }
+.rv-aside b { color: var(--text); font-weight: 600; }
+.rv-aside .text-btn { padding-left: 0; font-size: var(--fs-xs); }
+.rv-card-body { display: grid; gap: var(--sp-3); padding: var(--sp-3) var(--pad) var(--pad); }
+.rv-card-body > * { min-width: 0; }
+/* 表格贴着卡片的左右边，和价格行为页的卡片一样 */
+.rv-card-body > .table-wrap, .rv-side > .table-wrap { margin: 0 calc(-1 * var(--pad)); }
+.rv-side > .table-wrap { margin: 0; }
+.rv-card .empty-state { padding: var(--sp-2) 0; }
+
+/* 没取到 / 沿用上一次的：卡片里的第一行 */
+.rv-missing {
+  display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--watch-line); border-radius: var(--r-sm); background: var(--watch-wash);
+  font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text);
+}
+.rv-missing svg { flex: none; width: var(--icon-sm); height: var(--icon-sm); margin-top: 2px; color: var(--watch-text); }
+.rv-reused { font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--watch-text); }
+
+/* 一段的补充说明、数据源的提示：小字，一行一条 */
+.rv-notes { display: grid; gap: var(--sp-1); }
+.rv-notes li { position: relative; padding-left: var(--sp-3); font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.rv-notes li::before { content: ""; position: absolute; left: 1px; top: .66em; width: 4px; height: 4px; border-radius: 50%; background: var(--text-3); }
+.rv-disclaimer { font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+
+.rv-dim { color: var(--text-2); }
+.rv-line { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.rv-line .num { color: var(--text); }
+.rv-line .num.up { color: var(--up-text); }
+.rv-line .num.down { color: var(--down-text); }
+
+/* 股票的名字：链接到它的体检 */
+.rv-stock { display: inline-flex; align-items: baseline; gap: var(--sp-1h); min-width: 0; color: var(--text); text-decoration: none; }
+.rv-stock b { font-weight: 600; text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+.rv-stock .code { font: var(--fs-xs) var(--font-num); color: var(--text-2); }
+@media (hover: hover) { .rv-stock:hover b { text-decoration-color: var(--text-2); } }
+
+/* ---------------------------------------------------------------- 数字格 ---- */
+/* 指数、走势的关键数：照 app.css 的 .metric，格子之间一条细线 */
+.rv-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 calc(-1 * var(--pad)); border-bottom: 1px solid var(--line); overflow: hidden; }
+@container stage (min-width: 560px) { .rv-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container stage (min-width: 940px) { .rv-tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@container stage (min-width: 940px) { #rv-trend .rv-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.rv-tiles-tight { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container stage (min-width: 560px) { .rv-tiles.rv-tiles-tight { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container stage (min-width: 940px) { .rv-tiles.rv-tiles-tight { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* 最后一行没排满时，最后一格横跨剩下的列，不留一块没有边线的空洞（估值少了股息率是 5 格、指数 10 格排 3 列……）。
+   列数随宽度变，所以每一档各写一遍：基础 2 列，560 起 3 列，940 起普通的 5 列、走势位置 4 列、紧凑的仍是 3 列 */
+.rv-tiles > .rv-tile:last-child:nth-child(2n+1) { grid-column: span 2; }
+@container stage (min-width: 560px) {
+  .rv-tiles > .rv-tile:last-child:nth-child(2n+1) { grid-column: auto; }
+  .rv-tiles > .rv-tile:last-child:nth-child(3n+1) { grid-column: span 3; }
+  .rv-tiles > .rv-tile:last-child:nth-child(3n+2) { grid-column: span 2; }
+}
+@container stage (min-width: 940px) {
+  .rv-tiles:not(.rv-tiles-tight) > .rv-tile:last-child { grid-column: auto; }
+  .rv-tiles:not(.rv-tiles-tight) > .rv-tile:last-child:nth-child(5n+1) { grid-column: span 5; }
+  .rv-tiles:not(.rv-tiles-tight) > .rv-tile:last-child:nth-child(5n+2) { grid-column: span 4; }
+  .rv-tiles:not(.rv-tiles-tight) > .rv-tile:last-child:nth-child(5n+3) { grid-column: span 3; }
+  .rv-tiles:not(.rv-tiles-tight) > .rv-tile:last-child:nth-child(5n+4) { grid-column: span 2; }
+  #rv-trend .rv-tiles > .rv-tile:last-child { grid-column: auto; }
+  #rv-trend .rv-tiles > .rv-tile:last-child:nth-child(4n+1) { grid-column: span 4; }
+  #rv-trend .rv-tiles > .rv-tile:last-child:nth-child(4n+2) { grid-column: span 3; }
+  #rv-trend .rv-tiles > .rv-tile:last-child:nth-child(4n+3) { grid-column: span 2; }
+}
+.rv-card-body > .rv-tiles:first-child { margin-top: calc(-1 * var(--sp-3)); }
+.rv-card-body > .rv-tiles:not(:first-child) { border-top: 1px solid var(--line); }
+/* 格子排在一张卡的最后时直接贴到卡的下边：卡自己的边框就是格子的底线，不再空出一截内边距 */
+.rv-card-body > .rv-tiles:last-child { margin-bottom: calc(-1 * var(--pad)); border-bottom: 0; }
+.rv-tile { min-width: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2h) var(--pad); box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line); }
+.rv-tile .k { font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-tile .v { margin: 2px 0; font: 400 var(--fs-num)/1.35 var(--font-num); letter-spacing: var(--track-tight); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-tile .s { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-2); font-size: var(--fs-xs); color: var(--text-2); }
+.rv-tile .s .num { font-size: var(--fs-sm); }
+.rv-date { color: var(--watch-text); }
+
+/* 涨跌家数、涨跌停：一排小计数 */
+.rv-counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
+.rv-counts > div { display: grid; gap: 2px; }
+.rv-counts .k { font-size: var(--fs-xs); color: var(--text-2); }
+.rv-counts b { font: 500 var(--fs-lg)/1.3 var(--font-num); letter-spacing: var(--track-tight); }
+
+/* 收起来的细节（涨跌幅分布） */
+.rv-more summary { width: fit-content; font-size: var(--fs-sm); color: var(--text); cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
+@media (hover: hover) { .rv-more summary:hover { text-decoration-color: var(--text-2); } }
+.rv-more[open] summary { margin-bottom: var(--sp-2); }
+.rv-buckets td.rv-bar-cell { width: 55%; }
+.rv-hbar { display: block; width: calc(var(--w, 0) * 100%); min-width: 1px; height: 8px; border-radius: 0 var(--r-xs) var(--r-xs) 0; background: var(--text-4); }
+.rv-hbar.up { background: var(--up); }
+.rv-hbar.down { background: var(--down); }
+
+/* ---------------------------------------------------------------- 排行 ---- */
+/* 并排的两三块（行业涨幅 / 跌幅；涨跌停 / 龙虎榜 / 资金）：窄的时候上下排 */
+.rv-pair, .rv-three { display: grid; gap: var(--sp-4); grid-template-columns: minmax(0, 1fr); }
+@container stage (min-width: 560px) { .rv-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container stage (min-width: 940px) { .rv-three { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rv-side { display: grid; gap: var(--sp-2); align-content: start; min-width: 0; }
+.rv-side h3 { font-size: var(--fs-xs); font-weight: 400; color: var(--text-3); }
+.rv-side h4 { margin-top: var(--sp-1); font-size: var(--fs-xs); font-weight: 400; color: var(--text-2); }
+.rv-rank { display: grid; counter-reset: rv; border-top: 1px solid var(--line); }
+.rv-rank li {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-2);
+  min-height: var(--row); padding: 3px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); counter-increment: rv;
+}
+.rv-rank li::before { content: counter(rv); font: var(--fs-2xs) var(--font-num); color: var(--text-3); }
+.rv-rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-rank-name small { margin-left: var(--sp-1h); font-size: var(--fs-xs); color: var(--text-2); }
+.rv-rank .rv-dim { font-size: var(--fs-xs); white-space: nowrap; }
+.rv-rank li > .num:last-child { min-width: 64px; text-align: right; white-space: nowrap; }
+/* 只有名字和一个数的排行（龙虎榜、资金） */
+.rv-rank.is-plain li { grid-template-columns: 18px minmax(0, 1fr) auto; }
+
+/* 连板梯队 */
+.rv-ladder { display: grid; border-top: 1px solid var(--line); }
+.rv-ladder li { display: grid; grid-template-columns: 44px 40px minmax(0, 1fr); gap: var(--sp-2); padding: var(--sp-1h) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: var(--lead-note); }
+.rv-ladder b { font-weight: 600; }
+.rv-ladder .rv-dim { font-size: var(--fs-xs); }
+
+/* ---------------------------------------------------------------- 表格 ---- */
+.rv-table table.data { min-width: 100%; }
+.rv-watch td.text { min-width: 132px; }
+.rv-watch td.text .tag { margin-left: var(--sp-1h); }
+.rv-row-note { display: block; margin-top: 1px; font-size: var(--fs-2xs); color: var(--watch-text); white-space: normal; }
+.rv-watch td.rv-off { color: var(--watch-text); }
+.rv-watch td.wrap { min-width: 220px; }
+.rv-changed { display: grid; gap: 2px; font-size: var(--fs-xs); line-height: var(--lead-note); color: var(--text-2); }
+.rv-changed b { font-weight: 600; color: var(--text); }
+.rv-signals tr.is-changed td { background: var(--watch-wash); }
+.rv-signals tr.is-changed td:first-child { box-shadow: inset 2px 0 0 var(--watch); }
+.rv-signals .sig-state { font-size: var(--fs-sm); }
+/* 窄的时候自选股表、信号表要横着滚：第一列（股票 / 策略）钉在左边，滚过去也知道是哪一行。做法和选股结果表一样
+   （app.css 的 .sc-table）；宽的时候表放得下、不滚，就不钉，免得第一列后面多一条竖线 */
+@container stage (max-width: 859px) {
+  .rv-watch th:first-child, .rv-watch td:first-child, .rv-signals th:first-child, .rv-signals td:first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 0 var(--line);
+  }
+  .rv-watch th:first-child, .rv-signals th:first-child { z-index: 2; }
+  .rv-signals tr.is-changed td:first-child { background: linear-gradient(var(--watch-wash), var(--watch-wash)), var(--panel);
+    box-shadow: inset 2px 0 0 var(--watch), 1px 0 0 var(--line); }
+}
+/* 关键位、财报两张小表在 560 以下才放不下（390 宽时差 50~150 像素），也钉住第一列 */
+@container stage (max-width: 559px) {
+  .rv-levels th:first-child, .rv-levels td:first-child, .rv-fin th:first-child, .rv-fin td:first-child {
+    position: sticky; left: 0; z-index: 1; background: var(--panel); box-shadow: 1px 0 0 var(--line);
+  }
+  .rv-levels th:first-child, .rv-fin th:first-child { z-index: 2; }
+}
+.rv-mini td:first-child { color: var(--text-2); }
+.rv-fin th:first-child { color: var(--text-3); }
+.rv-fin td:first-child { min-width: 72px; }
+
+/* 核对清单：条件 / 结果 / 取到的数。分组一行小标题；结果只用中性色的深浅 */
+.rv-check td.wrap { min-width: 180px; max-width: 420px; }
+.rv-check td.rv-basis { min-width: 200px; max-width: none; color: var(--text-2); font-family: var(--font-ui); }
+.rv-check th[scope="colgroup"] {
+  position: static; height: auto; padding: var(--sp-2h) var(--cell-pad) var(--sp-1h) calc(var(--cell-pad) + 4px);
+  text-align: left; font-size: var(--fs-xs); color: var(--text-3); background: var(--w-025); border-bottom: 1px solid var(--line);
+}
+.rv-check td.is-yes { font-weight: 600; color: var(--text); }
+.rv-check td.is-no { color: var(--text-2); }
+.rv-check td.is-unknown { color: var(--watch-text); }
+.rv-check td.is-na { color: var(--text-3); }
+.rv-check td:nth-child(2) { width: 64px; text-align: left; }
+
+/* ---------------------------------------------------------------- 列表 ---- */
+/* 警报、事件：左边一列时间，右边内容 */
+.rv-feed { display: grid; border-top: 1px solid var(--line); }
+/* 排在卡的最前面时，卡头的底线就是它的顶线：不再画第二条，第一行离卡头和行与行之间一样远 */
+.rv-card-body > .rv-feed:first-child { margin-top: calc(-1 * var(--sp-3)); border-top: 0; }
+.rv-feed li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: var(--lead-note); }
+.rv-feed li:last-child { border-bottom: 0; }
+.rv-when { display: grid; align-content: start; font-size: var(--fs-xs); color: var(--text-2); }
+.rv-when small { font-size: var(--fs-2xs); color: var(--text-3); }
+.rv-feed p { margin-top: 1px; color: var(--text-2); text-wrap: pretty; }
+.rv-feed .tag { vertical-align: 1px; }
+
+/* 以前的复盘 */
+.rv-days { display: grid; border-top: 1px solid var(--line); }
+.rv-days li { border-bottom: 1px solid var(--line); }
+.rv-days a {
+  display: grid; grid-template-columns: 116px minmax(0, 1fr) auto; align-items: baseline; gap: var(--sp-3);
+  min-height: 44px; padding: var(--sp-2h) var(--sp-2); color: var(--text); text-decoration: none; font-size: var(--fs-sm); line-height: var(--lead-note);
+}
+.rv-day { font-weight: 600; white-space: nowrap; }
+.rv-day small { margin-left: var(--sp-1h); font-family: var(--font-ui); font-weight: 400; font-size: var(--fs-xs); color: var(--text-2); }
+.rv-day-line { min-width: 0; color: var(--text-2); text-wrap: pretty; }
+.rv-days .rv-dim { font-size: var(--fs-xs); white-space: nowrap; }
+@media (hover: hover) { .rv-days a:hover { background: var(--hover); } .rv-days a:hover .rv-day-line { color: var(--text); } }
+@container stage (max-width: 559px) {
+  .rv-days a { grid-template-columns: minmax(0, 1fr) auto; }
+  .rv-day-line { grid-column: 1 / -1; grid-row: 2; }
+}
+.rv-days + .hint { margin-top: var(--sp-3); }
+
+/* ---------------------------------------------------------------- 体检 ---- */
+/* 52 周区间：一条细轨，一个刻度（只是位置的示意，数在下面的格子里） */
+.rv-range { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--text-2); }
+.rv-range-track { position: relative; height: 4px; border-radius: var(--r-pill); background: var(--w-07); }
+.rv-range-track i { position: absolute; top: 50%; width: 2px; height: 14px; margin-left: -1px; border-radius: 1px; background: var(--text); transform: translateY(-50%); }
+
+/* 价格行为：结论一行（「按规则成立 / 观察 / 不做」），下面是六问、闸门、关键位 */
+.rv-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1h) var(--sp-2); font-size: var(--fs); }
+.rv-verdict b { font-size: var(--fs-lg); font-weight: 600; }
+.rv-verdict[data-action="observe"] b { color: var(--watch-text); }
+.rv-verdict .rv-dim { font-size: var(--fs-xs); }
+.rv-reason { font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); text-wrap: pretty; }
+.rv-dl { display: grid; }
+.rv-row { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-1h) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); line-height: var(--lead-note); }
+.rv-row:first-child { padding-top: 0; }
+.rv-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.rv-row dt { color: var(--text-2); }
+.rv-row dd { min-width: 0; color: var(--text); text-wrap: pretty; }
+@container stage (max-width: 419px) { .rv-row { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+.rv-gates { display: grid; gap: var(--sp-1h); }
+.rv-gates li { display: grid; grid-template-columns: var(--icon-sm) minmax(0, 1fr); gap: var(--sp-2); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+.rv-gates li svg { width: var(--icon-sm); height: var(--icon-sm); margin-top: 3px; }
+.rv-gates li b { font-weight: 600; color: var(--text); }
+.rv-gates li.is-pass svg { color: var(--text); }
+.rv-gates li.is-fail svg { color: var(--watch-text); }
+
+/* 空着的时候：说明 + 几个例子 */
+.rv-empty .empty-state { padding-left: 0; padding-right: 0; }
+.rv-try { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
+.rv-try .chip { text-decoration: none; }
+.rv-try .chip small { margin-left: 2px; color: var(--text-2); }
+
+/* 触屏：点按目标放大到 44（app.css 的 pointer: coarse 一节同样的数） */
+@media (pointer: coarse) {
+  .rv-stock { min-height: 44px; align-items: center; }
+  .rv-more summary { padding: var(--sp-2h) 0; }
+}
