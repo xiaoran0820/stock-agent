@@ -41,6 +41,12 @@ export const MODULES = [
     keywords: "kb board 看板 总览 热力图 涨跌分布 涨跌榜 全球 外盘 加密货币 crypto 事件 日历 财报 解禁 自选表 分组 公式 选股 数据源 订单流 录制" },
   { id: "screen", label: "选股", icon: "screen", need: "screen", view: ScreenView, tab: true, keywords: "xg screen 选股记录" },
   { id: "backtest", label: "回测", icon: "backtest", view: BacktestView, tab: true, keywords: "hc backtest 策略 强化学习 对比 寻优" },
+  // 盘面（docs/qfin-plan.md 3.2，后端 server/pulse，iPhone 版没有）：涨停梯队、龙虎榜、资金流向；不进窄屏标签栏
+  { id: "pulse", label: "盘面", icon: "pulse", need: "pulse", backend: "pulse", load: () => import("./pulse/view.js"), css: ["/css/pulse.css"],
+    keywords: "pm pulse 盘面 涨停 连板 梯队 炸板 跌停 龙虎榜 席位 资金流向 主力 板块资金" },
+  // 复盘和体检（docs/qfin-plan.md 3.3，后端 server/review，iPhone 版没有）：每日复盘、个股体检（#/review/<代码>）；不进窄屏标签栏
+  { id: "review", label: "复盘", icon: "review", need: "review", backend: "review", load: () => import("./review/view.js"), css: ["/css/review.css"],
+    keywords: "fp review 复盘 每日复盘 体检 核对清单 多空对照" },
   // 价格行为（终端版方案 4.4）：后端是 server/pa，iPhone 版没有。不进窄屏标签栏（标签栏最多 5 个模块 + 助手）：
   // 窄屏从顶上的「更多」、命令面板、行情详情的按钮进来
   { id: "pa", label: "价格行为", icon: "pa", need: "pa", backend: "pa", load: () => import("./pa/view.js"), css: ["/css/pa.css"],
