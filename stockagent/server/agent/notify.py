@@ -1,4 +1,4 @@
-"""第 9 项：通知渠道——Telegram、飞书、Discord、PushPlus。
+"""第 9 项：通知渠道——Telegram、飞书、Discord、PushPlus，2026-12-19 加了钉钉、企业微信、邮件（SMTP）。
 
 用户在「助手设置 → 通知」里加渠道；助手（send_notification 工具）、Bot、定时任务只能往这些配好的渠道发，
 地址和密钥都不能由模型给（方案 8.10：向外发送的工具只发往用户自己配好的去处）。
@@ -11,7 +11,12 @@
   （requests 的 trust_env 关掉，代理按系统设置另外取）；连接 5 秒、读 10 秒超时；失败照实记下、照实返回
   （哪一家、HTTP 状态、服务商的错误码和说明），说明里不带密钥。
 - 每次发送记一条（notify_log，最多留 500 条）。每个渠道每分钟最多发几条先在本机拦下（各家都限频，PushPlus 最严）。
-- 各家接口照官方文档写（12-09 核对，出处在 docs/tx-agent-notes.md 第 9 节）。**没有连过真实的服务**，只对本机的模拟服务验证过。
+- 各家接口照官方文档写（前四家 12-09 核对，出处在 docs/tx-agent-notes.md 第 9 节；钉钉、企业微信、邮件 12-19 核对，
+  出处在 docs/qfin-extras-notes.md）。**没有连过真实的服务**，只对本机的模拟服务验证过。
+- 钉钉、企业微信的 webhook 地址把令牌放在查询参数里（access_token= / key=）：给页面看时打码的是参数的值。
+- 邮件走 SMTP（Python 自带的 smtplib）：只用 SSL/TLS 直连或 STARTTLS，服务器不支持 STARTTLS 就不发、不退回明文
+  （不加密只许发往这台电脑自己，给本机的模拟服务用）；证书照系统的根证书校验；向服务器报的主机名是 [127.0.0.1]、
+  邮件编号用发件人的域名，不带这台电脑的名字。
 - **订阅事件**（notify_subs）：渠道可以订图表警报触发了（可只订某只股票）、Bot 或群组跑完了、定时任务跑完了（可只订某一个、
   只订某几种结果）。事件来自模块的事件总线（chart.alert_fired、agent.run_finished）；在发事件的线程里只查表、排队，
   由一个后台线程依次发（最多排 200 条，再多的记一条没发），不拖住警报和 Bot。同一件事同一个渠道只发一次。订阅只能由用户
@@ -27,13 +32,18 @@ import json
 import logging
 import queue
 import re
+import smtplib
+import socket
+import ssl
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 import requests
 
@@ -63,7 +73,7 @@ MAX_LOG = 500
 MAX_CHANNELS = 30
 MAX_NAME = 40
 MAX_INPUT = 20_000              # 一次最多交来这么多字（再按各家的上限截）
-DEFAULT_TITLE = "看盘助手"
+DEFAULT_TITLE = "QPan金融终端"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 MASK = "••••"
 MAX_SUBS = 100
@@ -96,6 +106,8 @@ class Field:
     required: bool = True
     default: str = ""
     address: bool = False       # 决定发往哪台主机的那一项：改了它，别的密钥要重填
+    choices: tuple = ()         # 只能从这几个里选：((值, 名字), ...)，页面上画成下拉框
+    hidden: tuple = ()          # choices 里页面上不给选的值（只有已经是这个值时才显示出来）
 
 
 KINDS: dict[str, dict] = {
@@ -142,6 +154,49 @@ KINDS: dict[str, dict] = {
         "note": "标题最多 100 字、内容最多 2 万字；PushPlus 限每分钟 5 条、同样的内容每小时 3 条，"
                 "没实名认证的账号发不出去。它回「成功」只说明请求收下了，送没送到要在它的发送记录里看。",
     },
+    "dingtalk": {
+        "label": "钉钉",
+        "fields": (
+            Field("webhook", "Webhook 地址", "群设置 → 机器人 → 添加机器人 → 自定义，安全设置选好以后复制它给的 Webhook 地址"
+                  "（形如 https://oapi.dingtalk.com/robot/send?access_token=一串字符）", secret=True, address=True),
+            Field("sign_secret", "加签密钥", "安全设置里选了「加签」才填，是 SEC 开头的那一串", secret=True, required=False),
+            Field("keyword", "关键词", "安全设置里选了「自定义关键词」的，填其中一个；消息里没有它时，加在最前面再发",
+                  required=False),
+        ),
+        "per_minute": 20,
+        "note": "按文字消息发。钉钉限每个机器人每分钟 20 条，超了会被限流 10 分钟；文档没写文字消息最长多少，"
+                "这里超过 18 KB 截断并注明。安全设置（关键词、加签、IP 白名单）至少要选一种，没过的发不出去。",
+    },
+    "wecom": {
+        "label": "企业微信",
+        "fields": (
+            Field("webhook", "Webhook 地址", "群聊右上角 → 消息推送（以前叫群机器人）→ 添加，复制它给的 Webhook 地址"
+                  "（形如 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=一串字符）", secret=True, address=True),
+        ),
+        "per_minute": 20,
+        "note": "按文字消息发，一条最多 2048 个字节（汉字一个算 3 个，大约 680 字），超了截断并注明；"
+                "企业微信限每个机器人每分钟 20 条。",
+    },
+    "email": {
+        "label": "邮件",
+        "fields": (
+            Field("smtp_host", "发信服务器", "邮箱设置里「SMTP 服务」那一节写的发信服务器地址（只填主机名，比如 smtp.example.com）",
+                  address=True),
+            Field("smtp_port", "端口", "SSL/TLS 一般是 465，STARTTLS 一般是 587", required=False, default="465",
+                  address=True),
+            Field("security", "加密方式", "照邮箱的说明选；不会退回不加密的连接", required=False, default="ssl",
+                  choices=(("ssl", "SSL/TLS（一连上就加密）"), ("starttls", "STARTTLS（连上以后升级成加密）"),
+                           ("none", "不加密（只能发往这台电脑自己，给本机的模拟服务用）")), hidden=("none",)),
+            Field("username", "账号", "登录发信服务器的账号，一般就是邮箱地址"),
+            Field("password", "密码或授权码", "很多邮箱不让用登录密码发信，要在邮箱设置里另外生成「授权码」或"
+                  "「应用专用密码」，填那个", secret=True),
+            Field("from_addr", "发件人", "不填就用账号；账号不是邮箱地址的要填", required=False),
+            Field("to_addrs", "收件人", "可以填几个，用逗号隔开，最多 10 个"),
+        ),
+        "per_minute": 10,
+        "note": "按纯文字邮件发，标题就是通知的标题。软件这边限每分钟 10 封（邮箱服务商一般也限发信频率）；"
+                "「已发送」是发信服务器收下了，进没进收件箱、有没有被当成垃圾邮件要去邮箱里看。",
+    },
 }
 
 TELEGRAM_TOKEN = re.compile(r"^\d{3,20}:[A-Za-z0-9_-]{20,100}$")
@@ -149,6 +204,18 @@ TELEGRAM_CHAT = re.compile(r"^(-?\d{1,20}|@[A-Za-z][A-Za-z0-9_]{3,64})$")
 FEISHU_PATH = re.compile(r"^/open-apis/bot/v2/hook/[A-Za-z0-9_-]{8,128}$")
 DISCORD_PATH = re.compile(r"^/api(/v\d{1,2})?/webhooks/\d{5,30}/[A-Za-z0-9_.-]{20,200}$")
 PLAIN_SECRET = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+DINGTALK_PATH = "/robot/send"
+DINGTALK_TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+DINGTALK_SECRET = re.compile(r"^SEC[A-Za-z0-9_-]{8,200}$")
+WECOM_PATH = "/cgi-bin/webhook/send"
+WECOM_KEY = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+HOST_NAME = re.compile(rf"^(?=.{{1,253}}$){_LABEL}(?:\.{_LABEL})*$")
+EMAIL_ADDR = re.compile(rf"^[A-Za-z0-9.!#$%&'*+/=?^_`{{|}}~-]{{1,64}}@{_LABEL}(?:\.{_LABEL})+$")
+MAX_RECIPIENTS = 10
+SMTP_TIMEOUT = 10.0             # 连接和每一步读写的超时（smtplib 只有一个超时）
+EHLO_NAME = "[127.0.0.1]"       # 向邮件服务器报的主机名：不报这台电脑的名字（可能带着用户的名字）
+EMAIL_SUBJECT = "通知"          # 没给标题时邮件的标题
 
 FEISHU_HINTS = {          # 飞书自定义机器人文档里列的错误码
     9499: "请求格式不对",
@@ -162,6 +229,27 @@ PUSHPLUS_HINTS = {        # PushPlus 文档的返回码
     905: "PushPlus 账号还没实名认证，实名认证后才能发",
     888: "PushPlus 的积分不够",
     900: "PushPlus 账号被限制了（请求太多）",
+}
+DINGTALK_HINTS = {        # 钉钉自定义机器人文档里列的错误码（12-19 核对）
+    310000: "没过机器人的安全设置：消息里没有关键词、加签不对（核对加签密钥和这台电脑的时间，差一小时以上就不认），"
+            "或者这台电脑的 IP 不在白名单里",
+    400101: "access_token 不存在：核对 Webhook 地址",
+    400106: "机器人不存在：核对 Webhook 地址",
+    400102: "机器人被停用了",
+    400013: "群已经解散了",
+    410100: "发得太快被钉钉限流了（每分钟最多 20 条，超了停 10 分钟）",
+    430101: "消息里有不合规的内容，被钉钉拦下了",
+    430102: "消息里有不合规的内容，被钉钉拦下了",
+    430103: "消息里有不合规的内容，被钉钉拦下了",
+    430104: "消息里有不合规的内容，被钉钉拦下了",
+}
+WECOM_HINTS = {           # 企业微信全局错误码里和群机器人有关的（12-19 核对）
+    93000: "Webhook 地址不对，或者机器人已经被移出群了",
+    93004: "机器人被停用了",
+    45009: "发得太频繁：每个机器人每分钟最多 20 条",
+    45002: "内容太长",
+    44004: "内容是空的",
+    40008: "消息类型不对",
 }
 
 
@@ -216,9 +304,93 @@ def _validate(kind: str, key: str, value: str) -> str:
         if not DISCORD_PATH.match(parts.path.rstrip("/")) or parts.query:
             raise NotifyError("Discord 的 webhook 地址应该形如 https://discord.com/api/webhooks/一串数字/一串字符")
         return url
+    if kind == "dingtalk":
+        return _validate_dingtalk(key, value)
+    if kind == "wecom" and key == "webhook":
+        url = check_url(value, "Webhook 地址")
+        parts = urlsplit(url)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        if parts.path != WECOM_PATH or len(query) != 1 or query[0][0] != "key" or not WECOM_KEY.match(query[0][1]):
+            raise NotifyError("企业微信的 Webhook 地址应该形如 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=一串字符")
+        return url
+    if kind == "email":
+        return _validate_email(key, value)
     if key in ("sign_secret", "token") and not PLAIN_SECRET.match(value):
         raise NotifyError("这一项只能有字母、数字、下划线、减号，8 到 128 个字符：原样复制，别带空格")
     return value
+
+
+def _validate_dingtalk(key: str, value: str) -> str:
+    if key == "webhook":
+        url = check_url(value, "Webhook 地址")
+        parts = urlsplit(url)
+        query = parse_qsl(parts.query, keep_blank_values=True)
+        if (parts.path != DINGTALK_PATH or len(query) != 1 or query[0][0] != "access_token"
+                or not DINGTALK_TOKEN.match(query[0][1])):
+            raise NotifyError("钉钉的 Webhook 地址应该形如 https://oapi.dingtalk.com/robot/send?access_token=一串字符")
+        return url
+    if key == "sign_secret":
+        if not DINGTALK_SECRET.match(value):
+            raise NotifyError("加签密钥是 SEC 开头的一串字母数字：在机器人的安全设置里原样复制，别带空格")
+        return value
+    if key == "keyword":
+        if len(value) > 20 or any(c.isspace() and c != " " for c in value):
+            raise NotifyError("关键词最长 20 个字，不能换行")
+        return value
+    return value
+
+
+def _addresses(raw: str) -> list[str]:
+    return [x.strip() for x in re.split(r"[,，;；\s]+", raw or "") if x.strip()]
+
+
+def _validate_email(key: str, value: str) -> str:
+    if key == "smtp_host":
+        host = value.strip().rstrip(".").lower()
+        if "://" in host or "/" in host or ":" in host:
+            raise NotifyError("发信服务器只填主机名（比如 smtp.example.com），不带 smtp://、端口和路径")
+        if not HOST_NAME.match(host):
+            raise NotifyError("发信服务器的主机名不对：只能有字母、数字、点和减号")
+        return host
+    if key == "smtp_port":
+        if not value.isdigit() or not 1 <= int(value) <= 65535:
+            raise NotifyError("端口要是 1 到 65535 之间的数字（一般是 465 或 587）")
+        return str(int(value))
+    if key == "security":
+        if value not in ("ssl", "starttls", "none"):
+            raise NotifyError("加密方式只能选 SSL/TLS 或 STARTTLS")
+        return value
+    if key == "username":
+        if len(value) > 254 or any(c.isspace() for c in value):
+            raise NotifyError("账号不能有空格，最长 254 个字符")
+        return value
+    if key == "password":
+        if len(value) > 256 or "\n" in value or "\r" in value:
+            raise NotifyError("密码或授权码最长 256 个字符，不能换行")
+        return value
+    if key == "from_addr":
+        if not EMAIL_ADDR.match(value):
+            raise NotifyError("发件人要是一个邮箱地址，比如 me@example.com")
+        return value
+    if key == "to_addrs":
+        addrs = _addresses(value)
+        if not addrs or len(addrs) > MAX_RECIPIENTS:
+            raise NotifyError(f"收件人要填 1 到 {MAX_RECIPIENTS} 个邮箱地址，用逗号隔开")
+        bad = [a for a in addrs if not EMAIL_ADDR.match(a)]
+        if bad:
+            raise NotifyError(f"这几个不像邮箱地址：{'、'.join(bad[:3])}")
+        return ", ".join(dict.fromkeys(addrs))
+    return value
+
+
+def _check_channel(kind: str, config: dict) -> None:
+    """几项之间的约束（单独一项看不出来的）。"""
+    if kind != "email":
+        return
+    if config.get("security") == "none" and config.get("smtp_host") not in LOOPBACK:
+        raise NotifyError("不加密的连接只能发往这台电脑自己（127.0.0.1、localhost）；邮箱的发信服务器要选 SSL/TLS 或 STARTTLS")
+    if not config.get("from_addr") and not EMAIL_ADDR.match(config.get("username") or ""):
+        raise NotifyError("账号不是邮箱地址，要另外填「发件人」")
 
 
 def mask(value: str) -> str:
@@ -229,8 +401,12 @@ def mask(value: str) -> str:
 
 
 def mask_url(url: str) -> str:
-    """webhook 地址：主机和路径前面照给，最后一段（令牌）打码；Discord 前面那段编号也打码。"""
+    """webhook 地址：主机和路径前面照给，最后一段（令牌）打码；Discord 前面那段编号也打码。
+    令牌在查询参数里的（钉钉的 access_token、企业微信的 key）：路径照给，参数的值打码。"""
     parts = urlsplit(url)
+    if parts.query:
+        query = "&".join(f"{k}={mask(v)}" for k, v in parse_qsl(parts.query, keep_blank_values=True))
+        return f"{parts.scheme}://{parts.netloc}{parts.path}?{query}"
     segs = parts.path.rstrip("/").split("/")
     segs[-1] = mask(segs[-1])
     if len(segs) >= 2 and segs[-2].isdigit():
@@ -287,11 +463,31 @@ def _payload(kind: str, config: dict, secrets: dict, title: str, text: str) -> t
     if kind == "discord":
         body_text, cut = _utf16_cut(whole, 2000, note)
         return secrets["webhook"], {"content": body_text, "allowed_mentions": {"parse": []}}, cut
+    if kind == "dingtalk":
+        keyword = config.get("keyword") or ""
+        if keyword and keyword not in whole:
+            whole = f"{keyword}\n{whole}"                       # 开了「自定义关键词」的，消息里要有它
+        body_text, cut = _bytes_cut(whole, 18_000, _cut_note(len(whole)))
+        url = secrets["webhook"]
+        if secrets.get("sign_secret"):
+            url += "&" + dingtalk_sign(secrets["sign_secret"])
+        return url, {"msgtype": "text", "text": {"content": body_text}}, cut
+    if kind == "wecom":
+        body_text, cut = _bytes_cut(whole, 2048, note)
+        return secrets["webhook"], {"msgtype": "text", "text": {"content": body_text}}, cut
     # pushplus
     short_title = (title or DEFAULT_TITLE)[:100]
     content, cut = _utf16_cut(text or title, 20_000, _cut_note(len(text or title)))
     base = config.get("api_base") or "https://www.pushplus.plus"
     return f"{base}/send", {"token": secrets["token"], "title": short_title, "content": content, "template": "txt"}, cut
+
+
+def dingtalk_sign(secret: str, stamp_ms: int | None = None) -> str:
+    """钉钉「加签」：「时间戳（毫秒）、换行、密钥」这串用密钥做 HMAC-SHA256，base64 以后再 URL 编码；返回要接在
+    Webhook 地址后面的 timestamp=…&sign=…。"""
+    stamp = str(int(time.time() * 1000) if stamp_ms is None else stamp_ms)
+    digest = hmac.new(secret.encode("utf-8"), f"{stamp}\n{secret}".encode("utf-8"), digestmod=hashlib.sha256).digest()
+    return f"timestamp={stamp}&sign={quote_plus(base64.b64encode(digest).decode())}"
 
 
 def _post(url: str, body: dict) -> requests.Response:
@@ -340,12 +536,26 @@ def outcome(kind: str, resp: requests.Response) -> tuple[bool, str]:
         detail = f"Discord 回了错误（HTTP {status}"
         detail += f"，代码 {body['code']}）" if body.get("code") is not None else "）"
         return False, detail + f"：{body.get('message') or '没有说明'}" + (f"（要等 {wait} 秒再发）" if wait else "")
+    if kind in ("dingtalk", "wecom"):
+        code = body.get("errcode")
+        if status == 200 and code is not None and str(code).strip() == "0":     # 钉钉文档的示例里 errcode 是字符串
+            return True, "已发送"
+        hint = (DINGTALK_HINTS if kind == "dingtalk" else WECOM_HINTS).get(_as_int(code), "")
+        return False, (f"{label}回了错误 {code if code is not None else f'HTTP {status}'}：{body.get('errmsg') or '没有说明'}"
+                       + (f"（{hint}）" if hint else ""))
     code = body.get("code")
     if status == 200 and code == 200:
         return True, "PushPlus 收下了（它只说明请求收下了，送没送到要在 PushPlus 的发送记录里看）"
     hint = PUSHPLUS_HINTS.get(code if isinstance(code, int) else -1, "")
     return False, (f"{label} 回了错误 {code if code is not None else f'HTTP {status}'}：{body.get('msg') or '没有说明'}"
                    + (f"（{hint}）" if hint else ""))
+
+
+def _as_int(value: Any) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return -1
 
 
 def _failure(exc: Exception, url: str) -> str:
@@ -364,11 +574,94 @@ def _scrub(text: str, secrets: dict) -> str:
     """服务商的说明里万一带回了密钥（或 webhook 里的令牌），换成打码的样子。"""
     for value in secrets.values():
         value = str(value or "")
-        pieces = [value] + ([urlsplit(value).path.rstrip("/").rpartition("/")[2]] if "://" in value else [])
-        for piece in pieces:
+        pieces = [value]
+        if "://" in value:
+            parts = urlsplit(value)
+            pieces.append(parts.path.rstrip("/").rpartition("/")[2])
+            pieces += [v for _, v in parse_qsl(parts.query, keep_blank_values=True)]       # 钉钉、企业微信的令牌
+        for piece in sorted(pieces, key=len, reverse=True):
             if len(piece) >= 6:
                 text = text.replace(piece, mask(piece))
     return text[:400]
+
+
+# ------------------------------------------------------------------ 邮件 ----
+
+def _email_message(config: dict, title: str, text: str) -> tuple[EmailMessage, str, list[str]]:
+    sender = config.get("from_addr") or config["username"]
+    rcpts = _addresses(config.get("to_addrs") or "")
+    msg = EmailMessage()
+    msg["Subject"] = title or EMAIL_SUBJECT
+    msg["From"] = sender
+    msg["To"] = ", ".join(rcpts)
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=sender.rpartition("@")[2] or "localhost")     # 不用这台电脑的名字
+    msg.set_content(text or title)
+    return msg, sender, rcpts
+
+
+def smtp_connect(host: str, port: int, security: str):
+    """连上发信服务器：SSL/TLS 直连，或者明文连上以后 STARTTLS（服务器不支持就报错，不退回明文）；证书照系统的根证书
+    校验。security = none 只许发往这台电脑自己（建渠道时查过，这里再查一次）。"""
+    if security == "none" and host not in LOOPBACK:
+        raise NotifyError("不加密的连接只能发往这台电脑自己")
+    context = ssl.create_default_context()
+    if security == "ssl":
+        return smtplib.SMTP_SSL(host, port, local_hostname=EHLO_NAME, timeout=SMTP_TIMEOUT, context=context)
+    conn = smtplib.SMTP(host, port, local_hostname=EHLO_NAME, timeout=SMTP_TIMEOUT)
+    if security == "starttls":
+        where = f"{host}:{port}"
+        try:
+            conn.starttls(context=context)
+        except smtplib.SMTPNotSupportedError:
+            conn.close()
+            raise NotifyError(f"{where} 不支持 STARTTLS，没有发（不会退回不加密的连接）：核对端口，或者换成 SSL/TLS") from None
+        except smtplib.SMTPResponseException as exc:
+            conn.close()
+            raise NotifyError(f"{where} 没答应升级成加密连接（{exc.smtp_code}），没有发（不会退回不加密的连接）") from None
+        except BaseException:
+            conn.close()
+            raise
+    return conn
+
+
+def _smtp_failure(exc: Exception, host: str, port: int) -> str:
+    """邮件没发成的说明（服务器回的原话截一段带上，密钥由调用的地方再打一遍码）。"""
+    where = f"{host}:{port}"
+
+    def said(e: smtplib.SMTPResponseException) -> str:
+        raw = e.smtp_error.decode("utf-8", "replace") if isinstance(e.smtp_error, bytes) else str(e.smtp_error)
+        return f"{e.smtp_code} {' '.join(raw.split())[:160]}"
+
+    if isinstance(exc, smtplib.SMTPAuthenticationError):
+        return (f"{where} 不让登录（{said(exc)}）：账号或密码不对。很多邮箱要用「授权码」或「应用专用密码」，"
+                "不是登录密码")
+    if isinstance(exc, smtplib.SMTPNotSupportedError):
+        return f"{where} 不支持登录（{str(exc)[:100]}）：核对发信服务器的地址和端口"
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        refused = "；".join(f"{a}（{c}）" for a, (c, _) in list(exc.recipients.items())[:5])
+        return f"收件人都被 {where} 拒了：{refused}"
+    if isinstance(exc, smtplib.SMTPSenderRefused):
+        return f"发件人 {exc.sender} 被拒（{said(exc)}）：发件人一般要和登录的账号一致"
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return f"{where} 回了错误：{said(exc)}"
+    if isinstance(exc, smtplib.SMTPServerDisconnected) and "timed out" in str(exc).lower():
+        exc = TimeoutError()                          # smtplib 把读超时包成了「连接断开」
+    elif isinstance(exc, smtplib.SMTPServerDisconnected):
+        return f"{where} 中途断开了连接（端口和加密方式对不上时常这样：SSL/TLS 一般用 465，STARTTLS 一般用 587）"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return f"{where} 的证书校验没通过，没有发"
+    if isinstance(exc, ssl.SSLError):
+        return f"和 {where} 的加密握手没成功（端口和加密方式对不上？SSL/TLS 一般用 465，STARTTLS 一般用 587）"
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return f"{where} 在 {SMTP_TIMEOUT:g} 秒内连不上或没回应，算没发成"
+    if isinstance(exc, socket.gaierror):
+        return f"找不到 {host} 这台服务器（地址写错了，或者网络不通）"
+    if isinstance(exc, ConnectionRefusedError):
+        return f"{where} 拒绝连接（端口不对，或者服务器没开）"
+    if isinstance(exc, (smtplib.SMTPException, OSError)):
+        return f"连不上 {where}（{type(exc).__name__}）"
+    return f"邮件没发出去（{type(exc).__name__}）"
 
 
 # ------------------------------------------------------------------ 订阅 ----
@@ -475,10 +768,12 @@ def sub_message(kind: str, payload: dict) -> tuple[str, str, str]:
 # ------------------------------------------------------------------ 渠道 ----
 
 class Notifier:
-    def __init__(self, db: AgentDB, post: Callable[[str, dict], requests.Response] | None = None) -> None:
+    def __init__(self, db: AgentDB, post: Callable[[str, dict], requests.Response] | None = None,
+                 smtp: Callable[[str, int, str], Any] | None = None) -> None:
         self.db = db
         db.script(SCHEMA)
         self._post = post or _post
+        self._smtp = smtp or smtp_connect
         self._lock = threading.Lock()
         self._recent: dict[str, deque] = {}
         self._jobs: queue.Queue = queue.Queue(QUEUE_LIMIT)   # 订阅的通知：(渠道, 标题, 正文, 来源)
@@ -491,7 +786,10 @@ class Notifier:
     def kinds() -> list[dict]:
         return [{"kind": k, "label": v["label"], "note": v["note"], "per_minute": v["per_minute"],
                  "fields": [{"key": f.key, "label": f.label, "help": f.help, "secret": f.secret, "required": f.required,
-                             "default": f.default} for f in v["fields"]]}
+                             "default": f.default,
+                             **({"choices": [{"value": c, "label": t, **({"hidden": True} if c in f.hidden else {})}
+                                             for c, t in f.choices]} if f.choices else {})}
+                            for f in v["fields"]]}
                 for k, v in KINDS.items()]
 
     def _row(self, cid: str) -> dict | None:
@@ -552,6 +850,7 @@ class Notifier:
                     config[f.key] = f.default
                 continue
             (secrets if f.secret else config)[f.key] = _validate(kind, f.key, raw)
+        _check_channel(kind, config)
         now = time.time()
         cid = new_id()
         self.db.run("INSERT INTO notify_channels VALUES (?,?,?,?,?,?,?,?)",
@@ -591,6 +890,7 @@ class Notifier:
             if stale:
                 raise NotifyError(f"改了地址，「{'」「'.join(stale)}」要重新填（密钥只发往填它时的那个地址）；"
                                   "用不着的就填空清掉")
+        _check_channel(kind, new_config)
         sets, args = ["config=?", "secrets=?", "updated_at=?"], [dumps(new_config), dumps(new_secrets), time.time()]
         if name is not None:
             sets.append("name=?")
@@ -648,6 +948,9 @@ class Notifier:
         if busy:
             return self._log(row, origin, title, text, False, busy, now)
         config, secrets = loads(row["config"], {}), loads(row["secrets"], {})
+        if row["kind"] == "email":
+            ok, detail = self._email(config, secrets, title, text)
+            return self._log(row, origin, title, text, ok, _scrub(detail, secrets), now)
         url, body, cut = _payload(row["kind"], config, secrets, title, text)
         try:
             resp = self._post(url, body)
@@ -661,11 +964,34 @@ class Notifier:
             detail += "；内容太长，按这家的上限截断了"
         return self._log(row, origin, title, text, ok, _scrub(detail, secrets), now)
 
+    def _email(self, config: dict, secrets: dict, title: str, text: str) -> tuple[bool, str]:
+        host = config.get("smtp_host") or ""
+        port = int(config.get("smtp_port") or 465)
+        msg, sender, rcpts = _email_message(config, title, text)
+        conn = None
+        try:
+            conn = self._smtp(host, port, config.get("security") or "ssl")
+            conn.login(config.get("username") or "", secrets.get("password") or "")
+            refused = conn.send_message(msg, sender, rcpts)
+        except NotifyError as exc:
+            return False, str(exc)
+        except (smtplib.SMTPException, OSError) as exc:
+            return False, _smtp_failure(exc, host, port)
+        finally:
+            if conn is not None:
+                try:
+                    conn.quit()
+                except (smtplib.SMTPException, OSError):
+                    conn.close()
+        if refused:
+            return True, f"已发送，但有 {len(refused)} 个收件人被拒：{'、'.join(list(refused)[:5])}"
+        return True, "已发送（发信服务器收下了；进没进收件箱、有没有被当成垃圾邮件，要去邮箱里看）"
+
     def test(self, cid: str) -> dict:
         row = self._row(cid)
         if row is None:
             raise NotifyError("没有这个通知渠道")
-        return self.send(row["id"], "这是看盘助手发的测试通知。收到这条，说明这个渠道配好了。", "测试通知", origin="测试")
+        return self.send(row["id"], "这是 QPan金融终端发的测试通知。收到这条，说明这个渠道配好了。", "测试通知", origin="测试")
 
     def _log(self, row: dict, origin: str, title: str, text: str, ok: bool, detail: str, at: float) -> dict:
         self.db.run("INSERT INTO notify_log(at, channel_id, channel_name, kind, origin, title, chars, ok, detail) "
@@ -835,7 +1161,7 @@ class Notifier:
                   {"type": "object", "properties": {}}, ["read"], own_runner(listing),
                   describe=lambda a: "查看通知渠道"),
             Entry("send_notification", "发通知",
-                  "往用户配好的一个通知渠道（Telegram、飞书、Discord、PushPlus）发一条文字通知。渠道只能从 "
+                  "往用户配好的一个通知渠道（Telegram、飞书、Discord、PushPlus、钉钉、企业微信、邮件）发一条文字通知。渠道只能从 "
                   "notification_channels 列出的里面选，按名字或编号给；不能发到别的地址。用户要你提醒、"
                   "把结果推给他时才用，不要自作主张地发。",
                   {"type": "object", "properties": {

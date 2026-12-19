@@ -4,8 +4,10 @@
 // · 按时间的图：横轴是日期（分钟图是秒数，按交易所当地的钟点当 UTC，图上显示当地时间）；
 // · 砖形、卡吉、点数、新价线、范围线：横轴是序号（第 i 块记成 (i+1)·86400），刻度和十字线上换成产生它的那根 K 线的日期；
 // · 指标按后端给的位置画：price 叠在价格上，price_bottom 在价格区底部（自己的隐藏刻度，比如成交量），pane 单独一栏；
-//   样式 line / dash / dots / step / hist / hist_rise / volume / candle / value / hidden（candle 画蜡烛，开高低取
-//   <key>_open / _high / _low 三条；value 不画、只在图例的读数里按价格的位数显示）；一目均衡表的先行线往右多画几根（加空白的时间）；
+//   样式 line / dash / dots / step / step_dash / hist / hist_rise / volume / candle / value / hidden / td_up / td_down / div
+//   （candle 画蜡烛，开高低取 <key>_open / _high / _low 三条；value 不画、只在图例的读数里按价格的位数显示；td_up、td_down
+//   是神奇九转的数字，写在 K 线上下；div 是背离的连线，指标栏和价格区各画一半，见 layers.js 的 marksLayer、divergenceLayer）；
+//   一目均衡表的先行线往右多画几根（加空白的时间）；筹码分布画在价格区右边（layers.js 的 drawChips）；
 //   Delta、CVD 里推算出来的那几根颜色淡一些（est：0 逐笔 / 1 由小周期推 / 2 按这根自己的涨跌推）。
 // · 图表的基本设置照 charts.js 的 baseOptions（那里没导出）：颜色取 app.css 的令牌，不放 TradingView 的 logo
 //   （署名在「设置 → 关于」），滚轮留给页面滚动，按住 Ctrl / ⌘ 滚轮、双指捏合、缩放按钮才缩放。
@@ -17,13 +19,16 @@ import { alpha, levelLines, tokens, ZOOM } from "../charts.js";
 import { dirClass, fadeIn, fill, fmtBig, fmtPct, fmtPrice, h, icon, isNum } from "../ui.js";
 import { chartApi, hasPython, isCrypto, recordable } from "./api.js";
 import { colorOf, Drawings } from "./drawings.js";
-import { FP, footprintLayer, heatColumns, heatmapLayer, kagiLayer, Layer, pnfLayer, profileLayer } from "./layers.js";
+import { divergenceLayer, FP, footprintLayer, heatColumns, heatmapLayer, kagiLayer, Layer, marksLayer, pnfLayer,
+  profileLayer } from "./layers.js";
 
 const L = () => window.LightweightCharts;
 export const BRICKS = new Set(["renko", "kagi", "point_figure", "line_break", "range"]);
 const MINUTE = new Set(["1m", "5m", "15m", "30m", "60m"]);
 const OPENING_BARS = 120;           // 新打开一只股票时先看最后多少根
 const EST_ALPHA = [1, 0.6, 0.35];   // Delta、CVD：逐笔 / 小周期推的 / 按本根推的
+const NO_SERIES = new Set(["hidden", "value", "td_up", "td_down", "div"]);     // 不建线：不画，或者由自绘层画
+const MARK_STYLES = new Set(["td_up", "td_down", "div"]);                      // 价格区的自绘层（marksLayer）画的
 const WHEEL_NOTCH = Math.log(1.1) / 100;
 
 export function defaultSpec(symbol = "600519.SH") {
@@ -225,6 +230,16 @@ function profileNote(p, period) {
   return parts.join("；");
 }
 
+/** 筹码分布的图例：获利比例、平均成本、90% 成本区间和集中度；覆盖不够、流通股本怎么来的放在鼠标停留的说明里。 */
+function chipsLegend(p, digits) {
+  const pr = (v) => fmtPrice(v, digits);
+  const tip = [`按最后一根（${p.end}）算，用了 ${p.bars} 根`, `70% 成本 ${pr(p.cost70[0])} ~ ${pr(p.cost70[1])}`,
+    `覆盖了约 ${Math.round(p.coverage * 100)}% 的筹码`, p.note].filter(Boolean).join("；");
+  return [h("span", { class: "ct-leg-sub", title: tip },
+    `获利 ${(p.profit * 100).toFixed(1)}% · 均价 ${pr(p.avg)} · 90% 成本 ${pr(p.cost90[0])} ~ ${pr(p.cost90[1])}`
+    + ` · 集中度 ${(p.conc90 * 100).toFixed(1)}%`)];
+}
+
 export class ChartCell {
   /** host：工作台（view.js），给工具、联动、提示、菜单。 */
   constructor(host, index, spec) {
@@ -261,7 +276,9 @@ export class ChartCell {
       kagi: kagiLayer(() => ({ bars: this.bars, kagi: this.data?.kagi, t: this.t })),
       pnf: pnfLayer(() => ({ bars: this.bars, box: this.data?.box?.size, t: this.t })),
       profile: profileLayer(() => ({ profiles: this.profiles, t: this.t })),
+      marks: marksLayer(() => ({ items: this.markItems(), bars: this.bars, t: this.t })),
     };
+    this.paneLayers = [];         // 背离在指标栏里的那一半，挂在各自那一栏的第一条线上
 
     this.titleBtn = h("button", { class: "ct-sym", type: "button", title: "换一只股票",
       onClick: () => host.pickSymbol(this) }, h("b", {}, "—"), h("span", { class: "code" }, ""));
@@ -485,10 +502,11 @@ export class ChartCell {
     if (this.chart) {
       // 先把自绘层从旧图上摘下来：拆图时图表库不通知它们，留着的 requestUpdate 会去更新已经拆掉的图
       // （换图表类型以后 redraw() 报 "Object is disposed"）
-      for (const layer of [...Object.values(this.layers), this.drawings.layer]) {
+      for (const layer of [...Object.values(this.layers), ...this.paneLayers, this.drawings.layer]) {
         if (!layer.series) continue;
         try { layer.series.detachPrimitive(layer); } catch (e) { layer.detached(); }
       }
+      this.paneLayers = [];
       this.chart.remove();
       this.chart = null;
     }
@@ -529,6 +547,7 @@ export class ChartCell {
     this.main = this.addMain(chart, t);
     this.main.attachPrimitive(this.layers.heatmap);
     this.main.attachPrimitive(this.layers.profile);
+    this.main.attachPrimitive(this.layers.marks);
     if (data.chart_type === "kagi") this.main.attachPrimitive(this.layers.kagi);
     if (data.chart_type === "point_figure") this.main.attachPrimitive(this.layers.pnf);
     if (data.chart_type === "footprint") this.main.attachPrimitive(this.layers.footprint);
@@ -605,10 +624,16 @@ export class ChartCell {
     this.main.setData([...this.mainData(), ...extra.map((time) => ({ time }))]);
   }
 
+  /** 价格区里要自绘的（九转的数字、背离连到最高最低价的那一半）。 */
+  markItems() {
+    return (this.data?.indicators || []).filter((r) => !r.error && (r.outputs || []).some((o) => MARK_STYLES.has(o.style)));
+  }
+
   addIndicators(chart, t) {
     const lc = L();
     this.outputs = [];
     this.profiles = [];
+    this.paneLayers = [];
     let pane = 0;
     for (const res of this.data.indicators || []) {
       if (res.error || res.profile) continue;
@@ -618,7 +643,7 @@ export class ChartCell {
       res.pane = paneIndex;
       let first = null;
       for (const out of res.outputs) {
-        if (out.style === "hidden" || out.style === "value") continue;
+        if (NO_SERIES.has(out.style)) continue;
         const color = colorOf(out.color, t);
         const fmt = out.style === "volume" ? { type: "volume" } : { type: "custom", minMove: 0.0001, formatter: (v) => fmtVal(v) };
         const base = { priceScaleId: scaleId, priceLineVisible: false, lastValueVisible: false, priceFormat: fmt };
@@ -630,8 +655,8 @@ export class ChartCell {
             borderUpColor: t.up, borderDownColor: t.down, wickUpColor: t.up, wickDownColor: t.down }, paneIndex);
         } else {
           series = chart.addSeries(lc.LineSeries, { ...base, color, lineWidth: Math.max(1, out.width || 1),
-            lineStyle: out.style === "dash" ? lc.LineStyle.Dashed : lc.LineStyle.Solid,
-            lineType: out.style === "step" ? lc.LineType.WithSteps : lc.LineType.Simple,
+            lineStyle: out.style === "dash" || out.style === "step_dash" ? lc.LineStyle.Dashed : lc.LineStyle.Solid,
+            lineType: out.style === "step" || out.style === "step_dash" ? lc.LineType.WithSteps : lc.LineType.Simple,
             lineVisible: out.style !== "dots", pointMarkersVisible: out.style === "dots", pointMarkersRadius: 1.5,
             crosshairMarkerVisible: false }, paneIndex);
         }
@@ -642,6 +667,12 @@ export class ChartCell {
       if (first && res.levels?.length) {
         for (const lv of res.levels) first.createPriceLine({ price: lv, color: t.reference, lineWidth: 1,
           lineStyle: lc.LineStyle.Dashed, axisLabelVisible: false, title: "" });
+      }
+      if (first && res.placement === "pane" && res.outputs.some((o) => o.style === "div")) {
+        const uid = res.uid;            // 定时刷新只换数不重建：每次画都按 uid 找最新的那份
+        const layer = divergenceLayer(() => ({ res: (this.data?.indicators || []).find((r) => r.uid === uid), t: this.t }));
+        first.attachPrimitive(layer);
+        this.paneLayers.push(layer);
       }
     }
   }
@@ -696,6 +727,8 @@ export class ChartCell {
       series.setData(pts);
     }
     this.layers.profile.redraw();
+    this.layers.marks.redraw();
+    for (const layer of this.paneLayers) layer.redraw();
     this.layers.footprint.redraw();
     this.layers.kagi.redraw();
     this.layers.pnf.redraw();
@@ -774,11 +807,19 @@ export class ChartCell {
     }
     const name = res.error ? (this.host.indicatorName(res) || "指标") : `${res.short || res.name}${this.paramText(res)}`;
     const vals = res.error ? [h("span", { class: "ct-leg-err", title: res.error }, res.error)]
+      : res.profile?.kind === "chips" ? chipsLegend(res.profile, this.digits)
       : res.profile ? [h("span", { class: "ct-leg-sub", title: profileNote(res.profile, this.data.period) || undefined },
         `${res.profile.start} ~ ${res.profile.end}${res.profile.skipped ? `（${res.profile.skipped} ${unitOf(this.data.period)}没画）` : ""}`)]
         : res.outputs.filter((o) => o.style !== "hidden").map((o) => {
           const idx = i - (o.offset || 0);
           const v = o.values[idx];
+          if (o.style === "div") {        // 背离：只在确认的那一根上写一下
+            return isNum(v) ? h("span", { class: "ct-leg-v" }, h("i", { style: { background: colorOf(o.color, this.t) } }), o.label) : null;
+          }
+          if (o.style === "td_up" || o.style === "td_down") {
+            return h("span", { class: "ct-leg-v" }, h("i", { style: { background: colorOf(o.color, this.t) } }), `${o.label} `,
+              h("b", {}, isNum(v) ? String(v) : "--"));
+          }
           return h("span", { class: "ct-leg-v" },
             o.style === "value" ? null : h("i", { style: { background: colorOf(o.color, this.t) } }),      // 没画的不给色块
             o.label && o.label !== res.short ? `${o.label} ` : "",

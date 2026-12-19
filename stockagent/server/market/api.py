@@ -10,8 +10,10 @@ import threading
 import time
 from typing import Optional
 
+from urllib.parse import quote
+
 from fastapi import HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ...data import crypto as crypto_src
@@ -19,7 +21,7 @@ from ...data import health
 from ...data import service as ds
 from ...data import futures, tencent
 from ...data.http import DataError
-from ...markets import MARKET_TZ, SymbolError
+from ...markets import MARKET_TZ, SymbolError, parse_symbol
 from ..app import list_field, opt_list_field
 from . import board_extras
 from . import events as events_mod
@@ -28,6 +30,7 @@ from . import orderflow
 from . import overview as ov
 from . import providers as providers_mod
 from . import sources as sources_mod
+from . import watch_io
 from .db import MAX_ITEMS, MarketDB
 from .watchlists import NotFound, WatchlistError, Watchlists
 
@@ -66,6 +69,20 @@ class NameBody(BaseModel):
 
 class ItemsBody(BaseModel):
     symbols: list[str] = list_field(MAX_ITEMS)
+    group_id: Optional[int] = None
+
+
+class ImportText(BaseModel):
+    text: str = Field(max_length=watch_io.MAX_TEXT)
+
+
+class ImportItem(BaseModel):
+    symbol: str = Field(max_length=40)
+    group: Optional[str] = Field(default=None, max_length=60)
+
+
+class ImportBody(BaseModel):
+    items: list[ImportItem] = list_field(MAX_ITEMS)
     group_id: Optional[int] = None
 
 
@@ -113,13 +130,17 @@ class FormulaRunBody(BaseModel):
 
 # ------------------------------------------------------------ 认股票 ----
 
-def lookup(texts: list[str]) -> list[dict]:
-    """代码或名称 -> 股票（名称要搜索，要联网）。名字取行情里的。"""
+def lookup(texts: list[str], detail: bool = False) -> list[dict]:
+    """代码或名称 -> 股票（名称要搜索，要联网）。名字取行情里的。
+    detail=True（导入前的预览用）：另外说明是按代码还是按名称认的；按名称认的，带上名称是否完全对得上、搜到的别的候选。"""
     out = []
     for t in texts:
         try:
             sym = ds.resolve(t[:40])
-            out.append({"input": t, "symbol": sym.canonical, "market": sym.market, "kind": sym.kind})
+            entry = {"input": t, "symbol": sym.canonical, "market": sym.market, "kind": sym.kind}
+            if detail:
+                entry.update(_how_matched(t[:40], sym.canonical))
+            out.append(entry)
         except (SymbolError, DataError) as exc:
             out.append({"input": t, "error": str(exc)})
     found = [o for o in out if o.get("symbol")]
@@ -132,6 +153,22 @@ def lookup(texts: list[str]) -> list[dict]:
             else:
                 o["name"] = q["name"]
     return out
+
+
+def _how_matched(text: str, canonical: str) -> dict:
+    try:
+        parse_symbol(text)
+        return {"match": "code"}
+    except SymbolError:
+        pass
+    query = text.strip()
+    try:
+        results = ds.search(query, limit=6)          # ds.resolve 刚用同样的参数搜过，这里走缓存，不再联网
+    except DataError:
+        results = []
+    exact = any(r["symbol"] == canonical and r["name"].lower() == query.lower() for r in results)
+    options = [{k: r.get(k, "") for k in ("symbol", "name", "market", "kind")} for r in results if r["symbol"] != canonical]
+    return {"match": "name", "exact": exact, "options": options[:5]}
 
 
 # ------------------------------------------------------------ 加密货币 ----
@@ -514,6 +551,23 @@ def register(deps):
     @app.delete("/api/market/watchlists/{list_id}/items/{symbol}")
     def list_remove(list_id: int, symbol: str):
         return guard(wl.remove, list_id, symbol[:40])
+
+    # 导入（先预览，确认后再加）、导出 CSV：watch_io.py
+    @app.post("/api/market/watchlists/{list_id}/import/preview")
+    def list_import_preview(list_id: int, body: ImportText):
+        return guard(watch_io.preview, wl, list_id, body.text, lambda texts: lookup(texts, detail=True))
+
+    @app.post("/api/market/watchlists/{list_id}/import")
+    def list_import(list_id: int, body: ImportBody):
+        return guard(watch_io.import_items, wl, list_id, [{"symbol": i.symbol, "group": i.group} for i in body.items],
+                     body.group_id)
+
+    @app.get("/api/market/watchlists/{list_id}/export.csv")
+    def list_export(list_id: int):
+        name, data = guard(watch_io.export_csv, wl, list_id)
+        return Response(data, media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f"attachment; filename=\"watchlist-{list_id}.csv\"; filename*=UTF-8''{quote(name)}",
+            "Cache-Control": "no-store"})
 
     @app.post("/api/market/watchlists/{list_id}/groups")
     def group_add(list_id: int, body: NameBody):

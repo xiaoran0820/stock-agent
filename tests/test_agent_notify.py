@@ -1,4 +1,4 @@
-"""助手模块第 9 项：通知渠道（Telegram、飞书、Discord、PushPlus）。
+"""助手模块第 9 项：通知渠道（Telegram、飞书、Discord、PushPlus；12-19 加的钉钉、企业微信、邮件在 test_agent_notify_cn.py）。
 
 都发往本机模拟的通知服务（tests/fake_notify.py），不联网。核对的是：照各家文档的格式发、照各家文档判断成没成、
 失败照实说、不跟随跳转、超时短、密钥不回给页面也不出现在说明和记录里、改地址要重填密钥、只发往用户配好的渠道。
@@ -66,7 +66,8 @@ def test_channels_keep_their_secrets_and_show_only_a_mask(notifier, fake):
     assert "112233445566778899" not in notifier.channel(ids["discord"])["fields"]["webhook"]
     default = notifier.create("telegram", "默认地址", {"bot_token": TG_TOKEN, "chat_id": "@my_channel"})
     assert default["fields"]["api_base"] == "https://api.telegram.org"
-    assert [k["kind"] for k in notifier.kinds()] == ["telegram", "feishu", "discord", "pushplus"]
+    assert [k["kind"] for k in notifier.kinds()] == ["telegram", "feishu", "discord", "pushplus",
+                                                     "dingtalk", "wecom", "email"]   # 后三家见 test_agent_notify_cn.py
 
 
 @pytest.mark.parametrize("kind, values, why", [
@@ -82,7 +83,7 @@ def test_channels_keep_their_secrets_and_show_only_a_mask(notifier, fake):
     ("discord", {"webhook": "https://discord.com/api/webhooks/abc/def"}, "形如"),
     ("discord", {"webhook": "https://discord.com/api/webhooks/123456/" + "t" * 30 + "#x"}, "# 后面"),
     ("pushplus", {"token": "x"}, "只能有字母"),
-    ("email", {}, "渠道类型只能是"),
+    ("sms", {}, "渠道类型只能是"),
 ])
 def test_bad_settings_are_refused_with_a_reason(notifier, kind, values, why):
     with pytest.raises(NotifyError, match=why):
@@ -404,7 +405,7 @@ def test_long_results_and_a_full_queue(notifier, fake, monkeypatch):
 def test_http_routes(client, fake):
     assert client.post("/api/agent/notify/channels", json={"kind": "telegram", "name": "x"}).status_code == 403
     kinds_ = client.get("/api/agent/notify/kinds").json()["kinds"]
-    assert {k["kind"] for k in kinds_} == {"telegram", "feishu", "discord", "pushplus"}
+    assert {k["kind"] for k in kinds_} == {"telegram", "feishu", "discord", "pushplus", "dingtalk", "wecom", "email"}
     made = client.post("/api/agent/notify/channels", json={"kind": "telegram", "name": "电报",
                                                            "values": fake.telegram()}, headers=CSRF)
     assert made.status_code == 200

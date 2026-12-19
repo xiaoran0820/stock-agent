@@ -4,9 +4,15 @@
 // 排法：拖一行放到另一行的上半截 / 下半截，或者放到分组的标题上（放进那一组的最后）；放下就把整个表的排法发给后端
 // （PUT layout），先在页面上按新排法画好，后端不认（比如别处删了这只）就提示并按后端的重画。触屏上拖不了（HTML5 的拖放
 // 只认鼠标），用每行的「⋯」菜单：上移、下移、移到某个分组。行情 60 秒刷新一次（这一栏开着、窗口在前台时）。
+//
+// 导入（「⋯ → 导入」，12-19 起）：粘贴一串代码或名称，或者选一个 CSV 文件（带表头的按「代码」「名称」「分组」认），
+// 先让后端认一遍、列出认出来的和没认出来的，按名称认的可以换成别的候选，勾好了再加。导出：「⋯ → 导出 CSV」。
 
 import { symbolSearch } from "../cards.js";
 import { dirClass, emptyState, errorBox, fill, fmtPct, fmtPrice, h, haptic, icon, openMenu, openSheet, skeleton, toast } from "../ui.js";
+
+const MAX_FILE = 1024 * 1024;    // 选的 CSV 最大 1 MB（200 只的表远用不了）
+const LEFT = { textAlign: "left" };   // 导入预览是文字表：table.data 默认右对齐（给数字用），这里靠左
 import { around, m2, stockHref } from "./api.js";
 
 const REFRESH = 60000;
@@ -185,7 +191,8 @@ export class ListsPart {
     } });
     const more = h("button", { class: "icon-btn", type: "button", "aria-label": "这个表的更多操作", "aria-haspopup": "menu",
       onClick: () => openMenu(more, [
-        { label: "批量添加", icon: "list", onClick: () => this.batchAdd() },
+        { label: "导入：粘贴或选 CSV", icon: "list", onClick: () => this.importSheet() },
+        { label: "导出 CSV", icon: "save", onClick: () => this.exportCsv() },
         { label: "新建分组", icon: "plus", onClick: () => this.addGroup() },
         { label: "看这些股票的事件", icon: "flag", onClick: () => this.ctx.go(`events/watch/${l.id}`) },
         { label: "在这个表里用公式选股", icon: "screen", onClick: () => this.ctx.go(`formula/list/${l.id}`) },
@@ -202,8 +209,8 @@ export class ListsPart {
     const total = this.allItems().length;
     if (!total && !v.groups.length) {
       fill(this.main, head, emptyState({ title: "这个表还是空的",
-        text: "在上面的框里搜股票加进来；一次加很多只用「⋯ → 批量添加」，可以直接粘贴一串代码或名称。",
-        action: { label: "批量添加", onClick: () => this.batchAdd() }, primary: false }));
+        text: "在上面的框里搜股票加进来；一次加很多只用「⋯ → 导入」：粘贴一串代码或名称，或者选一个 CSV 文件，核对过再加。",
+        action: { label: "导入", onClick: () => this.importSheet() }, primary: false }));
       return;
     }
     fill(this.main, head,
@@ -405,35 +412,155 @@ export class ListsPart {
         h("button", { class: "btn btn-quiet", type: "button", onClick: () => close() }, "不删了"))));
   }
 
-  /** 批量添加：粘贴一串代码或名称（空格、逗号、换行隔开都行），可以直接放进某个分组。 */
-  batchAdd() {
+  /** 导入：粘贴一串代码或名称、或者选一个 CSV 文件 → 后端认一遍（什么都不改）→ 列出来核对、勾选 → 再加。 */
+  importSheet() {
     const v = this.view;
-    const area = h("textarea", { class: "textarea", rows: "6", placeholder: "600519 000858 腾讯控股 AAPL.US\n一行一个也行", "aria-label": "要添加的股票" });
-    const group = v.groups.length ? h("select", { class: "select", "aria-label": "放进哪个分组" },
-      h("option", { value: "" }, "不分组"), ...v.groups.map((g) => h("option", { value: String(g.id) }, g.name))) : null;
-    const result = h("div", { class: "m2-batch-result", "aria-live": "polite" });
-    let close = null;
-    const go = async (e) => {
-      const texts = area.value.split(/[\s,，、;；]+/).map((x) => x.trim()).filter(Boolean);
-      if (!texts.length) { area.focus(); return; }
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      fill(result, h("p", { class: "hint" }, `正在查 ${texts.length} 项…`));
-      try {
-        const res = await m2.addItems(v.list.id, texts, group && group.value ? Number(group.value) : null);
-        this.apply(res.view); this.paintSide(); this.paint(); this.ctx.changed();
-        if (!res.skipped.length) { close(); toast(`已加入 ${res.added.length} 只`); return; }
-        fill(result, h("p", {}, `加入了 ${res.added.length} 只；下面 ${res.skipped.length} 项没加：`),
-          h("ul", { class: "m2-errs" }, ...res.skipped.map((s) => h("li", {}, `${s.input || s.symbol}：${s.reason}`))));
-      } catch (err) {
-        fill(result, errorBox(err.message));
-      } finally {
-        btn.disabled = false;
-      }
+    const body = h("div", { class: "m2-form" });
+    const close = openSheet(`导入到「${v.list.name}」`, body);
+    let text = "";
+    let groupValue = "";
+    const groupPicker = () => v.groups.length ? h("select", { class: "select", "aria-label": "没写分组的放进哪个分组" },
+      h("option", { value: "" }, "不分组"), ...v.groups.map((g) => h("option", { value: String(g.id), selected: String(g.id) === groupValue }, g.name))) : null;
+
+    const ask = () => {
+      const area = h("textarea", { class: "textarea", rows: "6", "aria-label": "要导入的股票",
+        placeholder: "600519 000858 腾讯控股 AAPL.US\n一行一个也行；也可以粘贴带表头（代码、名称、分组）的 CSV" });
+      area.value = text;
+      const file = h("input", { type: "file", accept: ".csv,.txt,text/csv,text/plain", class: "sr-only", tabindex: "-1", "aria-hidden": "true" });
+      const fileNote = h("span", { class: "hint" });
+      file.addEventListener("change", async () => {
+        const f = file.files && file.files[0];
+        if (!f) return;
+        if (f.size > MAX_FILE) { fileNote.textContent = "文件太大了（最多 1 MB）"; return; }
+        try {
+          area.value = await readText(f);
+          fileNote.textContent = `读进来了：${f.name}`;
+        } catch (e) { fileNote.textContent = `没读出来：${e.message}`; }
+      });
+      const group = groupPicker();
+      const err = h("div", { "aria-live": "polite" });
+      const go = async (e) => {
+        text = area.value;
+        groupValue = group ? group.value : "";
+        if (!text.trim()) { area.focus(); return; }
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        fill(err, h("p", { class: "hint" }, "正在认…（名称要联网搜索，多的话要等一会儿）"));
+        try {
+          review(await m2.importPreview(v.list.id, text));
+        } catch (ex) {
+          fill(err, errorBox(ex.message));
+          btn.disabled = false;
+        }
+      };
+      fill(body, area,
+        h("div", { class: "m2-row-btns" }, h("button", { class: "btn btn-small", type: "button", onClick: () => file.click() }, "选 CSV 文件"), file, fileNote),
+        group ? h("label", { class: "m2-inline" }, h("span", {}, "没写分组的放进"), group) : null,
+        h("p", { class: "hint" }, "先认一遍、列出来给你核对，这一步不会改自选表。CSV 有表头时按「代码」「名称」「分组」这几列认，别的列不管；导出的文件可以原样导回来。"),
+        h("div", { class: "m2-row-btns" }, h("button", { class: "btn btn-primary", type: "button", onClick: go }, "认一遍")), err);
+      area.focus();
     };
-    close = openSheet(`批量添加到「${v.list.name}」`, h("div", { class: "m2-form" }, area,
-      group ? h("label", { class: "m2-inline" }, h("span", {}, "放进"), group) : null,
-      h("div", { class: "m2-row-btns" }, h("button", { class: "btn btn-primary", type: "button", onClick: go }, "加进去")), result));
-    area.focus();
+
+    const review = (res) => {
+      const rows = res.recognized.map((r) => {
+        const chk = h("input", { type: "checkbox", checked: !r.in_list, disabled: r.in_list, "aria-label": `导入${r.name}（${r.symbol}）` });
+        const choose = r.match === "name" && r.options.length
+          ? h("select", { class: "select", "aria-label": `「${r.input}」认成哪一只` },
+            ...[r, ...r.options].map((o) => h("option", { value: o.symbol }, `${o.name}（${o.symbol}）`)))
+          : null;
+        const notes = [];
+        if (r.in_list) notes.push(h("span", { class: "tag" }, "已经在表里"));
+        else if (r.match === "name" && !r.exact) notes.push(h("span", { class: "tag tag-watch" }, "按名称搜到的，核对一下"));
+        else if (r.match === "name") notes.push(h("span", { class: "tag" }, "按名称认的"));
+        if (r.file_name && r.file_name !== r.name) notes.push(h("span", { class: "tag tag-watch" }, `文件里写的是「${r.file_name}」`));
+        if (r.group) notes.push(h("span", { class: "tag" }, `分组：${r.group}`));
+        const wrote = [r.input, ...r.also].join("、");
+        // 说明（标签）放在「认成」下面，不另占一列：窄屏上一行放得下
+        return { r, chk, choose, el: h("tr", {},
+          h("td", {}, h("label", { class: "check" }, chk)),
+          h("td", { class: "text", style: LEFT, title: wrote }, wrote.length > 24 ? `${wrote.slice(0, 24)}…` : wrote),
+          h("td", { class: "wrap", style: LEFT }, choose || `${r.name}（${r.symbol}）`,
+            notes.length ? h("div", { class: "m2-row-btns" }, ...notes) : null)) };
+      });
+      const fresh = res.recognized.filter((r) => !r.in_list).length;
+      const fuzzy = res.recognized.filter((r) => r.match === "name" && !r.exact).length;
+      const summary = [`认出 ${res.recognized.length} 只`];
+      if (res.recognized.length - fresh) summary.push(`其中 ${res.recognized.length - fresh} 只已经在表里`);
+      if (fuzzy) summary.push(`${fuzzy} 只是按名称搜到的，核对一下`);
+      if (res.unrecognized.length) summary.push(`${res.unrecognized.length} 项没认出来`);
+      if (res.repeats) summary.push(`${res.repeats} 项写了两遍，只算一次`);
+      const count = h("span", { class: "hint" });
+      const add = h("button", { class: "btn btn-primary", type: "button" });
+      const recount = () => {
+        const n = rows.filter((x) => x.chk.checked && !x.chk.disabled).length;
+        add.textContent = n ? `加入勾选的 ${n} 只` : "没有勾选";
+        add.disabled = !n;
+        count.textContent = n > res.room ? `这个表还能加 ${res.room} 只，超出的不会加` : "";
+      };
+      for (const x of rows) x.chk.addEventListener("change", recount);
+      recount();
+      const result = h("div", { "aria-live": "polite" });
+      add.addEventListener("click", async () => {
+        const picked = rows.filter((x) => x.chk.checked && !x.chk.disabled)
+          .map((x) => ({ symbol: x.choose ? x.choose.value : x.r.symbol, group: x.r.group || null }));
+        add.disabled = true;
+        fill(result, h("p", { class: "hint" }, `正在加 ${picked.length} 只…`));
+        try {
+          const done = await m2.importItems(v.list.id, picked, groupValue ? Number(groupValue) : null);
+          this.apply(done.view); this.paintSide(); this.paint(); this.ctx.changed();
+          haptic("light");
+          const extra = [...done.notes, ...(done.groups_created.length ? [`新建了分组：${done.groups_created.join("、")}`] : [])];
+          if (!done.skipped.length && !extra.length) { close(); toast(`已加入 ${done.added.length} 只`); return; }
+          fill(body, h("p", {}, `加入了 ${done.added.length} 只${done.skipped.length ? `；下面 ${done.skipped.length} 项没加` : ""}。`),
+            done.skipped.length ? h("ul", { class: "m2-errs" }, ...done.skipped.map((s) => h("li", {}, `${s.input || s.symbol}：${s.reason}`))) : null,
+            ...extra.map((t) => h("p", { class: "hint" }, t)),
+            h("div", { class: "m2-row-btns" }, h("button", { class: "btn btn-primary", type: "button", onClick: () => close() }, "好的")));
+        } catch (ex) {
+          fill(result, errorBox(ex.message));
+          add.disabled = false;
+        }
+      });
+      fill(body,
+        h("p", {}, `${summary.join("，")}。`),
+        res.new_groups.length ? h("p", { class: "hint" }, `CSV 里写了表里还没有的分组，加的时候会新建：${res.new_groups.join("、")}`) : null,
+        rows.length ? h("div", { class: "table-wrap" }, h("table", { class: "data" },
+          h("thead", {}, h("tr", {}, h("th", {}, h("span", { class: "sr-only" }, "导入")), h("th", { style: LEFT }, "写的"),
+            h("th", { style: LEFT }, "认成"))),
+          h("tbody", {}, ...rows.map((x) => x.el)))) : null,
+        res.unrecognized.length ? h("div", {}, h("p", { class: "hint" }, "没认出来的（不会加）："),
+          h("ul", { class: "m2-errs" }, ...res.unrecognized.map((u) => h("li", {}, `${u.input}：${u.reason}`)))) : null,
+        h("div", { class: "m2-row-btns" }, add,
+          h("button", { class: "btn btn-quiet", type: "button", onClick: ask }, "改一下再认"), count),
+        result);
+      (rows.length ? add : body.querySelector("button")).focus();
+    };
+    ask();
+  }
+
+  /** 导出 CSV：代码、名称、市场、类型、分组，按表里的顺序；UTF-8 带 BOM，Excel 直接打开不乱码。 */
+  async exportCsv() {
+    const l = this.view.list;
+    try {
+      const { blob, filename } = await m2.exportList(l.id);
+      const url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: filename, class: "sr-only" });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      toast(`已导出 ${filename}（${l.count} 只）`);
+    } catch (e) {
+      toast(`导出没成功：${e.message}`);
+    }
+  }
+}
+
+/** 读选的文件：先按 UTF-8，不是的话按 GBK（国内软件导出的 CSV 常是 GBK）。 */
+async function readText(file) {
+  const buf = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch (e) {
+    return new TextDecoder("gb18030").decode(buf);
   }
 }

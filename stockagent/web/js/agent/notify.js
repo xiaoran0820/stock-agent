@@ -1,5 +1,6 @@
 // 助手设置的「通知」一栏（#/agent/notify）。后端是 server/agent/notify.py（docs/tx-agent-notes.md 第 9 节）。
-// 渠道：Telegram、飞书、Discord、PushPlus，每家要填的项由后端给（notify/kinds 的 fields），这里照着画表单，不另写一份。
+// 渠道：Telegram、飞书、Discord、PushPlus、钉钉、企业微信、邮件（SMTP），每家要填的项由后端给（notify/kinds 的 fields），
+// 这里照着画表单，不另写一份；带 choices 的项画成下拉框（邮件的加密方式），标了 hidden 的选项只在已经是它时才列出来。
 // 密钥类的项存过以后不再回显：表单里留空 = 不改，要清掉就点「清掉」。
 // 订阅：哪些事发到哪个渠道（图表警报触发了、Bot 和群组跑完了、定时任务跑完了）；发送记录：最近发了什么、发没发出去。
 
@@ -7,7 +8,7 @@ import { fmtAgo, h, icon, openMenu, toast } from "../ui.js";
 import { agentApi } from "./api.js";
 import { busy, emptyRow, field, group, input, invalid, notes, row, select, sheetForm, stamp, toggle } from "./forms.js";
 
-const UNTESTED = "这四家的接口照各自的官方文档写，只对本机的模拟服务验证过，没有连过真的 Telegram、飞书、Discord、PushPlus。";
+const UNTESTED = "这几家的接口照各自的官方文档写，只对本机的模拟服务验证过：没有连过真的 Telegram、飞书、Discord、PushPlus、钉钉、企业微信，也没有往真的邮箱发过信。";
 
 export async function notifyPage(view) {
   const [kinds, channels, subs, log, bots, groups, tasks] = await Promise.all([agentApi.notifyKinds(), agentApi.channels(),
@@ -21,7 +22,7 @@ export async function notifyPage(view) {
   sections.push(group("渠道", { action: add },
     ...(channels.channels.length ? channels.channels.map((c) => channelRow(view, kinds.kinds, c))
       : [emptyRow("还没有渠道。加一个以后，Bot 能用它给你发消息，定时任务把结果发到这里，也可以订阅警报。")]),
-    notes([UNTESTED, "密钥类的项（令牌、webhook 地址）只存在这台电脑上，只发往那一家的地址；存过以后页面上不再显示原文。"])));
+    notes([UNTESTED, "密钥类的项（令牌、webhook 地址、邮箱的密码或授权码）只存在这台电脑上，只发往那一家的地址；存过以后页面上不再显示原文。"])));
 
   const addSub = h("button", { class: "btn btn-small", type: "button", disabled: !channels.channels.length,
     title: channels.channels.length ? null : "先加一个渠道", onClick: () => editSub(view, subs, channels.channels, owners, null) }, icon("plus"), "加一条订阅");
@@ -70,6 +71,14 @@ function editChannel(view, kinds, kind, c) {
   const fields = [field("名字", name, "自己认得出就行，比如「我的 Telegram」。")];
   for (const f of kind.fields) {
     const has = c && c.secrets_set && c.secrets_set[f.key];
+    if (f.choices) {                                     // 只能从几个里选：下拉框，没有「可以不填」
+      const now = c ? c.fields[f.key] ?? f.default : f.default;
+      const options = f.choices.filter((o) => !o.hidden || o.value === now).map((o) => [o.value, o.label]);
+      if (now && !options.some(([v]) => v === now)) options.push([now, `${now}（现在的设置）`]);
+      controls[f.key] = select(options, now);
+      fields.push(field(f.label, controls[f.key], f.help));
+      continue;
+    }
     const ctl = input(f.secret ? "" : (c ? c.fields[f.key] ?? "" : f.default || ""), {
       type: f.secret ? "password" : "text", autocomplete: "off", spellcheck: "false", maxlength: "500",
       placeholder: f.secret && has ? "已经填过；不改就留空" : f.required ? "" : f.default ? `不填 = ${f.default}` : "可以不填" });

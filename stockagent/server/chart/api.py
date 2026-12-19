@@ -20,6 +20,7 @@ from ..registry import ToolUnavailable
 from . import alerts as al
 from . import bars as bars_mod
 from . import charttypes as ct
+from . import cnday
 from . import derivs as derivs_mod
 from . import extras
 from . import formula as fm
@@ -240,7 +241,8 @@ def _tools(store: ChartStore, engine: al.AlertEngine, watchlist, recorded: of.Re
                "note": "只含已经定下来的 K 线（今天还没收盘定下来的那根不算）。" + (b.note or "")}
         for e in entries:
             res = series.compute_indicator(e, df, from_, {"period": b.period,
-                                                          "derivs": derivs_mod.loader(b.sym, b.period, derivs)})
+                                                          "derivs": derivs_mod.loader(b.sym, b.period, derivs),
+                                                          "cn": cnday.loader(b.sym, b.period, b.adjust)})
             if res.get("error"):
                 out["indicators"].append({"error": res["error"]})
             elif "outputs" in res:

@@ -23,6 +23,7 @@ from ..quant import signals as signals_mod
 from ..quant import strategies as strat
 from . import alerts as al
 from . import bars as bars_mod
+from . import cnday
 from . import derivs as derivs_mod
 from . import library as lib
 from . import series as series_mod
@@ -114,7 +115,8 @@ def export(req: dict, fmt: str, store=None, now: datetime | None = None, python=
     cols: dict[str, list] = {"date": bars_mod.frame_dates(table, b.period)}
     for k in ("open", "high", "low", "close", "volume"):
         cols[k] = series_mod._clean(table[k], 4 if k != "volume" else 0)
-    ctx = {"period": b.period, "python": python, "derivs": derivs_mod.loader(b.sym, b.period, derivs, now)}
+    ctx = {"period": b.period, "python": python, "derivs": derivs_mod.loader(b.sym, b.period, derivs, now),
+           "cn": cnday.loader(b.sym, b.period, b.adjust)}
     if any(e["type"] == "builtin" and e["spec"].id in series_mod.ORDERFLOW_IDS for e in entries):
         _, ctx["orderflow"] = series_mod.orderflow_ctx(b, b.period, False, now, df, series_mod.recorded_of(req))
     for e in entries:

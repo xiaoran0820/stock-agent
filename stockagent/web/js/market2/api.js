@@ -42,6 +42,21 @@ export const m2 = {
   updateGroup: (id, gid, patch) => request("PATCH", `/api/market/watchlists/${id}/groups/${gid}`, patch),
   deleteGroup: (id, gid) => request("DELETE", `/api/market/watchlists/${id}/groups/${gid}`),
   layout: (id, groups, ungrouped) => request("PUT", `/api/market/watchlists/${id}/layout`, { groups, ungrouped }),
+  // 导入先预览（什么都不改），核对好了再加；导出是 CSV 文件（watch_io.py）
+  importPreview: (id, text) => request("POST", `/api/market/watchlists/${id}/import/preview`, { text }),
+  importItems: (id, items, groupId = null) => request("POST", `/api/market/watchlists/${id}/import`, { items, group_id: groupId }),
+  exportList: async (id) => {
+    const resp = await fetch(`/api/market/watchlists/${id}/export.csv`, { credentials: "same-origin" });
+    if (!resp.ok) {
+      let message = `导出失败（${resp.status}）`;
+      try { message = (await resp.json()).error || message; } catch (e) { /* 不是 JSON */ }
+      throw new Error(message);
+    }
+    const m = (resp.headers.get("Content-Disposition") || "").match(/filename\*=UTF-8''([^;]+)/i);
+    let filename = `watchlist-${id}.csv`;
+    if (m) { try { filename = decodeURIComponent(m[1]); } catch (e) { /* 用默认的名字 */ } }
+    return { blob: await resp.blob(), filename };
+  },
 
   // 公式选股
   formulaMeta: () => request("GET", "/api/market/formula/meta"),

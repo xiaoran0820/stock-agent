@@ -1,5 +1,5 @@
 // 画在图表窗格里的几层（图表库的 series primitive，跟着缩放、平移一起重画）：
-// 足迹图、流动性热力图、卡吉图、点数图、成交量分布，以及画线（drawings.js 给画法）。
+// 足迹图、流动性热力图、卡吉图、点数图、成交量分布、筹码分布、九转数字和背离连线，以及画线（drawings.js 给画法）。
 //
 // 足迹图、热力图的画法照 Talyx（modules/chart/frontend/engine 的 footprintPrimitive.ts、footprintLayout.ts、
 // heatmapPrimitive.ts、orderFlowPrimitives.ts）的做法和常数写，代码是这里自己写的：
@@ -404,14 +404,131 @@ export function drawSessions(ctx, g, t, profile) {
   }
 }
 
-/** 指标里的成交量分布：贴着价格轴（右边），最长占窗格宽的 28%；交易时段的那种画在各自的日子里。
+/** 指标里的成交量分布：贴着价格轴（右边），最长占窗格宽的 28%；交易时段的那种画在各自的日子里；筹码分布见 drawChips。
  *  get() 返回 { profiles: [profile], t }。 */
 export function profileLayer(get) {
   return new Layer((ctx, g) => {
     const { profiles, t } = get() || {};
     for (const p of profiles || []) {
       if (p.kind === "sessions") drawSessions(ctx, g, t, p);
+      else if (p.kind === "chips") drawChips(ctx, g, t, p);
       else drawProfile(ctx, g, t, p, { anchor: g.width - 2, maxW: g.width * 0.28, align: "right" });
     }
   }, "bottom");
+}
+
+// ------------------------------------------------------- 九转数字、背离连线 ----
+/** 神奇九转的计数（输出的样式 td_up / td_down）：写在 K 线最高价上方、最低价下方，数到头的那个（count，默认 9）
+ *  字大一号、加粗；K 线挤在一起（每根不到 9 像素）时只写数到头的那个。
+ *  背离（样式 div）在价格区的那一半：连两处的最高价（顶背离）或最低价（底背离），在后一个转折点旁边写「顶」「底」。
+ *  get() 返回 { items: [指标的结果], bars, t }。 */
+export function marksLayer(get) {
+  return new Layer((ctx, g) => {
+    const { items, bars, t } = get() || {};
+    if (!bars || !items || !items.length) return;
+    for (const res of items) {
+      for (const out of res.outputs || []) {
+        if (out.style === "td_up" || out.style === "td_down") drawCounts(ctx, g, t, bars, out, res.params?.count ?? 9);
+        else if (out.style === "div") drawDivergence(ctx, g, t, res, out, out.key === "top" ? bars.h : bars.l, true);
+      }
+    }
+  }, "top");
+}
+
+function drawCounts(ctx, g, t, bars, out, last) {
+  const above = out.style === "td_up";
+  const all = g.spacing >= 9;
+  const small = Math.max(9, Math.min(11, Math.floor(g.spacing * 0.8)));
+  ctx.textAlign = "center";
+  ctx.textBaseline = above ? "bottom" : "top";
+  ctx.fillStyle = above ? t.up : t.down;
+  const vals = out.values;
+  for (let i = Math.max(0, g.from); i <= Math.min(vals.length - 1, g.to); i++) {
+    const v = vals[i];
+    if (!Number.isFinite(v) || (!all && v !== last)) continue;
+    const x = g.x(i), y = g.y(above ? bars.h[i] : bars.l[i]);
+    if (x === null || y === null) continue;
+    const end = v === last;
+    ctx.font = `${end ? "600 " : ""}${end ? small + 2 : small}px ${t.fontUi}`;
+    ctx.fillText(String(v), x, above ? y - 3 : y + 3);
+  }
+}
+
+/** 一条背离的连线。onPrice：画在价格区（连最高价 / 最低价），否则画在指标栏里，连 ref 那条线上的两点。
+ *  值 = 确认那一根往回数到前一个转折点的根数，<key>_end = 往回数到后一个转折点的根数（library.py 的 divergences）。 */
+export function drawDivergence(ctx, g, t, res, out, src, onPrice) {
+  const ends = (res.outputs.find((o) => o.key === `${out.key}_end`) || {}).values || [];
+  const line = onPrice ? src : (res.outputs.find((o) => o.key === out.ref) || {}).values;
+  if (!line) return;
+  const top = out.key === "top";
+  const color = top ? t.down : t.up;
+  const vals = out.values;
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.font = `600 11px ${t.fontUi}`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = top ? "bottom" : "top";
+  for (let c = 0; c < vals.length; c++) {
+    const back = vals[c];
+    if (!Number.isFinite(back) || !Number.isFinite(ends[c])) continue;
+    const p1 = c - back, p2 = c - ends[c];
+    if (p1 < 0 || p2 < g.from || p1 > g.to) continue;          // 前一个转折点在图上第一根以前的不画
+    const x1 = g.x(p1), x2 = g.x(p2), y1 = g.y(line[p1]), y2 = g.y(line[p2]);
+    if ([x1, x2, y1, y2].some((v) => v === null)) continue;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    for (const [x, y] of [[x1, y1], [x2, y2]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (onPrice || g.spacing >= 4) ctx.fillText(top ? "顶" : "底", x2, top ? y2 - 5 : y2 + 5);
+  }
+}
+
+/** 背离在指标栏里的那一半：挂在那一栏的第一条线上（同一个刻度）。get() 返回 { res, t }。 */
+export function divergenceLayer(get) {
+  return new Layer((ctx, g) => {
+    const { res, t } = get() || {};
+    if (!res || !res.outputs) return;
+    for (const out of res.outputs) if (out.style === "div") drawDivergence(ctx, g, t, res, out, null, false);
+  }, "top");
+}
+
+// ------------------------------------------------------------ 筹码分布 ----
+/** 筹码分布（指标「筹码分布」，后端 kind = "chips"）：贴着价格轴往左长，最长占窗格宽的 28%；成本低于最后一根收盘价的
+ *  格子用涨的颜色（获利），高于的用跌的颜色（套牢），收盘价落在格子中间时按中点分；虚线是平均成本。
+ *  p：{ lo, step, rows: [占比], close, avg }。 */
+export function drawChips(ctx, g, t, p) {
+  const rows = p.rows || [];
+  if (!rows.length) return;
+  const anchor = g.width - 2, maxW = g.width * 0.28;
+  let top = 0;
+  for (const v of rows) top = Math.max(top, v);
+  if (!(top > 0)) return;
+  for (let k = 0; k < rows.length; k++) {
+    const lo = p.lo + k * p.step, hi = lo + p.step;
+    const y1 = g.y(hi), y2 = g.y(lo);
+    if (y1 === null || y2 === null) continue;
+    const y = Math.min(y1, y2), hgt = Math.abs(y2 - y1);
+    if (y > g.height || y + hgt < 0) continue;
+    const w = (rows[k] / top) * maxW;
+    if (w < 0.5) continue;
+    ctx.fillStyle = alpha((lo + hi) / 2 <= p.close ? t.up : t.down, 0.5);
+    ctx.fillRect(anchor - w, y + (hgt > 3 ? 0.5 : 0), w, Math.max(1, hgt - (hgt > 3 ? 1 : 0)));
+  }
+  const ya = g.y(p.avg);
+  if (ya !== null) {
+    ctx.strokeStyle = t.ink2;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(anchor - maxW, Math.round(ya) + 0.5);
+    ctx.lineTo(anchor, Math.round(ya) + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 }

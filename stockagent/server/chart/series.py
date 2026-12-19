@@ -16,6 +16,7 @@ import pandas as pd
 
 from . import bars as bars_mod
 from . import charttypes as ct
+from . import cnday
 from . import derivs as derivs_mod
 from . import formula as fm
 from . import library as lib
@@ -187,8 +188,9 @@ def compute_indicator(entry: dict, frame: pd.DataFrame, shown_from: int, ctx: di
     try:
         if entry["type"] == "builtin":
             spec, params = entry["spec"], entry["params"]
-            res = lib.compute(spec.id, params, frame if not spec.profile else frame.iloc[shown_from:].reset_index(drop=True),
-                              ctx)
+            # 分布类的只用显示的那段（筹码分布例外：要从预热那段推起）
+            whole = not spec.profile or spec.history
+            res = lib.compute(spec.id, params, frame if whole else frame.iloc[shown_from:].reset_index(drop=True), ctx)
             base = {"uid": entry["uid"], "kind": "builtin", "id": spec.id, "name": spec.name, "short": spec.short,
                     "placement": spec.placement, "params": params, "levels": list(spec.levels)}
             if spec.profile:
@@ -197,6 +199,7 @@ def compute_indicator(entry: dict, frame: pd.DataFrame, shown_from: int, ctx: di
             for o in spec.outputs:
                 outputs.append({"key": o.key, "label": lib.label(o.label, params), "style": o.style, "color": o.color,
                                 "width": o.width, "offset": lib.offset_of(o, params),
+                                **({"ref": o.ref} if o.ref else {}),
                                 "values": _clean(res["outputs"][o.key][shown_from:])})
             return {**base, "outputs": outputs}
         if entry["type"] == "python":
@@ -242,7 +245,8 @@ def build(req: dict, store=None, now: datetime | None = None, python=None, deriv
     if b.forming:
         notes.append("最后一根还没走完，价格还会变")
     ctx = {"period": period, "visible": req.get("visible") or {}, "python": python,
-           "lower": _lower_loader(b, period, now), "derivs": derivs_mod.loader(b.sym, period, derivs, now)}
+           "lower": _lower_loader(b, period, now), "derivs": derivs_mod.loader(b.sym, period, derivs, now),
+           "cn": cnday.loader(b.sym, period, b.adjust)}
     sample = bool((req.get("orderflow") or {}).get("sample") or (req.get("footprint") or {}).get("sample"))
     trades = None
     wants_of = any(e["type"] == "builtin" and e["spec"].id in ORDERFLOW_IDS for e in entries)

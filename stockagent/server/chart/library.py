@@ -13,6 +13,9 @@ TRIX、DMA、PSY、BRAR、VR、多条均线）。
 
 任何一根上的值只用那根及以前的数据（一目均衡表的先行线、迟行线只是画的时候平移，值本身不用未来数据），
 所以回放时截断数据算出来的，和全量算出来再截断的一样（`tests/test_chart_library.py` 有截断测试）。
+
+2026-12-19 又加了 A 股用户常看的 BBI、神奇九转、MACD / RSI 背离、涨跌停价位线、筹码分布：后两个要每天的不复权收盘、
+复权因子和流通股本，由 ctx["cn"] 给（cnday.py），手算核对的样例在 `tests/test_chart_cnextras.py`。
 """
 
 from __future__ import annotations
@@ -59,13 +62,18 @@ class Param:
 class Output:
     key: str
     label: str                          # 可以带参数，比如 "MA{n1}"
-    style: str = "line"                 # line | dash | dots | step | hist | hist_rise | volume | candle | value | hidden
+    style: str = "line"                 # line | dash | dots | step | step_dash | hist | hist_rise | volume | candle |
+                                        # value | hidden | td_up | td_down | div
                                         # candle：画蜡烛，开、高、低取 <key>_open / _high / _low 三条（未平仓合约量）
                                         # value：不画，只在图例的读数里显示，按价格的位数（期现基差的标记价、指数价）
+                                        # td_up / td_down：数字（神奇九转的计数）写在 K 线上方 / 下方
+                                        # div：背离的连线。值 = 确认那一根往回数到前一个转折点的根数，<key>_end = 往回数到
+                                        #   后一个转折点的根数；指标栏里连 ref 那条线上的两点，价格区里连两处的最高价（顶）/ 最低价（底）
     color: str = "c1"                   # 调色板：c1~c6、up、down、muted；前端按主题换成颜色
     width: int = 1
     offset: int | str = 0               # 画的时候平移几根（正数往右）；字符串 = 取哪个参数的值（一目均衡表）
     offset_sign: int = 1
+    ref: str = ""                       # style=div：连线画在哪条输出上（同一个指标里的 key）
 
 
 @dataclass(frozen=True)
@@ -84,15 +92,18 @@ class Indicator:
     needs_volume: bool = False
     profile: bool = False               # 成交量分布：返回的是一张价位表，不是逐根的值
     check: Callable[[dict], str | None] | None = None      # 参数之间的约束，返回错误说明
+    history: bool = False               # profile 也要预热的那一段（筹码分布要往前看几百根）；别的 profile 只用显示的那段
+    caveats: str = ""                   # 局限（改参数的面板里单独一行显示）
 
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "short": self.short, "category": self.category,
                 "placement": self.placement, "params": [p.public() for p in self.params],
                 "outputs": [{"key": o.key, "label": o.label, "style": o.style, "color": o.color, "width": o.width,
-                             **({"offset": o.offset, "offset_sign": o.offset_sign} if o.offset else {})}
+                             **({"offset": o.offset, "offset_sign": o.offset_sign} if o.offset else {}),
+                             **({"ref": o.ref} if o.ref else {})}
                             for o in self.outputs],
                 "levels": list(self.levels), "basis": self.basis, "description": self.description,
-                "needs_volume": self.needs_volume, "profile": self.profile}
+                "caveats": self.caveats, "needs_volume": self.needs_volume, "profile": self.profile}
 
 
 # ------------------------------------------------------------------ 基础运算 ----
@@ -972,6 +983,249 @@ def _cvd(df, p, ctx):
     return {"cvd": orderflow.cvd(d, df, ctx.get("period") or "day", reset), "est": est}
 
 
+# ------------------------------------------------------- A 股用户常看的几个 ----
+# BBI、神奇九转、MACD / RSI 背离、涨跌停价位线、筹码分布（2026-12-19 加）。算法的出处写在各自的 basis 里，
+# 局限写在 caveats 里；涨跌停、筹码要 A 股的日线（不复权收盘、复权因子、流通股本），由 ctx["cn"] 给（cnday.py）。
+
+def bbi(c, ns=(3, 6, 12, 24)) -> np.ndarray:
+    """多空指标：几条收盘价简单均线的平均（默认 MA3、MA6、MA12、MA24）。最长那条算出来以前是 NaN。"""
+    return np.mean([sma(c, n) for n in ns], axis=0)
+
+
+def _bbi(df, p, ctx):
+    return {"bbi": bbi(_cols(df)[3], (p["n1"], p["n2"], p["n3"], p["n4"]))}
+
+
+def td_setup(c, n: int = 4, count: int = 9) -> tuple[np.ndarray, np.ndarray]:
+    """神奇九转（DeMark 的 TD Setup）的计数，返回 (上涨计数, 下跌计数)，没有计数的地方是 NaN。
+
+    上涨计数：收盘比 n 根以前的收盘高，这是连续第几根；数到 count 就停，之后条件还满足的那几根不再标，
+    直到条件断了才重新从 1 数（一轮数完不接着数）。相等算断。下跌计数反过来。"""
+    c = _np(c)
+    prev = ref(c, n)
+    with np.errstate(invalid="ignore"):
+        rising, falling = c > prev, c < prev
+    up, down = _nan(len(c)), _nan(len(c))
+    ru = rd = 0
+    for i in range(len(c)):
+        ru = ru + 1 if rising[i] else 0
+        rd = rd + 1 if falling[i] else 0
+        if 1 <= ru <= count:
+            up[i] = ru
+        if 1 <= rd <= count:
+            down[i] = rd
+    return up, down
+
+
+def _td9(df, p, ctx):
+    up, down = td_setup(_cols(df)[3], p["n"], p["count"])
+    k = p["show_from"]
+    up[~(up >= k)] = np.nan
+    down[~(down >= k)] = np.nan
+    return {"up": up, "down": down}
+
+
+def divergences(osc, high, low, left: int = 5, right: int = 5, min_gap: int = 5, max_gap: int = 60) -> dict:
+    """常规背离。
+
+    在指标线 osc 上找转折点：比左边 left 根都高、又不比右边 right 根低的是高点（低点反过来），要等右边那 right 根
+    走完才确认。相邻两个高点相隔 min_gap~max_gap 根、后一个的指标值更低、而两处的最高价后一个更高：顶背离；
+    相邻两个低点里后一个的指标值更高、最低价更低：底背离。
+
+    标在确认的那一根（后一个转折点往后 right 根）上：top / bottom = 往回数到前一个转折点的根数，
+    top_end / bottom_end = 往回数到后一个转折点的根数；别处是 NaN。所以任何一根上的值只用到那根及以前的数据。"""
+    osc, high, low = _np(osc), _np(high), _np(low)
+    n = len(osc)
+    out = {k: _nan(n) for k in ("top", "top_end", "bottom", "bottom_end")}
+    last_hi = last_lo = None
+    for c in range(left + right, n):
+        p = c - right
+        win = osc[p - left:c + 1]
+        if not np.isfinite(win).all():
+            continue
+        v, lw, rw = osc[p], osc[p - left:p], osc[p + 1:c + 1]
+        if v > lw.max() and (not len(rw) or v >= rw.max()):
+            if (last_hi is not None and min_gap <= p - last_hi <= max_gap
+                    and v < osc[last_hi] and high[p] > high[last_hi]):
+                out["top"][c], out["top_end"][c] = c - last_hi, c - p
+            last_hi = p
+        if v < lw.min() and (not len(rw) or v <= rw.min()):
+            if (last_lo is not None and min_gap <= p - last_lo <= max_gap
+                    and v > osc[last_lo] and low[p] < low[last_lo]):
+                out["bottom"][c], out["bottom_end"][c] = c - last_lo, c - p
+            last_lo = p
+    return out
+
+
+def _div_params(p) -> tuple:
+    return p["left"], p["right"], p["min_gap"], p["max_gap"]
+
+
+def _macd_div(df, p, ctx):
+    _, h, l, c, _ = _cols(df)
+    dif, dea, hist = (_np(x) for x in ind.macd(_s(c), p["fast"], p["slow"], p["signal"]))
+    osc = dif if p["src"] == "dif" else hist
+    return {"dif": dif, "dea": dea, "macd": hist, "osc": osc, **divergences(osc, h, l, *_div_params(p))}
+
+
+def _rsi_div(df, p, ctx):
+    _, h, l, c, _ = _cols(df)
+    r = compute_rsi(c, p["n"])
+    return {"rsi": r, **divergences(r, h, l, *_div_params(p))}
+
+
+def _div_check(p) -> str | None:
+    if p["min_gap"] > p["max_gap"]:
+        return "两个转折点「最少隔几根」不能大于「最多隔几根」"
+    if "fast" in p and p["fast"] >= p["slow"]:
+        return "快线周期要小于慢线周期"
+    return None
+
+
+_DIV_BASIS = ("背离的找法是常见的写法（各家软件、脚本的细节不完全一样，默认值 5 / 5 / 5~60 也是常见的取法）：{where}找转折点，"
+              "比左边 5 根都高、又不比右边 5 根低的是高点（低点反过来），要等右边那 5 根走完才算确认；相邻两个高点相隔 5~60 根、"
+              "后一个的 {short} 更低、而两处 K 线的最高价后一个更高，是顶背离；相邻两个低点里后一个的 {short} 更高、最低价更低，"
+              "是底背离。指标栏里在两个转折点之间连一条线，价格区里连两处的最高价（最低价）；值标在确认的那一根上"
+              "（比后一个转折点晚 5 根），出来以后不会再变。")
+_DIV_CAVEATS = ("背离只说明价格和指标走得不一致，之后照样可能接着涨（跌），一段行情里可以连着出好几次；转折点要等右边几根"
+                "走完才确认，所以总是晚几根才标出来。只找常规背离，隐藏背离没有做；前一个转折点在图上第一根以前的，不画线。")
+
+
+def _limits(df, p, ctx):
+    from . import cnday                 # 晚一点 import：cnday 要用这里的 ChartError
+    period = str(ctx.get("period") or "day")
+    if period != "day" and not _is_minute(period):
+        raise ChartError("涨跌停价位线只画在日线和分钟线上（周线、月线的一根里有好几天，每天的涨跌停价不一样）")
+    get = ctx.get("cn")
+    if get is None:
+        raise ChartError("这里取不到 A 股的日线，算不了涨跌停价")
+    data, basis = get("limits", df)
+    out = data.limits(cnday.frame_days(df), basis)
+    if _is_minute(period):              # 分钟线上那一天还没收盘：次日的涨跌停价要等收盘才知道，不给（不然用了以后的数据）
+        out["next_up"][:] = np.nan
+        out["next_down"][:] = np.nan
+    return out
+
+
+CHIP_SHAPES = (("triangle", "三角形（当天均价处最多）"), ("uniform", "平均摊在最高最低之间"))
+
+
+def tri_cdf(x, lo: float, hi: float, m: float) -> np.ndarray:
+    """[lo, hi] 上顶点在 m 的三角形分布的累积概率（x 已经夹在 [lo, hi] 里）。"""
+    x = np.asarray(x, dtype=float)
+    w = hi - lo
+    out = np.empty_like(x)
+    left = x <= m
+    out[left] = (x[left] - lo) ** 2 / (w * (m - lo)) if m > lo else 0.0
+    right = ~left
+    out[right] = 1 - (hi - x[right]) ** 2 / (w * (hi - m)) if hi > m else 1.0
+    return out
+
+
+def chip_share(edges: np.ndarray, lo: float, hi: float, mid: float, shape: str) -> np.ndarray:
+    """一天的成交摊到各价位格的比例（加起来是 1）：最高最低之间平均摊，或者三角形（顶点 mid 夹在最高最低之间）；
+    一字线全部记进它那一格。"""
+    rows = len(edges) - 1
+    if hi <= lo:
+        k = min(rows - 1, max(0, int(np.searchsorted(edges, lo, side="right")) - 1))
+        out = np.zeros(rows)
+        out[k] = 1.0
+        return out
+    a, b = np.clip(edges[:-1], lo, hi), np.clip(edges[1:], lo, hi)
+    if shape == "uniform":
+        return (b - a) / (hi - lo)
+    m = min(max(mid if np.isfinite(mid) else (lo + hi) / 2, lo), hi)
+    return tri_cdf(b, lo, hi, m) - tri_cdf(a, lo, hi, m)
+
+
+def chip_distribution(high, low, mid, turnover, rows: int = 150, decay: float = 1.0, shape: str = "triangle",
+                      lo: float | None = None, hi: float | None = None) -> tuple[np.ndarray, np.ndarray, float]:
+    """换手率衰减法估的筹码分布。返回 (价位格边界, 各格筹码的占比（加起来是 1）, 覆盖率)。
+
+    从第一根起一天一天推：以前的筹码按 k = min(1, 换手率 × decay) 的比例换手离场，当天成交的那部分按 chip_share
+    摊进各格，分布 = 分布 × (1 − k) + 当天的摊法 × k；换手率是 0 或没有的那天（停牌）不动。
+    覆盖率 = 1 − Π(1 − k)：第一根以前就拿着、这一段里一直没换手的那部分估不出在哪，占 1 − 覆盖率，不在分布里。"""
+    high, low, mid, turnover = (_np(x) for x in (high, low, mid, turnover))
+    lo = float(np.nanmin(low)) if lo is None else float(lo)
+    hi = float(np.nanmax(high)) if hi is None else float(hi)
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        raise ChartError("没有价格，算不出筹码分布")
+    if hi <= lo:
+        hi = lo + max(abs(lo) * 1e-6, 1e-9)
+    edges = np.linspace(lo, hi, int(rows) + 1)
+    dist = np.zeros(int(rows))
+    rest = 1.0
+    for bh, bl, bm, t in zip(high, low, mid, turnover):
+        if not (np.isfinite(t) and t > 0 and np.isfinite(bh) and np.isfinite(bl)):
+            continue
+        k = min(1.0, t * decay)
+        dist = dist * (1 - k) + chip_share(edges, bl, bh, bm, shape) * k
+        rest *= 1 - k
+    total = dist.sum()
+    if not total > 0:
+        raise ChartError("这一段没有成交量，算不出筹码分布")
+    return edges, dist / total, 1.0 - rest
+
+
+def chip_stats(edges: np.ndarray, share: np.ndarray, price: float) -> dict:
+    """获利比例（成本低于 price 的筹码占多少，price 落在格子中间时按格子里平均分布算）、平均成本（各格中点按占比
+    加权）、90% / 70% 成本区间（累计占比 5%~95%、15%~85% 处的价格，格子里线性插值）和集中度
+    （区间的 (高 − 低) ÷ (高 + 低)，越小越集中）。"""
+    cum = np.concatenate([[0.0], np.cumsum(share)])
+    rows = len(share)
+
+    def at(q: float) -> float:
+        k = min(max(int(np.searchsorted(cum, q, side="left")), 1), rows)
+        lo_c, hi_c = cum[k - 1], cum[k]
+        frac = 0.0 if hi_c <= lo_c else (q - lo_c) / (hi_c - lo_c)
+        return float(edges[k - 1] + frac * (edges[k] - edges[k - 1]))
+
+    def below(x: float) -> float:
+        if x <= edges[0]:
+            return 0.0
+        if x >= edges[-1]:
+            return 1.0
+        k = min(int(np.searchsorted(edges, x, side="right")) - 1, rows - 1)
+        return float(cum[k] + share[k] * (x - edges[k]) / (edges[k + 1] - edges[k]))
+
+    def conc(a: float, b: float) -> float:
+        return float((b - a) / (b + a)) if b + a > 0 else float("nan")
+
+    mids = (edges[:-1] + edges[1:]) / 2
+    c90, c70 = (at(0.05), at(0.95)), (at(0.15), at(0.85))
+    return {"profit": below(price), "avg": float((share * mids).sum()), "cost90": list(c90), "cost70": list(c70),
+            "conc90": conc(*c90), "conc70": conc(*c70)}
+
+
+def _chips(df, p, ctx):
+    from . import cnday
+    period = str(ctx.get("period") or "day")
+    if period != "day":
+        raise ChartError("筹码分布只在日线上算（要用每天的换手率）")
+    get = ctx.get("cn")
+    if get is None:
+        raise ChartError(cnday.CHIPS_NOT_CN)
+    n = len(df)
+    if not n:
+        raise ChartError("没有 K 线")
+    seg = df.iloc[max(0, n - p["lookback"]):].reset_index(drop=True)
+    data, _ = get("turnover", seg)
+    _, h, l, c, v = _cols(seg)
+    turnover = data.turnover(cnday.frame_days(seg), v)
+    edges, share, cover = chip_distribution(h, l, (h + l + c) / 3, turnover, p["rows"], p["decay"], p["shape"])
+    stats = chip_stats(edges, share, float(c[-1]))
+    notes = []
+    if cover < 0.9:
+        notes.append(f"这 {len(seg)} 根的换手合起来只覆盖了约 {cover:.0%} 的筹码，更早买进、一直没换手的那部分估不出来，"
+                     "不在图上（可以把「用最近几根」调大）")
+    if data.float_note:
+        notes.append(data.float_note + "；以前的日子按复权因子折算")
+    return {"profile": {"kind": "chips", "lo": float(edges[0]), "step": float(edges[1] - edges[0]),
+                        "rows": [_sig(x) for x in share], "close": float(c[-1]), **stats, "coverage": float(cover),
+                        "bars": int(len(seg)), "start": _day(seg["date"].iloc[0]), "end": _day(seg["date"].iloc[-1]),
+                        "shape": p["shape"], "decay": p["decay"], "note": "；".join(notes)}}
+
+
 # ------------------------------------------------------------------ 目录 ----
 
 def P(key, label, default, kind="int", lo=1, hi=MAX_PERIOD, step=None, choices=()):
@@ -1019,6 +1273,13 @@ INDICATORS: tuple[Indicator, ...] = (
               _vwap, "典型价 (高+低+收)/3 按成交量加权，每段（周 / 月 / 季 / 年）开头重新起算；带宽是同一段里按成交量加权的"
               "标准差。日 K 没有日内的逐笔，所以日线上不能按「每天」起算（那样每根都等于它自己的典型价）。",
               "这一段里买卖的平均成本线。", needs_volume=True),
+    Indicator("bbi", "多空指标", "BBI", "均线", "price",
+              (N("n1", "周期 1", 3), N("n2", "周期 2", 6), N("n3", "周期 3", 12), N("n4", "周期 4", 24)),
+              (Output("bbi", "BBI", color="c1", width=2),), _bbi,
+              "常见的定义：BBI = (MA3 + MA6 + MA12 + MA24) ÷ 4，四条都是收盘价的简单平均，周期可以改"
+              "（TradingView 上的 BBI 脚本是这样写的，注明出自 MBA 智库的「多空指数」词条）。最长的那条均线算出来以前不画。",
+              "四条均线的平均线。",
+              caveats="就是几条均线的平均，滞后和均线一样；收盘在它上面、下面只是一种看法，不说明以后的涨跌。"),
     # ---------------------------------------------------------------- 通道
     Indicator("boll", "布林线", "BOLL", "通道", "price", (N(default=20), P("k", "倍数", 2.0, "float", 0.1, 10, 0.1)),
               (Output("mid", "中轨", color="c1"), Output("upper", "上轨", color="c2"), Output("lower", "下轨", color="c3")),
@@ -1060,6 +1321,19 @@ INDICATORS: tuple[Indicator, ...] = (
               _pivots, "传统算法：上一段（周 / 月 / 季 / 年）的最高 H、最低 L、收盘 C 算 P = (H+L+C)/3，"
               "R1 = 2P − L、S1 = 2P − H、R2 = P + (H − L)、S2 = P − (H − L)、R3 = H + 2(P − L)、S3 = L − 2(H − P)，"
               "整段画同一个值。", "按上一段的高低收算出的参考位。"),
+    Indicator("td9", "神奇九转", "TD9", "趋势", "price",
+              (N("n", "和几根以前的收盘比", 4, hi=20), N("count", "数到几", 9, lo=2, hi=20),
+               N("show_from", "从几开始标", 1, hi=20)),
+              (Output("up", "高{count}", "td_up", "up"), Output("down", "低{count}", "td_down", "down")),
+              _td9,
+              "照 Tom DeMark 的 TD 序列里的「准备阶段」（TD Setup，见他 1994 年的书 The New Science of Technical "
+              "Analysis）：收盘比 4 根以前的收盘高，这是连续第几根就在 K 线上方标几，数到 9 停；之后条件还满足的不再标，"
+              "断了再从 1 数起。收盘比 4 根以前低的反过来，标在 K 线下方。相等算断。K 线挤在一起（每根不到 9 像素宽）"
+              "时只标数到头的那个 9。",
+              "连续几根收盘比 4 根以前高（低），数到 9。",
+              caveats="只是数数：数到 9 不说明会反转，行情可以接着走很久。DeMark 原文要求起数的前一根是反方向的（价格翻转），"
+              "这里只要求前一根不满足条件，只有前一根正好相等时两者不同；后面的「TD 计数（Countdown）」和完美九转没有做。",
+              check=lambda p: "「从几开始标」不能大于「数到几」" if p["show_from"] > p["count"] else None),
     # ---------------------------------------------------------------- 摆动
     Indicator("macd", "平滑异同平均", "MACD", "摆动", "pane",
               (N("fast", "快线", 12), N("slow", "慢线", 26), N("signal", "信号线", 9)),
@@ -1067,10 +1341,33 @@ INDICATORS: tuple[Indicator, ...] = (
               _macd, TDX + "DIF = EMA(快) − EMA(慢)，DEA = EMA(DIF, 信号)，柱 = 2 × (DIF − DEA)（TradingView 的柱不乘 2）。",
               "两条均线的差和它的平滑。", levels=(0,),
               check=lambda p: "快线周期要小于慢线周期" if p["fast"] >= p["slow"] else None),
+    Indicator("macd_div", "MACD 背离", "MACD背离", "摆动", "pane",
+              (N("fast", "快线", 12), N("slow", "慢线", 26), N("signal", "信号线", 9),
+               P("src", "在哪条上找", "dif", "choice", choices=(("dif", "DIF 线"), ("hist", "MACD 柱"))),
+               N("left", "转折点左边比几根", 5, hi=30), N("right", "转折点右边比几根（要等这几根走完才确认）", 5, hi=30),
+               N("min_gap", "两个转折点最少隔几根", 5, hi=200), N("max_gap", "两个转折点最多隔几根", 60, lo=2, hi=500)),
+              (Output("dif", "DIF", color="c1"), Output("dea", "DEA", color="c2"), Output("macd", "MACD", "hist"),
+               Output("osc", "找背离的那条", "hidden"),
+               Output("top", "顶背离", "div", "down", ref="osc"), Output("top_end", "顶背离的后一个转折点", "hidden"),
+               Output("bottom", "底背离", "div", "up", ref="osc"),
+               Output("bottom_end", "底背离的后一个转折点", "hidden")),
+              _macd_div, "MACD 照通达信（同上面的 MACD）。" + _DIV_BASIS.format(where="在 DIF 线（可以改成 MACD 柱）上", short="DIF"),
+              "价格创新高（新低）而 MACD 没有跟上的地方，连线标出来。", levels=(0,), caveats=_DIV_CAVEATS,
+              check=_div_check),
     Indicator("rsi", "相对强弱", "RSI", "摆动", "pane", (OFF("n1", "周期 1", 6), OFF("n2", "周期 2", 12), OFF("n3", "周期 3", 24)),
               (Output("rsi1", "RSI{n1}", color="c1"), Output("rsi2", "RSI{n2}", color="c2"), Output("rsi3", "RSI{n3}", color="c3")),
               _rsi, TDX + "SMA(上涨幅度, N, 1) ÷ SMA(涨跌幅度绝对值, N, 1) × 100（就是 Wilder 平滑，起头和 TradingView 不同，"
               "开头几十根有差别）。", "一段时间里涨的力量占多少。", levels=(70, 50, 30)),
+    Indicator("rsi_div", "RSI 背离", "RSI背离", "摆动", "pane",
+              (N(default=14), N("left", "转折点左边比几根", 5, hi=30), N("right", "转折点右边比几根（要等这几根走完才确认）", 5, hi=30),
+               N("min_gap", "两个转折点最少隔几根", 5, hi=200), N("max_gap", "两个转折点最多隔几根", 60, lo=2, hi=500)),
+              (Output("rsi", "RSI{n}", color="c1"),
+               Output("top", "顶背离", "div", "down", ref="rsi"), Output("top_end", "顶背离的后一个转折点", "hidden"),
+               Output("bottom", "底背离", "div", "up", ref="rsi"),
+               Output("bottom_end", "底背离的后一个转折点", "hidden")),
+              _rsi_div, "RSI 照通达信（同上面的 RSI），找背离常用 14 根，默认 14。" + _DIV_BASIS.format(where="在 RSI 线上", short="RSI"),
+              "价格创新高（新低）而 RSI 没有跟上的地方，连线标出来。", levels=(70, 50, 30), caveats=_DIV_CAVEATS,
+              check=_div_check),
     Indicator("rsi_centered", "居中 RSI", "CRSI", "摆动", "pane", (N(default=14),), (Output("crsi", "CRSI{n}"),),
               _rsi_centered, "RSI ÷ 50 − 1，换算到 −1 ~ 1、0 居中（Talyx 的 Centered RSI）。", "RSI 换个刻度。", levels=(0,)),
     Indicator("kdj", "随机指标", "KDJ", "摆动", "pane", (N(default=9), N("m1", "M1", 3), N("m2", "M2", 3)),
@@ -1212,6 +1509,36 @@ INDICATORS: tuple[Indicator, ...] = (
               _cvd, "照 Talyx：把每根的 Delta（算法见 Delta）一根根加起来；按天归零时每个交易日从 0 起。"
               "没有 Delta 的那根空着，累计数照旧往下接。累加的起点不同数值就不同，要看的是走向。",
               "主动买卖差的累计。", needs_volume=True),
+    # A 股：要每天的不复权收盘、复权因子、流通股本（cnday.py，取的是和图同一份日 K 缓存、行情）
+    Indicator("limits", "涨跌停价位线", "涨跌停", "A 股", "price", (),
+              (Output("up", "涨停", "step_dash", "up"), Output("down", "跌停", "step_dash", "down"),
+               Output("next_up", "次日涨停", "value"), Output("next_down", "次日跌停", "value")),
+              _limits,
+              "交易所的算法：涨跌停价 = 前收盘价 × (1 ± 涨跌幅比例)，四舍五入到最小变动价位（股票 0.01 元、ETF 0.001 元）。"
+              "前收盘价用前一个交易日的不复权收盘，除权除息日按复权因子折算（和行情页标涨停跌停是同一套算法）。比例："
+              "主板 10%、创业板 2020-08-24 起 20%、科创板 20%、北交所 30%，ETF 按今天行情里的涨停价认 10% 还是 20%。"
+              "前复权的图上乘那天的复权因子画，和 K 线对得上；分钟线不复权，照原价画。图例里的「次日涨停 / 跌停」按那天的"
+              "收盘算下一个交易日的（日线上才有：分钟线上那天还没收盘）。",
+              "每天的涨停价、跌停价两条线。",
+              caveats="只有 A 股（港股、美股不设涨跌幅）、只画在日线和分钟线上。认不出 ST 股（2026-07-06 以前主板 ST 是 5%，"
+              "这里按 10% 画）和新股上市头几天（不设涨跌幅，这里照样画）；上市第一天没有前收盘，不画。「次日涨停 / 跌停」按那天的"
+              "收盘直接算，第二天要是除权除息，实际的会不一样。前复权的价格是换算的，当时真实的涨跌停价看「不复权」。"),
+    Indicator("chips", "筹码分布", "筹码", "A 股", "price",
+              (P("lookback", "用最近几根", 1000, lo=60, hi=1500), P("rows", "价位格数", 150, lo=20, hi=400),
+               P("decay", "换手衰减系数", 1.0, "float", 0.1, 5, 0.1),
+               P("shape", "当天的成交怎么摊", "triangle", "choice", choices=CHIP_SHAPES)),
+              (Output("profile", "分布", "profile"),), _chips,
+              "换手率衰减法（各家软件「筹码分布」常用的估法，参数的叫法照同花顺）：从最近 N 根的第一根起一天一天推，"
+              "以前的筹码按 当天换手率 × 衰减系数 的比例离场（超过 1 按 1），当天成交的那部分按三角形（顶点在当天均价，"
+              "日 K 没有成交额，均价用 (高+低+收)/3）或者平均摊在当天最高最低之间。换手率 = 成交量 ÷ 流通股本，流通股本只知道"
+              "今天的（行情里的流通市值 ÷ 现价），以前的日子按复权因子折算。获利比例是成本低于最后一根收盘价的筹码占多少；"
+              "平均成本按各价位格的中点加权；90% 成本区间是累计 5%~95% 处的价格（70% 是 15%~85%），集中度 = 区间的"
+              "(高 − 低) ÷ (高 + 低)，越小越集中。画在价格区右边，低于收盘价的一种颜色、高于的另一种，虚线是平均成本。",
+              "按换手率估的各价位上的持仓成本分布。", needs_volume=True, profile=True, history=True,
+              caveats="是按换手率估的，不是真实的持仓：谁买谁卖、成交在当天哪个价位都不知道，只能这样摊。只做了 A 股、"
+              "只在日线上算；按最后一根 K 线算（回放时是回放到的那一根），十字线移到别的日子不跟着变。流通股本按今天的"
+              "倒推，解禁、增发让流通股本变过的，以前的换手率不准；分红让复权因子变小，越早的日子换手率越偏高一点。"
+              "最近 N 根的换手合起来不到 90% 时，更早的筹码估不出来，图例里会写明覆盖了多少。"),
     # 衍生品：照 Talyx 的 Funding Rate / Open Interest / Derivatives Basis，数据由行情模块给（derivs.py）
     Indicator("funding_rate", "资金费率", "资金费率", "衍生品", "pane", (),
               (Output("rate", "资金费率", style="hist"),),       # 单位 %，写在说明里（图例里和名字重复就不显示）
@@ -1240,7 +1567,7 @@ BY_ID: dict[str, Indicator] = {i.id: i for i in INDICATORS}
 # Talyx 内置而这里没做的，和原因（给 notes 和 /api/chart/meta 用）
 NOT_DONE: tuple = ()          # 资金费率、未平仓合约量、期现基差 12-09 做完：数据经注册表取行情模块的三个工具（derivs.py）
 
-CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流", "衍生品")
+CATEGORIES = ("均线", "通道", "趋势", "摆动", "波动", "成交量", "订单流", "A 股", "衍生品")
 
 
 def catalog() -> list[dict]:
@@ -1290,8 +1617,10 @@ def warmup(ind_id: str, params: dict) -> int:
     nums = [v for k, v in params.items() if isinstance(v, int) and not isinstance(v, bool) and k not in ("rows",)]
     biggest = max(nums or [0])
     if ind_id in ("vp_fixed", "vp_visible", "ad", "obv", "vwap", "pivots", "cvd", "delta", "funding_rate",
-                  "open_interest", "derivatives_basis"):
+                  "open_interest", "derivatives_basis", "limits"):
         return 0 if ind_id != "pivots" else 260
+    if ind_id == "chips":                 # 筹码分布从最近 N 根的第一根推起：要往前取 N 根（K 线那边最多给 1500）
+        return int(params.get("lookback", 0))
     return int(min(1000, biggest * 3 + 10))
 
 

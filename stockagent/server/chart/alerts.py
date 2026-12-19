@@ -38,6 +38,7 @@ from ...data.http import DataError
 from ...markets import SymbolError, day_bar_final
 from ..registry import ToolUnavailable
 from . import bars as bars_mod
+from . import cnday
 from . import derivs as derivs_mod
 from . import formula as fm
 from . import library as lib
@@ -428,6 +429,7 @@ class Frame:
     python: object = None               # Python 指标怎么跑：(code, df, params) -> 几条线；警报引擎、扫一遍按需填上
     derivs: object = None               # 注册表的 read：衍生品指标（资金费率等）找行情模块取数（derivs.py）
     now: datetime | None = None         # 这一轮判断的时刻（衍生品取数截到这里）
+    adjust: str = "qfq"                 # 价格的口径（涨跌停价位线按它换算，见 cnday.py）；分钟线都不复权
 
     def trades(self, step: float | None = None, levels: bool = False) -> dict | None:
         """这张表对应的录下来的分笔（orderflow.Recorded.get）；没接上来源、不是 A 股时 None。
@@ -497,7 +499,8 @@ class Feed:
             forming = bool(len(df)) and live and bars_mod.period_forming(df["date"].iloc[-1].date(), period,
                                                                        sym.market, now)
         df = df.iloc[-SERIES_BARS - 300:].reset_index(drop=True)
-        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now)
+        return Frame(df, period, forming, quote, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now,
+                     adjust=adjust)
 
     def _minute_frame(self, sym, period: str, now: datetime, live: bool) -> Frame:
         key = (sym.canonical, period)
@@ -513,7 +516,8 @@ class Feed:
         forming = b.forming
         if forming and not live:
             df, forming = df.iloc[:-1].reset_index(drop=True), False
-        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now)
+        return Frame(df, period, forming, None, bars_mod.frame_dates(df, period), sym, self.recorded, derivs=self.derivs, now=now,
+                     adjust="none")
 
 
 # ------------------------------------------------------------------ 判断 ----
@@ -540,7 +544,8 @@ def operand_series(o: dict, fr: Frame, drawings: dict[str, dict] | None = None,
         v = df["volume"].to_numpy(dtype=float)
         return lib.div(v, lib.ref(lib.sma(v, o["n"]), 1))
     if k == "indicator":
-        ctx = {"period": fr.period, "derivs": derivs_mod.loader(fr.sym, fr.period, fr.derivs, fr.now)}
+        ctx = {"period": fr.period, "derivs": derivs_mod.loader(fr.sym, fr.period, fr.derivs, fr.now),
+               "cn": cnday.loader(fr.sym, fr.period, fr.adjust)}
         why = ""
         if is_flow(o) and fr.sym is not None:
             try:

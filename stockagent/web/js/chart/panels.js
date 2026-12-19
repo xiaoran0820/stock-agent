@@ -267,6 +267,7 @@ function paramSheet(view, cell, id) {
       fields.length ? h("div", { class: "ct-fields" }, ...fields) : h("p", { class: "ct-hint" }, "这个指标没有参数。"),
       msg,
       h("p", { class: "ct-hint" }, `依据：${spec.basis}`),
+      spec.caveats ? h("p", { class: "ct-hint" }, `局限：${spec.caveats}`) : null,
       h("div", { class: "ct-actions" }, remove, h("span", { class: "grow" }),
         fields.length ? h("button", { class: "btn btn-small", type: "button",
           onClick: () => { for (const p of spec.params) ctl.get(p.key).value = String(p.default); } }, "恢复默认") : null,
