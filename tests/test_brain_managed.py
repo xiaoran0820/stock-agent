@@ -3,6 +3,7 @@
 import threading
 from pathlib import Path
 
+import anthropic
 import pytest
 
 from stockagent.brain import managed
@@ -11,7 +12,7 @@ from stockagent.config import Settings
 from stockagent.store import Store
 from stockagent.tools import ToolContext, ToolResult
 
-from .conftest import Recorder
+from .conftest import Recorder, skip_sleep
 from .fake_anthropic import M1, M2, FakeAnthropic
 
 
@@ -36,7 +37,7 @@ def api(monkeypatch):
         return ToolResult({"quotes": [{"symbol": "600519.SH", "price": 1485.75}]}, {"type": "quotes", "items": []})
 
     monkeypatch.setattr(managed.tools, "execute", fake_execute)
-    monkeypatch.setattr(managed.time, "sleep", lambda s: None)       # 重连不用真的等
+    skip_sleep(monkeypatch, managed, anthropic)                      # 重连不用真的等（只跳过这两处的，见 conftest）
     fake.executed = executed
     yield fake
     fake.close()

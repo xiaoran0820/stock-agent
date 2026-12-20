@@ -82,7 +82,7 @@
 
 ## 五、没验到的
 
-- **Windows 的安装程序没有打过**，Inno Setup 没在本机编译过，`windows-upgrade` 任务没跑过（这台 Mac 上没有 pwsh，脚本只是逐行看过）。下次推送会跑，挂了先看它。
+- ~~Windows 的安装程序没有打过，`windows-upgrade` 任务没跑过~~ 2026-12-20 补上了：推到分支 `claude/stock-software-optimization-94dc6d` 以后手动触发 `build.yml`（提交 `46439e6`，运行 50556950251）。Inno Setup 编译通过，出来的是 `QPan-Terminal-0.2.0-windows-setup.exe`（39,470,418 字节）；自检、开窗口（WebView2）、静默安装后再自检都过；`windows-upgrade` 第一次跑，15 项都过（0.2.0 装好并用过一次 → 装新版 → 旧的 `Kanpan.exe` 和两个快捷方式没了、新的在、「应用」里只有一条「QPan金融终端」、自检报的数据目录是 `%APPDATA%\看盘助手`、没建 `%APPDATA%\QPan金融终端` → 卸载后程序和快捷方式没了、数据还在）。那次运行第一遍挂在一条和改名无关的测试上（时好时坏，重跑通过，见 `tests/conftest.py`「跳过重试前的等待」）。没有人在真的 Windows 电脑上装过。
 - 固定到任务栏、「开始」里的旧图标（指向已经删掉的 `Kanpan.exe`）大概会失效，README 里让用户重新固定；没在 Windows 上看过。
 - 打好的 Mac 包遇到旧数据目录时用不用它，没拿包实际跑（自检要起服务，会占 37415）；靠单元测试（模拟打包后的环境）和上面的源码升级验证。
 - 没在装着旧版的 Mac 上试新旧两个 .app 并排。

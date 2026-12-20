@@ -3,6 +3,7 @@
 import json
 import threading
 
+import anthropic
 import pytest
 
 from stockagent.aiprofile import PRESET_MAP, ApiProfile, ProfileStore
@@ -14,7 +15,7 @@ from stockagent.config import Settings
 from stockagent.store import Store
 from stockagent.tools import TOOLS, Tool, ToolContext, ToolResult
 
-from .conftest import Recorder
+from .conftest import Recorder, skip_sleep
 from .fake_llm import DETAILS_MERGED, GOOD_KEY, M1, M2, SIGNATURE, FakeLLM
 
 FORMATS = ["anthropic", "openai"]
@@ -74,7 +75,7 @@ def llm(monkeypatch):
 
     monkeypatch.setattr(direct.tools, "execute", fake_execute)
     monkeypatch.setattr(direct.tools, "_extra_provider", None)       # 只看共用的 16 个（别的测试装过模块工具也不影响）
-    monkeypatch.setattr(wire.time, "sleep", lambda s: None)          # 重试不用真的等
+    skip_sleep(monkeypatch, wire, anthropic)                         # 重试不用真的等（只跳过这两处的，见 conftest）
     fake.executed = executed
     yield fake
     fake.close()

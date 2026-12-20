@@ -17,7 +17,7 @@ from stockagent.data.http import DataError
 from stockagent.data.service import Board, History, Members
 from stockagent.markets import parse_symbol
 
-from .conftest import make_frame
+from .conftest import make_frame, skip_sleep
 
 SAMPLES = json.loads((Path(__file__).parent / "rank_samples.json").read_text(encoding="utf-8"))
 
@@ -109,7 +109,7 @@ def test_board_is_fetched_page_by_page_and_cached(monkeypatch):
 
 
 def test_a_failed_page_is_retried_once_then_reported(monkeypatch):
-    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    skip_sleep(monkeypatch, service)                                          # 重试前不用真的等
     get_json, calls = _fake_board(_cn_rows(450), fail={200: 1})
     monkeypatch.setattr(http, "get_json", get_json)
     assert len(service.get_board("CN", "aStock").rows) == 450
@@ -127,7 +127,7 @@ def test_a_failed_page_stops_the_pages_not_yet_fetched(monkeypatch):
 
     leader 复查时担心会全部取完才报错；实测没有：Executor.map 的迭代器停下时会取消还没开始的任务。
     这个测试守住现在的行为，总数前后对不上（在循环里抛错）的情形也一样。"""
-    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    skip_sleep(monkeypatch, service)                                          # 重试前不用真的等
     get_json, calls = _fake_board(_cn_rows(200 * 60), fail={200: 2})
 
     def slow(url, params=None, **kw):

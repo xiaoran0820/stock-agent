@@ -1,10 +1,12 @@
-"""测试公用：断网保护；构造不联网的合成行情；记录对话后端回调的小工具。"""
+"""测试公用：断网保护；跳过重试前的等待；构造不联网的合成行情；记录对话后端回调的小工具。"""
 
 from __future__ import annotations
 
 import ipaddress
 import os
 import socket
+import sys
+import time
 
 import numpy as np
 import pandas as pd
@@ -123,6 +125,41 @@ def network_attempts():
         _attempts.clear()
         pytest.fail(f"这个测试试图联网（{tried}），被断网保护拦下了：给它换上替身。说明在 tests/conftest.py「断网保护」。",
                     pytrace=False)
+
+
+# ---------------------------------------------------------- 跳过重试前的等待 ----
+# 重试、重连之前要等一会儿的代码，测试里不想真的等。以前的写法是 monkeypatch.setattr(wire.time, "sleep", lambda s: None)，
+# 可 time 模块整个进程只有一份，wire.time 就是它：这样换掉的是所有人的 time.sleep。后果有三样：
+#   · 测试自己"每 20 毫秒看一眼"的等待循环（test_agent_permissions.wait_for）变成空转，和干活的线程抢 GIL；
+#   · 故意等 2 秒、看"等批准的时间不算进整轮时限"的那条测试，一秒也没等；
+#   · 模拟的模型服务按剧本的停顿、别的线程里的轮询（Bot、通知）也都不停了。
+# 2026-12-20 在 GitHub 的 Windows 机器上因此挂了一条（tests/test_agent_inputs.py 里第一条走 Anthropic 格式的）：
+# 进程里第一次按这个格式发请求要现载入几十个模块，干活的线程每读一次文件都要等空转的主线程让出 GIL，
+# Windows 上让一次约 15 毫秒，10 秒没等到。在 Mac 上把让出间隔调成 15.6 毫秒（sys.setswitchinterval）能照样复现；
+# 12-09 同一条在 Windows 上是过的，所以是时好时坏。
+# 现在按"谁调用的"挑：点了名的模块里的 time.sleep 不等，别处的照常。要跳过等待都用 skip_sleep，
+# 不要再直接换 time.sleep（tests/test_skip_sleep.py 会查）。
+
+
+def skip_sleep(monkeypatch, *modules) -> None:
+    """让这几个模块（连同它们的子模块）里调用的 time.sleep 不用真的等；别处的 time.sleep 照常。测试结束时还原。
+
+    例：skip_sleep(monkeypatch, wire, anthropic) —— wire.py 自己的重试、Anthropic SDK 的重试都不等。
+    """
+    names = tuple(module.__name__ for module in modules)
+    current = time.sleep
+    if hasattr(current, "skipped"):                   # 这条测试里已经换过一次：加上这几个名字就行
+        current.skipped += names
+        return
+
+    def sleep(seconds):
+        caller = sys._getframe(1).f_globals.get("__name__", "")
+        if any(caller == name or caller.startswith(name + ".") for name in sleep.skipped):
+            return None
+        return current(seconds)
+
+    sleep.skipped = names
+    monkeypatch.setattr(time, "sleep", sleep)
 
 
 # ---------------------------------------------------------------- 合成行情 ----

@@ -6,6 +6,7 @@ import json
 import threading
 import time
 
+import anthropic
 import pytest
 
 from stockagent.aiprofile import ApiProfile, ProfileStore
@@ -14,6 +15,7 @@ from stockagent.brain.direct import NOT_CONNECTED
 from stockagent.brain.wire import AnthropicWire, WireError
 from stockagent.config import Settings
 
+from .conftest import skip_sleep
 from .fake_llm import COMPLETION, GOOD_KEY, FakeLLM
 
 FORMATS = ["anthropic", "openai"]
@@ -42,7 +44,7 @@ def profile(llm: FakeLLM, fmt: str, **over) -> ApiProfile:
 @pytest.fixture
 def llm(monkeypatch):
     fake = FakeLLM()
-    monkeypatch.setattr(wire.time, "sleep", lambda s: None)          # 重试不用真的等
+    skip_sleep(monkeypatch, wire, anthropic)                         # 重试不用真的等（只跳过这两处的，见 conftest）
     yield fake
     fake.close()
 

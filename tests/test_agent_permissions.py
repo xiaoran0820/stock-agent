@@ -11,6 +11,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+import anthropic
 import pytest
 from fastapi.testclient import TestClient
 
@@ -38,6 +39,7 @@ from stockagent.server.registry import ModuleState, Registry
 from stockagent.store import Store
 from stockagent.tools import ToolContext, ToolResult
 
+from .conftest import skip_sleep
 from .fake_llm import CALL_TEXT, GOOD_KEY, M2, FakeLLM
 
 CSRF = {"X-Requested-With": "stockagent"}
@@ -145,7 +147,7 @@ class Rig:
 def llm(monkeypatch):
     fake = FakeLLM()
     monkeypatch.setattr(legacy, "execute", fake_execute)
-    monkeypatch.setattr(wire.time, "sleep", lambda s: None)
+    skip_sleep(monkeypatch, wire, anthropic)                                  # 重试不用真的等（只跳过这两处的，见 conftest）
     yield fake
     fake.close()
 
