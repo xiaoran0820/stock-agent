@@ -398,3 +398,32 @@ def test_old_research_db_opens_and_gets_the_program_column(tmp_path, monkeypatch
         in got["aaa"]["program_text"]
     assert got["bbb"]["program"]["colab"] is None and NO_COLAB_PROGRAM in got["bbb"]["program_text"]
     db.close()
+
+
+# ------------------------------------------------------------ Colab ----
+
+def test_colab_import_hands_over_the_program_that_exported(tmp_path, monkeypatch):
+    """导出时的程序只记在本机的导出记录里（不进笔记本），导回时交给处理函数（Imported.exported_by）；
+    这一项加上以前导出的任务导回时是 None。"""
+    from .test_runtime_colab import exported, make_colab, run_harness, toy_job
+    marker = {"version": "9.9.9", "code": "feedc0de1234abcd", "source": "bundle"}
+    monkeypatch.setattr(program, "_cached", dict(marker))
+    col = make_colab(tmp_path)
+    job_id = col.export_job(toy_job())["job_id"]
+    nb_path, data_zip = exported(col, job_id)
+    assert marker["code"] not in nb_path.read_text(encoding="utf-8")
+    assert json.loads((col.root / job_id / "export.json").read_text(encoding="utf-8"))["program"] == marker
+    out = run_harness(tmp_path, nb_path, uploads=[data_zip] if data_zip else [])
+    assert out["ok"], out["stderr"]
+    blob = (tmp_path / "run" / "downloads" / f"{job_id}-result.zip").read_bytes()
+    seen = []
+    col.on_import("toy", lambda imp: seen.append(imp.exported_by) or {"text": "收到"})
+    col.import_result(blob)
+    assert seen == [marker]
+
+    record = json.loads((col.root / job_id / "export.json").read_text(encoding="utf-8"))
+    del record["program"]                                            # 像这一项加上以前导出的
+    (col.root / job_id / "export.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    (col.root / job_id / "import.json").unlink()
+    col.import_result(blob)
+    assert seen == [marker, None]
