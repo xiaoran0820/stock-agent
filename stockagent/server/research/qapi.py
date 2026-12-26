@@ -203,11 +203,11 @@ def data(pool: str | None = None, symbols: list[str] | None = None, start=None, 
 # ---------------------------------------------------------------- 运行 ----
 
 class RunView:
-    """一次运行：.id .kind .place .result（完整结果）.spec .notes；回测有 .summary .equity .trades .orders，
-    因子 / 模型有 .summary .ic .groups。显示出来是一行关键数。"""
+    """一次运行：.id .kind .place .result（完整结果）.spec .notes .program（是哪个程序算的，一句话）；
+    回测有 .summary .equity .trades .orders，因子 / 模型有 .summary .ic .groups。显示出来是一行关键数。"""
 
-    def __init__(self, run_id: str, kind: str, result: dict, place: str = "notebook") -> None:
-        self.id, self.kind, self.result, self.place = run_id, kind, result, place
+    def __init__(self, run_id: str, kind: str, result: dict, place: str = "notebook", program: str = "") -> None:
+        self.id, self.kind, self.result, self.place, self.program = run_id, kind, result, place, program
 
     @property
     def spec(self) -> dict:
@@ -300,14 +300,19 @@ class RunView:
         return f"运行 {self.id}（{KIND_NAMES.get(self.kind, self.kind)}，{WHERE.get(self.place, self.place)}）：" + "；".join(bits)
 
     def __repr__(self) -> str:
-        return self.line() + "\n（历史回测，策略是纪律，不是预测；口径和局限在 .notes）"
+        return (self.line() + (f"\n程序：{self.program}" if self.program else "")
+                + "\n（历史回测，策略是纪律，不是预测；口径和局限在 .notes）")
+
+
+def _view(got: dict) -> RunView:
+    return RunView(got["id"], got["kind"], got["result"], got["place"], got.get("program_text") or "")
 
 
 def _record(kind: str, title: str, out: dict) -> RunView:
     r = _r()
     run_id = uuid.uuid4().hex[:12]
     r.runs.save(run_id, kind, title, dict(out, place="notebook"), place="notebook", pinned=r._pinned())
-    return RunView(run_id, kind, r.runs.result(run_id), "notebook")
+    return _view(r.runs.get(run_id))
 
 
 def evaluate(spec: dict) -> RunView:
@@ -408,7 +413,7 @@ def run(run_id: str) -> RunView:
     got = _r().runs.get(str(run_id).strip())
     if got is None:
         raise ResearchError(f"没有运行 {run_id}（最多留最近 300 次，成果库引用着的一直留着）")
-    return RunView(got["id"], got["kind"], got["result"], got["place"])
+    return _view(got)
 
 
 def runs(kind: str | None = None, limit: int = 20):

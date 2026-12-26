@@ -210,6 +210,9 @@ def test_a_tune_round_on_colab_comes_back_with_the_same_numbers(tmp_path, setup,
     run = colab_run(r, "rl_tune")
     assert run["kind_name"] == "强化学习调参" and run["place_name"] == "Colab"
     got = r.runs.result(run["id"])
+    rec = r.runs.get(run["id"], with_result=False)      # 导出笔记本时是哪个程序：记进了这次运行（2026-12-26）
+    assert isinstance(got["colab"]["program"], dict) and rec["program"]["colab"] == got["colab"]["program"]
+    assert "在 Colab 上跑的代码是导出笔记本时的那一份" in rec["program_text"]
     want = plain(direct(data, monkeypatch))                 # 运行记录里的数按研究模块的规矩存（plain 一样处理）
     for key in ("table", "best", "first_best", "levels", "default", "vs_default"):
         assert got["tune"][key] == want[key], key

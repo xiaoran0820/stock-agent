@@ -115,6 +115,12 @@ def test_a_model_trained_on_colab_comes_back_with_the_same_numbers(tmp_path, set
     got = r.runs.result(run["id"])
     assert got["lookahead"]["ok"] is True and got["colab"]["job_id"] == job_id and got["colab"]["on_colab"] is True
     assert got["notes"][0].startswith("这次的模型是在 Colab 上训练的") and got["notes"][1].startswith("偷看未来的检查过了")
+    from stockagent import program
+    from stockagent.server.research.runs import NO_COLAB_PROGRAM
+    rec = r.runs.get(run["id"])                    # 导出笔记本时是哪个程序：记进了这次运行（2026-12-26）
+    assert got["colab"]["program"]["version"] == program.info()["version"]
+    assert rec["program"]["colab"] == got["colab"]["program"] and NO_COLAB_PROGRAM not in rec["program_text"]
+    assert "在 Colab 上跑的代码是导出笔记本时的那一份" in rec["program_text"]
     same_numbers(got, local_result(r, "model", body))
     assert got["model"]["train_ic"] is not None and len(got["model"]["refits"]) >= 10
     assert col.import_result(result_zip.read_bytes())["again"] is True          # 同一份再导：认得，不再记一次

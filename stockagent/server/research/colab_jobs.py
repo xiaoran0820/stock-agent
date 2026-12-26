@@ -279,7 +279,8 @@ class ColabJobs:
         out["lookahead"] = check
         out["place"] = "colab"
         out["colab"] = {"job_id": imp.job_id, "on_colab": on_colab, "python": info.get("python"), "seconds": took,
-                        "finished": info.get("finished"), "imported_at": now_iso()}
+                        "finished": info.get("finished"), "imported_at": now_iso(),
+                        "program": getattr(imp, "exported_by", None)}    # 导出笔记本时是哪个程序（以前导出的任务没记，是 None）
         kind = "model" if what == "model" else "backtest"
         run_id = uuid.uuid4().hex[:12]
         title = self._title(what, spec) + "（Colab）"
@@ -313,7 +314,8 @@ class ColabJobs:
             "notes": self._tune_notes(res, imp.job_id, on_colab, info, took),
             "place": "colab",
             "colab": {"job_id": imp.job_id, "on_colab": on_colab, "python": info.get("python"), "seconds": took,
-                      "finished": info.get("finished"), "imported_at": now_iso()},
+                      "finished": info.get("finished"), "imported_at": now_iso(),
+                      "program": getattr(imp, "exported_by", None)},
         }
         run_id = uuid.uuid4().hex[:12]
         self.r.runs.save(run_id, "rl_tune", title, out, place="colab", pinned=self.r._pinned())

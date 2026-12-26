@@ -104,6 +104,9 @@ def test_backtest_is_a_notebook_run_of_the_strategy(qenv):
     again = q.backtest(body)                                         # 规格写法；同一组参数不多算一组
     assert again.result["tries"] == rv.result["tries"] == 1
     assert q.run(rv.id).result["summary"] == rv.result["summary"]
+    from stockagent import program                             # 是哪个程序算的：显示出来多一行（2026-12-26）
+    assert program.info()["version"] in rv.program and rv.program == q.run(rv.id).program
+    assert f"\n程序：{rv.program}\n" in repr(rv)
     listed = q.runs()
     assert {rv.id, again.id} <= set(listed["id"]) and set(listed["place"]) == {"笔记本"}
     with pytest.raises(ResearchError, match="编号不对"):
