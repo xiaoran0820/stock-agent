@@ -25,6 +25,7 @@ import numpy as np
 import pandas as pd
 
 from . import engine, metrics
+from ..server.quant import records
 from .runner import BacktestError, BacktestSpec, _as_date, _package, _prepare
 
 TREND_DAYS, SHORT_DAYS, VOLUME_DAYS = 20, 5, 20
@@ -639,10 +640,21 @@ def backtest_spec(spec: RLSpec) -> BacktestSpec:
 
 
 def run(spec: RLSpec) -> dict:
-    """训练、检验，返回网页和工具共用的完整结果。"""
+    """训练、检验，返回网页和工具共用的完整结果。provenance 里的 trials、targets 由 records.attach 记账时换掉。"""
     preset, episodes, monkeys, seed, ratio = _check(spec)
     bt = backtest_spec(spec)
-    return run_prepared(_prepare(bt, WARMUP_BARS), bt, preset, episodes, monkeys, seed, ratio)
+    return run_prepared(_prepare(bt, WARMUP_BARS), bt, preset, episodes, monkeys, seed, ratio, request=spec)
+
+
+def _trial(prep, bt: BacktestSpec, request: RLSpec, preset: Preset, episodes: int, monkeys: int, seed: int,
+           ratio: float, sharpe) -> dict:
+    """这次训练算"试过一组"：奖惩（方案和各旋钮的值）、轮数、猴子数、种子、训练期占比、请求里的区间、资金和费用。
+    区间用请求里写的：没填开始日期时 backtest_spec 按今天往前推 10 年，用推出来的日子的话每天重跑都成了新的一组。"""
+    settings = records.settings_key(bt)
+    settings["start"], settings["end"] = records.iso_day(request.start), records.iso_day(request.end)
+    params = {"preset": preset.id, "reward": knob_values(preset), "episodes": episodes, "monkeys": monkeys, "seed": seed,
+              "train_ratio": ratio}
+    return records.trial(prep.sym.canonical, prep.name, "rl", records.RL_TITLE, {}, params, settings, sharpe)
 
 
 def split_index(prep, ratio: float) -> int:
@@ -651,9 +663,11 @@ def split_index(prep, ratio: float) -> int:
 
 
 def run_prepared(prep, bt: BacktestSpec, preset: Preset, episodes: int, monkeys: int, seed: int,
-                 ratio: float) -> dict:
-    """在已经取好的行情上训练、检验（调参工具也走这里，保证和网页上的结果一致）。"""
+                 ratio: float, request: RLSpec | None = None) -> dict:
+    """在已经取好的行情上训练、检验（调参工具也走这里，保证和网页上的结果一致）。request 是网页、助手的请求：
+    给了才带 provenance（调参工具不记"试过几组"）。"""
     df = prep.hist.df
+    requested_episodes = episodes
     n = len(df)
     i0, i1 = prep.i0, prep.i1
     split = split_index(prep, ratio)
@@ -752,7 +766,13 @@ def run_prepared(prep, bt: BacktestSpec, preset: Preset, episodes: int, monkeys:
     test = _package(prep, bt, test_res, test_m, strategy, label, test_events)
     notes = list(prep.notes) + notes_extra + _notes(preset, train_m, test_m, train_res, test_res, random_info,
                                                     monkey_rows, cur, capital)
-    return {
+    provenance = None
+    if request is not None:
+        t = _trial(prep, bt, request, preset, requested_episodes, monkeys, seed, ratio, test_m.get("sharpe"))
+        provenance = {"data": [records.fingerprint(prep)], "trials": [t],
+                      "targets": [records.target(t, "猴群在测试期的", test_res.equity, capital,
+                                                 cfg.rules.periods_per_year, rf)]}
+    out = {
         "type": "rl",
         "symbol": prep.sym.canonical, "name": prep.name,
         "market": prep.sym.market, "market_name": test["market_name"], "kind": prep.sym.kind,
@@ -779,6 +799,9 @@ def run_prepared(prep, bt: BacktestSpec, preset: Preset, episodes: int, monkeys:
         "test": test,
         "notes": notes,
     }
+    if provenance is not None:
+        out["provenance"] = provenance
+    return out
 
 
 def summarize(result: dict) -> dict:

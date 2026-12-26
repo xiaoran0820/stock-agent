@@ -18,7 +18,8 @@ extension KanpanAPI {
             readCommon(&p, into: &spec)
             spec.label = p.string("label", required: false, maxLength: 40).map(JSON.string) ?? .null
             try p.check()
-            let result = try await Runner.runBacktest(spec, data: backtestData)
+            // 四种结果都先记「试过几组」、补上程序版本和行情摘要（Records.attach），再存成可以再打开的记录
+            let result = try Records.attach(try await Runner.runBacktest(spec, data: backtestData), store: store)
             let title = "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))"
             let id = try store.saveArtifact(kind: "backtest", title: title, payload: result)
             return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
@@ -33,8 +34,9 @@ extension KanpanAPI {
             if let symbols, symbols.contains(where: { $0.stringValue == nil }) { p.markBad("symbols") }
             if let variants, variants.contains(where: { $0.objectValue == nil }) { p.markBad("variants") }
             try p.check()
-            let result = try await Runner.compare(symbols!.compactMap { $0.stringValue },
-                                                  variants!.compactMap { $0.objectValue }, common, data: backtestData)
+            let result = try Records.attach(try await Runner.compare(symbols!.compactMap { $0.stringValue },
+                                                                     variants!.compactMap { $0.objectValue }, common,
+                                                                     data: backtestData), store: store)
             var names: [String] = []
             for row in result["rows"]?.arrayValue ?? [] {
                 let name = Py.str(row["name"] ?? "")
@@ -58,9 +60,10 @@ extension KanpanAPI {
             let trainRatio = p.float("train_ratio", default: 0.7)!
             let topN = p.int("top_n", default: 5)
             try p.check()
-            let result = try await Runner.optimize(symbol: symbol!, strategy: strategy!, grid: grid!, fixedParams: fixed,
-                                                   objective: objective, trainRatio: trainRatio,
-                                                   topN: max(1, min(topN, 10)), common: common, data: backtestData)
+            let result = try Records.attach(try await Runner.optimize(symbol: symbol!, strategy: strategy!, grid: grid!,
+                                                                      fixedParams: fixed, objective: objective,
+                                                                      trainRatio: trainRatio, topN: max(1, min(topN, 10)),
+                                                                      common: common, data: backtestData), store: store)
             let id = try store.saveArtifact(kind: "optimize", title: "\(Py.str(result["name"] ?? "")) 参数寻优", payload: result)
             return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
         }
@@ -82,7 +85,7 @@ extension KanpanAPI {
             spec.slippagePct = .double(p.float("slippage_pct", default: 0.05)!)
             spec.commissionRatePct = p.float("commission_rate_pct", default: nil, optional: true).map(JSON.double) ?? .null
             try p.check()
-            let result = try await RL.run(spec, data: backtestData)
+            let result = try Records.attach(try await RL.run(spec, data: backtestData), store: store)
             let id = try store.saveArtifact(kind: "rl", title: "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))",
                                             payload: result)
             return .json(.object(JSONObject([("id", .string(id))]).merging(result)))
@@ -102,6 +105,9 @@ extension KanpanAPI {
             }
             // 结果本身也有 kind（标的类型）等字段，这里的元信息用不会冲突的名字
             var out = item.payload.objectValue ?? JSONObject()
+            if Records.kinds.contains(item.kind), out["provenance"]?.objectValue == nil {
+                out["provenance"] = Records.missing()          // 加上这一段以前存的：页面上写「没有记录」
+            }
             out["id"] = .string(item.id)
             out["artifact_kind"] = .string(item.kind)
             out["artifact_title"] = .string(item.title)

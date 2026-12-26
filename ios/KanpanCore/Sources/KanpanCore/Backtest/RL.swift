@@ -473,13 +473,26 @@ public enum RL {
 
     // MARK: - 主流程
 
-    /// 训练、检验，返回网页和工具共用的完整结果。
+    /// 训练、检验，返回网页和工具共用的完整结果。provenance 里的 trials、targets 由 Records.attach 记账时换掉。
     public static func run(_ spec: Spec, data: BacktestData, maxSteps: Int = RL.maxSteps) async throws -> JSONObject {
         let checked = try check(spec)
         let bt = try backtestSpec(spec, clock: data.clock)
         let prep = try await Runner.prepare(bt, warmup: warmupBars, data: data)
         return try await runPrepared(prep, bt, checked.preset, episodes: checked.episodes, monkeys: checked.monkeys,
-                                     seed: checked.seed, ratio: checked.ratio, maxSteps: maxSteps)
+                                     seed: checked.seed, ratio: checked.ratio, maxSteps: maxSteps, request: spec)
+    }
+
+    /// 这次训练算「试过一组」：奖惩（方案和各旋钮的值）、轮数、猴子数、种子、训练期占比、请求里的区间、资金和费用。
+    /// 区间用请求里写的：没填开始日期时 backtestSpec 按今天往前推 10 年，用推出来的日子的话每天重跑都成了新的一组。
+    static func trial(_ prep: Runner.Prepared, _ bt: BacktestSpec, _ request: Spec, _ preset: Preset, episodes: Int, monkeys: Int,
+                      seed: Int, ratio: Double, sharpe: Double?) -> JSONObject {
+        var settings = Records.settingsKey(bt)
+        settings["start"] = Records.isoDay(request.start)
+        settings["end"] = Records.isoDay(request.end)
+        let params: JSONObject = ["preset": .string(preset.id), "reward": .object(preset.knobValues()), "episodes": .int(episodes),
+                                  "monkeys": .int(monkeys), "seed": .int(seed), "train_ratio": .double(ratio)]
+        return Records.trial(symbol: prep.sym.canonical, name: prep.name, strategy: "rl", title: Records.rlTitle, texts: [:],
+                             params: params, settings: settings, sharpe: sharpe)
     }
 
     /// 测试期从哪一根开始。
@@ -515,9 +528,9 @@ public enum RL {
         var rand: [(Double, EngineResult)] = []
     }
 
-    /// 在已经取好的行情上训练、检验。
+    /// 在已经取好的行情上训练、检验。request 是网页、助手的请求：给了才带 provenance。
     static func runPrepared(_ prep: Runner.Prepared, _ bt: BacktestSpec, _ preset: Preset, episodes requested: Int,
-                            monkeys: Int, seed: Int, ratio: Double, maxSteps: Int) async throws -> JSONObject {
+                            monkeys: Int, seed: Int, ratio: Double, maxSteps: Int, request: Spec? = nil) async throws -> JSONObject {
         let h = prep.hist
         let n = h.count
         let i0 = prep.i0, i1 = prep.i1
@@ -681,6 +694,13 @@ public enum RL {
         ]]
         out["test"] = .object(test)
         out["notes"] = .array(notes.map(JSON.string))
+        if let request {
+            let t = trial(prep, bt, request, preset, episodes: requested, monkeys: monkeys, seed: seed, ratio: ratio,
+                          sharpe: testM["sharpe"]?.doubleValue)
+            out["provenance"] = ["data": [Records.fingerprint(prep)], "trials": [.object(t)],
+                                 "targets": [.object(Records.target(t, label: "猴群在测试期的", equity: testRes.equity, initial: capital,
+                                                                    ppy: cfg.rules.periodsPerYear, riskFree: rf))]]
+        }
         return out
     }
 

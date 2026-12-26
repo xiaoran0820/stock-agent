@@ -23,11 +23,17 @@ public final class Store {
             id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, universe TEXT NOT NULL,
             preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL, key TEXT);
         CREATE INDEX IF NOT EXISTS idx_screen_runs_time ON screen_runs(created_at);
+        CREATE TABLE IF NOT EXISTS backtest_tries (
+            try_key TEXT PRIMARY KEY, strategy_key TEXT NOT NULL, symbol TEXT NOT NULL, strategy TEXT NOT NULL,
+            sharpe REAL, first_at REAL NOT NULL, last_at REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_backtest_tries_strategy ON backtest_tries(strategy_key);
+        CREATE INDEX IF NOT EXISTS idx_backtest_tries_symbol ON backtest_tries(symbol);
         """
 
     public static let maxArtifacts = 400
     /// 选股记录单独一张表、单独的上限：要隔几周几个月回头看，不能被回测结果挤掉
     public static let maxScreenRuns = 500
+    // 回测页「试过几组」的账（Records.swift）也单独一张表、不设上限：结果被挤掉了，试过的组数不能跟着少
     public static let defaultWatchlist: [(String, String, String, String)] = [
         ("000300.SH", "沪深300", "CN", "index"), ("600519.SH", "贵州茅台", "CN", "stock"),
         ("300750.SZ", "宁德时代", "CN", "stock"), ("00700.HK", "腾讯控股", "HK", "stock"),
@@ -216,6 +222,90 @@ public final class Store {
     @discardableResult
     public func watchlistRemove(_ symbol: String) throws -> Bool {
         try run("DELETE FROM watchlist WHERE symbol=?", [.text(symbol)]) > 0
+    }
+}
+
+// MARK: - 回测试过几组（Records.swift，对应 Python 版 store.py 的同名方法）
+
+extension Store {
+    /// 记下算过的各组：同一组（try_key）只记一次，再算只更新夏普（新的没有夏普时留着旧的）和时间。返回新添了几组。
+    @discardableResult
+    public func saveTries(_ items: [JSONObject]) throws -> Int {
+        let now = Date().timeIntervalSince1970
+        var added = 0
+        lock.lock()
+        defer { lock.unlock() }
+        try exec("BEGIN")
+        do {
+            for t in items {
+                let key = t["try_key"]?.stringValue ?? ""
+                let sharpe: Value = t["sharpe"]?.doubleValue.map(Value.real) ?? .null
+                let inserted = try run("INSERT OR IGNORE INTO backtest_tries(try_key, strategy_key, symbol, strategy, sharpe, first_at, "
+                                       + "last_at) VALUES (?,?,?,?,?,?,?)",
+                                       [.text(key), .text(t["strategy_key"]?.stringValue ?? ""), .text(t["symbol"]?.stringValue ?? ""),
+                                        .text(t["strategy"]?.stringValue ?? ""), sharpe, .real(now), .real(now)])
+                if inserted > 0 {
+                    added += 1
+                } else {
+                    try run("UPDATE backtest_tries SET sharpe=COALESCE(?, sharpe), last_at=? WHERE try_key=?", [sharpe, .real(now), .text(key)])
+                }
+            }
+            try exec("COMMIT")
+        } catch {
+            try? exec("ROLLBACK")
+            throw error
+        }
+        return added
+    }
+
+    /// 这些组里账上已经有的。
+    public func triesKnown(_ keys: [String]) throws -> Set<String> {
+        var out = Set<String>()
+        var seen = Set<String>()
+        let unique = keys.filter { seen.insert($0).inserted }
+        for start in stride(from: 0, to: unique.count, by: 500) {
+            let chunk = Array(unique[start..<min(start + 500, unique.count)])
+            let marks = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+            for row in try all("SELECT try_key FROM backtest_tries WHERE try_key IN (\(marks))", chunk.map(Value.text)) {
+                if case let .text(k)? = row["try_key"] { out.insert(k) }
+            }
+        }
+        return out
+    }
+
+    public func triesCount(strategyKey: String) throws -> Int { try count("strategy_key", strategyKey) }
+    public func triesCount(symbol: String) throws -> Int { try count("symbol", symbol) }
+
+    private func count(_ column: String, _ value: String) throws -> Int {
+        if case let .int(n)? = try one("SELECT COUNT(*) AS n FROM backtest_tries WHERE \(column)=?", [.text(value)])?["n"] { return n }
+        return 0
+    }
+
+    public func triesSharpes(_ symbol: String) throws -> [Double] {
+        try all("SELECT sharpe FROM backtest_tries WHERE symbol=? AND sharpe IS NOT NULL ORDER BY first_at, try_key", [.text(symbol)])
+            .compactMap { row -> Double? in
+                switch row["sharpe"] {
+                case let .real(v)?: return v
+                case let .int(v)?: return Double(v)
+                default: return nil
+                }
+            }
+    }
+
+    /// 这本账从哪天开始记（本机日期）；还没有记录时是 nil。
+    public func triesSince() throws -> String? {
+        let row = try one("SELECT MIN(first_at) AS t FROM backtest_tries")
+        let t: Double
+        switch row?["t"] {
+        case let .real(v)?: t = v
+        case let .int(v)?: t = Double(v)
+        default: return nil
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSince1970: t))
     }
 }
 

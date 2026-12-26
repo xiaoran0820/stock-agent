@@ -215,10 +215,26 @@ STAGE1_SCENARIOS: dict[str, list[tuple]] = {
 }
 
 
+def normalize_provenance(prov: dict) -> dict:
+    """回测结果的 provenance（server/quant/records.py）里随机器和日子变的：是哪个程序算的（两边本来就不是同一个程序）、
+    这本账从哪天起记。换成固定的占位，别的（行情摘要、试过几组、折算夏普、几句话）逐项对照。Swift 测试做同样的替换。"""
+    prov = dict(prov)
+    since = (prov.get("tries") or {}).get("since")
+    if "program" in prov:
+        prov["program"] = "<program>"
+    if since:
+        prov["tries"] = dict(prov["tries"], since="<since>")
+    prov["lines"] = ["程序：<program>" if str(x).startswith("程序：") else x for x in prov.get("lines") or []]
+    prov["notes"] = [str(x).replace(since, "<since>") if since else x for x in prov.get("notes") or []]
+    return prov
+
+
 def normalize_ids(value):
     """结果记录的编号是随机的、创建时间是当时的：对照时换成固定的占位。Swift 测试做同样的替换。"""
     if isinstance(value, dict):
-        return {k: ("<id>" if k == "id" and isinstance(v, str) else 0 if k == "created_at" else normalize_ids(v))
+        return {k: ("<id>" if k == "id" and isinstance(v, str) else 0 if k == "created_at"
+                    else normalize_provenance(normalize_ids(v)) if k == "provenance" and isinstance(v, dict)
+                    else normalize_ids(v))
                 for k, v in value.items()}
     if isinstance(value, list):
         return [normalize_ids(v) for v in value]
@@ -300,6 +316,7 @@ def offline_frame():
     for i, flag in ((150, "up_open"), (151, "up_close"), (230, "dn_open"), (231, "dn_close"), (300, "dn_close")):
         df.loc[i, flag] = True
     df.loc[300, "high"] = df.loc[300, "low"]          # 一字跌停
+    df.loc[300, "raw_high"] = df.loc[300, "raw_low"]  # 未复权的也一样（Swift 的 OfflineData 按复权价 ÷ 因子补未复权价，行情摘要要用）
     return df
 
 
@@ -1670,6 +1687,8 @@ def normalize_run(value):
                 out[k] = "<id>"
             elif record and k == "created_at" and isinstance(v, (int, float)) and not isinstance(v, bool):
                 out[k] = 0
+            elif k == "provenance" and isinstance(v, dict):
+                out[k] = normalize_provenance(normalize_run(v))
             else:
                 out[k] = normalize_run(v)
         return out

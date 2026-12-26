@@ -6,7 +6,8 @@
 导出的是「数据」：版本号、内置策略的说明和参数、自定义条件的语法说明、强化学习方案的数值和说明、
 AI 服务预设（接口地址、模型、附加参数、读取模型列表的特殊做法）、系统提示词、给模型用的工具定义、
 选股的说明（GET /api/screen/meta 的全部内容，加上股票池取数用的排行榜板块、指数代码、起码的只数，选股记录跟踪的固定说明）、
-策略信号的固定提示。算法、各家接口的特殊处理、动态拼出来的句子两边各自实现（用 ios/fixtures.py 的对照素材核对）。
+策略信号的固定提示、回测结果里实验记录的固定说明（server/quant/records.py：来源和复权办法的名字、行情摘要的前缀、
+「试过几组」和折算夏普的说明）。算法、各家接口的特殊处理、动态拼出来的句子两边各自实现（用 ios/fixtures.py 的对照素材核对）。
 文件：ios/KanpanCore/Sources/KanpanCore/Resources/shared.json
 """
 
@@ -23,13 +24,14 @@ OUTPUT = ROOT / "ios" / "KanpanCore" / "Sources" / "KanpanCore" / "Resources" / 
 
 
 def build() -> dict:
-    from stockagent import __version__, aiprofile
+    from stockagent import __version__, aiprofile, program
     from stockagent import screen
     from stockagent.backtest.expr import DOC as EXPR_DOC
     from stockagent.backtest.expr import MAX_LEN, MAX_NODES, MAX_WINDOW
     from stockagent.backtest import rl, signals
     from stockagent.backtest.strategies import list_strategies
     from stockagent.brain.prompts import SYSTEM_PROMPT
+    from stockagent.server.quant import records
     from stockagent.tools import TOOLS
 
     return {
@@ -62,6 +64,11 @@ def build() -> dict:
             "years": signals.YEARS, "max_params_len": signals.MAX_PARAMS_LEN, "watchlist_max": signals.WATCHLIST_MAX,
             "no_signal": signals.NO_SIGNAL, "needs_params": signals.NEEDS_PARAMS, "disclaimer": signals.DISCLAIMER,
             "signal_day_note": signals.SIGNAL_DAY_NOTE, "small_sample": signals.SMALL_SAMPLE,
+        },
+        "records": {
+            "texts": records.TEXTS, "source": records.SOURCE, "source_names": records.SOURCE_NAMES,
+            "adjust_names": records.ADJUST_NAMES, "fingerprint_tag": records.FINGERPRINT_TAG, "kinds": list(records.KINDS),
+            "rl_title": records.RL_TITLE, "app_name": program.APP_NAME,
         },
     }
 

@@ -1,4 +1,4 @@
-// 研究 ·「运行记录」：每个做完的研究任务记成一次运行（规格、代码、数据指纹、关键数、在哪儿跑的：本机 / 笔记本 / Colab），
+// 研究 ·「运行记录」：每个做完的研究任务记成一次运行（规格、代码、数据指纹、关键数、在哪儿跑的：本机 / 笔记本 / Colab、是哪个程序算的），
 // 最多 300 次，成果库引用着的一直留着。这里按种类、股票池、同一个策略筛；点一次看完整的结果，画法和各栏一样（共用那几栏的函数），
 // 能拿去再算（规格填回那一栏的表单）、存成结果、在笔记本中打开、导出 CSV。
 // 后端：GET runs、GET runs/{编号}、GET runs/{编号}/notebook、GET jobs/{编号}/export（docs/tx-quant-notes.md 2.10）。
@@ -235,6 +235,7 @@ export class RunsPart {
         ["股票池", pool],
         ["数据", [d.first && d.last ? `${d.first} ~ ${d.last}` : "", isNum(d.symbols) ? `${d.symbols} 只` : "", d.digest ? `指纹 ${d.digest}` : ""].filter(Boolean).join(" · ")],
         ["在哪儿跑的", run.place_name],
+        ["程序", run.program_text],                                   // 后端拼好的一句；以前的运行是"没有记录"
         sc ? [sc.label, sc.inline] : ["打分", null],
         ["同一个策略", same > 1 ? h("button", { class: "btn btn-quiet btn-small", type: "button", onClick: () => this.sameStrategy(run.strategy_key) },
           `一共 ${same} 次，只看这些`) : null],

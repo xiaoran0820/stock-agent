@@ -12,7 +12,7 @@ import numpy as np
 from ...data import service as ds
 from ...data.http import DataError
 from ...markets import CURRENCY, MARKET_NAMES, MARKET_TZ, Symbol, default_rules
-from . import engine, metrics
+from . import engine, metrics, records
 from .strategies import (STRATEGIES, StrategyError, compute_target, describe, normalize_params,
                          warmup_bars)
 
@@ -253,8 +253,17 @@ def _package(prep: _Prepared, spec: BacktestSpec, res: engine.EngineResult, m: d
     }
 
 
+def _trial(prep: _Prepared, spec: BacktestSpec, strategy: str, params: dict, sharpe, part: str | None = None,
+           ratio: float | None = None) -> dict:
+    """算过的一组（records.trial）：自定义条件的表达式算策略本身，别的参数是可调的数。"""
+    strat = STRATEGIES[strategy]
+    texts = {p.name: params.get(p.name) for p in strat.params if p.type == "expr"}
+    return records.trial(prep.sym.canonical, prep.name, strategy, strat.title, texts, params, records.settings_key(spec),
+                         sharpe, part, ratio)
+
+
 def run_backtest(spec: BacktestSpec) -> dict:
-    """单次回测，返回完整结果（含逐日净值，供画图）。"""
+    """单次回测，返回完整结果（含逐日净值，供画图）。provenance 里的 trials、targets 由 records.attach 记账时换掉。"""
     try:
         params = normalize_params(spec.strategy, spec.params)
         prep = _prepare(spec, warmup_bars(spec.strategy, params))
@@ -262,10 +271,15 @@ def run_backtest(spec: BacktestSpec) -> dict:
     except StrategyError as exc:
         raise BacktestError(str(exc)) from None
     strat = STRATEGIES[spec.strategy]
-    return _package(prep, spec, res, m,
-                    {"name": strat.name, "title": strat.title, "params": params,
-                     "description": describe(spec.strategy, params)},
-                    spec.label or describe(spec.strategy, params))
+    out = _package(prep, spec, res, m,
+                   {"name": strat.name, "title": strat.title, "params": params,
+                    "description": describe(spec.strategy, params)},
+                   spec.label or describe(spec.strategy, params))
+    t = _trial(prep, spec, spec.strategy, params, m.get("sharpe"))
+    out["provenance"] = {"data": [records.fingerprint(prep)], "trials": [t],
+                         "targets": [records.target(t, "", res.equity, prep.cfg.initial_capital,
+                                                    prep.cfg.rules.periods_per_year, spec.risk_free_pct / 100.0)]}
+    return out
 
 
 _KEY_METRICS = ("total_return_pct", "annual_return_pct", "max_drawdown_pct", "sharpe", "annual_volatility_pct",
@@ -302,6 +316,7 @@ def compare(symbols: list[str], variants: list[dict], common: dict | None = None
     # 方案里已经有"买入持有"时，它本身就是参照线，不再另画一条不计费用的基准
     has_buy_hold = any(v.get("strategy") == "buy_hold" for v in variants)
     rows, curves, errors = [], [], []
+    data, trials, targets = [], [], []
     dates: list[str] | None = None
     for s in symbols:
         capital = common.get("initial_capital")
@@ -317,6 +332,10 @@ def compare(symbols: list[str], variants: list[dict], common: dict | None = None
                 errors.append({"symbol": s, "strategy": v.get("strategy"), "error": str(exc)})
                 continue
             capital = capital or r["settings"]["initial_capital"]   # 同一标的各方案用同样的资金
+            prov = r["provenance"]
+            data += [d for d in prov["data"] if d not in data]      # 每只一份（同一只各方案的区间一样，摘要也一样）
+            trials += prov["trials"]
+            targets += [dict(tg, label=r["label"], name=r["name"]) for tg in prov["targets"]]
             m = r["metrics"]
             rows.append({"symbol": r["symbol"], "name": r["name"], "label": r["label"],
                          "strategy": r["strategy"]["name"], "params": r["strategy"]["params"],
@@ -337,9 +356,15 @@ def compare(symbols: list[str], variants: list[dict], common: dict | None = None
                     curves.append(curve)
     if not rows:
         raise BacktestError("所有组合都运行失败：" + "；".join(e["error"] for e in errors[:3]))
+    many = len({r["symbol"] for r in rows}) > 1
+    for tg in targets:                                  # 几只股票一起比时，折算夏普那句带上股票名
+        name = tg.pop("name")
+        if many:
+            tg["label"] = f"{name} {tg['label']}"
     return {"type": "compare", "rows": rows, "errors": errors,
             "series": {"dates": dates, "curves": curves} if dates else None,
-            "period": {"start": dates[0], "end": dates[-1]} if dates else None}
+            "period": {"start": dates[0], "end": dates[-1]} if dates else None,
+            "provenance": {"data": data, "trials": trials, "targets": targets}}
 
 
 def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: dict | None = None,
@@ -382,17 +407,19 @@ def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: di
         raise BacktestError("区间太短，无法切分出足够长的样本内/样本外，请拉长回测区间")
     rf = spec.risk_free_pct / 100.0
     key = objectives[objective]
-    scored = []
+    scored, trials = [], []
     for p in candidates:
         try:
             res, m = _simulate(prep, strategy, p, prep.i0, split - 1, rf)
         except StrategyError:
             skipped += 1
             continue
+        t = _trial(prep, spec, strategy, p, m.get("sharpe"), "in", train_ratio)
+        trials.append(t)                                      # 算过就算试过一组（没成交、没排上的也算）
         score = m.get(key)
         if score is None or not res.fills:
             continue
-        scored.append((score, p, m))
+        scored.append((score, p, m, res, t))
     if not scored:
         raise BacktestError("所有参数组合在样本内都没有产生交易，无法寻优")
     scored.sort(key=lambda x: x[0], reverse=True)
@@ -400,8 +427,9 @@ def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: di
     # 排序用的指标（卡玛不在 _KEY_METRICS 里）也放进结果行：页面看得到排序依据，下面的过拟合提醒也要用它
     shown = _KEY_METRICS if key in _KEY_METRICS else _KEY_METRICS + (key,)
     rows = []
-    for score, p, m_in in scored[:max(1, min(top_n, 10))]:
+    for score, p, m_in, _, _ in scored[:max(1, min(top_n, 10))]:
         _, m_out = _simulate(prep, strategy, p, split, prep.i1, rf)
+        trials.append(_trial(prep, spec, strategy, p, m_out.get("sharpe"), "out", train_ratio))
         rows.append({
             "params": {k: p[k] for k in names},
             "label": describe(strategy, p),
@@ -412,6 +440,8 @@ def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: di
     _, m_bh_out = _simulate(prep, "buy_hold", {}, split, prep.i1, rf)
     best = rows[0]
     oos = best["out_of_sample"].get(key)
+    best_target = records.target(scored[0][4], "样本内排第一的那组", scored[0][3].equity, prep.cfg.initial_capital,
+                                 prep.cfg.rules.periods_per_year, rf)
     return {
         "type": "optimize",
         "symbol": prep.sym.canonical, "name": prep.name, "strategy": strategy, "objective": objective,
@@ -428,6 +458,7 @@ def optimize(symbol: str, strategy: str, grid: dict[str, list], fixed_params: di
             + ("本次最优参数在样本外明显变差，过拟合迹象较强。" if oos is not None and score_drop(best, key) else
                "即使样本外表现尚可，也只代表历史，不代表未来。"),
         ],
+        "provenance": {"data": [records.fingerprint(prep)], "trials": trials, "targets": [best_target]},
     }
 
 

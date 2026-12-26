@@ -97,6 +97,8 @@ class Imported:
     result: object                              # 入口函数的返回值（JSON）
     files: dict                                 # {相对路径: Path}
     info: dict                                  # 结果清单（在哪儿跑的、用时、Python 版本……）
+    exported_by: dict | None = None             # 导出时是哪个程序（stockagent/program.py；只存在本机的导出记录里，
+                                                # 不进笔记本；这个字段加上以前导出的是 None）
 
 
 def helper_source() -> str:
@@ -469,7 +471,8 @@ class Colab:
             ipynb = dumps(nb)
             self._refuse_secrets([("导出的笔记本", ipynb)])
             record = {"job_id": job_id, "kind": job.kind, "title": title, "created": manifest["created"],
-                      "manifest": manifest, "describe": describe, "warnings": warnings, "meta": job.meta or {}}
+                      "manifest": manifest, "describe": describe, "warnings": warnings, "meta": job.meta or {},
+                      "program": _program()}
             return self._write_export(job_id, record, nb, archive_bytes)
 
     def _readme_job(self, m: dict, code: dict, params: dict, entries: list[dict], describe: list[str]) -> str:
@@ -793,7 +796,8 @@ class Colab:
                     paths[rel] = target
                 imported = Imported(job_id=job_id, kind=record["kind"], title=record["title"], meta=record.get("meta", {}),
                                     result=info.get("result"), files=paths,
-                                    info={k: v for k, v in info.items() if k != "files"})
+                                    info={k: v for k, v in info.items() if k != "files"},
+                                    exported_by=record.get("program") if isinstance(record.get("program"), dict) else None)
                 summary = self._deliver(record, imported, tmp)
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
@@ -875,6 +879,16 @@ def _made_by() -> str:
         return f"QPan金融终端 {stockagent.__version__}"
     except Exception:  # noqa: BLE001
         return "QPan金融终端"
+
+
+def _program() -> dict | None:
+    """导出时是哪个程序：版本号、代码摘要、提交号、有没有没提交的改动（stockagent/program.py）。只记在本机的 export.json，
+    导回时交给处理函数（Imported.exported_by），研究模块记进那次运行。不放进笔记本：传到 Colab 上的东西不多加一样。"""
+    try:
+        from ... import program
+        return program.info()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _notebook(title: str, cells: list[dict], job_id: str) -> dict:

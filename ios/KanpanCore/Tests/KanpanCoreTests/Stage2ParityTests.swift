@@ -50,13 +50,41 @@ final class OfflineData: BacktestData {
     func quote(_ sym: Symbol) async throws -> JSONObject { ["name": "测试股份", "lot_size": 100] }
 }
 
+/// 回测结果的 provenance 里随机器和日子变的（是哪个程序算的、这本账从哪天起记）换成固定的占位，
+/// 和 ios/fixtures.py 的 normalize_provenance 一样。
+func normalizeProvenance(_ value: JSON) -> JSON {
+    guard var prov = value.objectValue else { return value }
+    let since = prov["tries"]?["since"]?.stringValue
+    if prov.has("program") { prov["program"] = "<program>" }
+    if let since, var tries = prov["tries"]?.objectValue {
+        tries["since"] = "<since>"
+        prov["tries"] = .object(tries)
+    }
+    prov["lines"] = .array((prov["lines"]?.arrayValue ?? []).map { line in
+        (line.stringValue ?? "").hasPrefix("程序：") ? "程序：<program>" : line
+    })
+    prov["notes"] = .array((prov["notes"]?.arrayValue ?? []).map { note in
+        guard let since, let text = note.stringValue else { return note }
+        return .string(text.replacingOccurrences(of: since, with: "<since>"))
+    })
+    return .object(prov)
+}
+
 /// 把结果记录的编号、创建时间换成固定的占位（和 ios/fixtures.py 的 normalize_ids 一样）。
 func normalizeIDs(_ value: JSON) -> JSON {
     switch value {
     case let .object(o):
         var out = JSONObject()
         for (k, v) in o.pairs {
-            if k == "id", case .string = v { out[k] = "<id>" } else if k == "created_at" { out[k] = 0 } else { out[k] = normalizeIDs(v) }
+            if k == "id", case .string = v {
+                out[k] = "<id>"
+            } else if k == "created_at" {
+                out[k] = 0
+            } else if k == "provenance", v.objectValue != nil {
+                out[k] = normalizeProvenance(normalizeIDs(v))
+            } else {
+                out[k] = normalizeIDs(v)
+            }
         }
         return .object(out)
     case let .array(a):

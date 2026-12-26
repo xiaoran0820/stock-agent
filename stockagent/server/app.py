@@ -16,8 +16,9 @@ from .. import __version__
 from .. import indicators as ind
 from .. import screen as screen_mod
 from ..aiprofile import MAX_KEY, MAX_MODEL, MAX_URL, ProfileError, ProfileStore, build_profile, presets_public
+from .. import program
 from ..backtest import rl
-from .quant import runner
+from .quant import records, runner
 from .quant import signals as signals_mod
 from .quant.expr import DOC as EXPR_DOC
 from .quant.strategies import list_strategies
@@ -172,6 +173,7 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
 
     app = FastAPI(title="StockAgent", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.chat, app.state.settings, app.state.profiles = store, chat, settings, profiles
+    program.warm()          # 记下这一份正在跑的程序（启动以后再改文件，要重启才生效；stockagent/program.py）
     if warm:
         ds.warm_up([w["symbol"] for w in store.watchlist()])
 
@@ -390,30 +392,31 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         return {"strategies": list_strategies(), "expression_help": EXPR_DOC, "rl_presets": rl.presets_public(),
                 "rl_custom": rl.custom_public()}
 
+    # 四种结果都先记"试过几组"、补上程序版本和行情摘要（records.attach），再存成可以再打开的记录
     @app.post("/api/backtest")
     def backtest(body: BacktestBody):
-        result = runner.run_backtest(runner.BacktestSpec(**dump(body, exclude_none=True)))
+        result = records.attach(runner.run_backtest(runner.BacktestSpec(**dump(body, exclude_none=True))), store)
         aid = store.save_artifact("backtest", f"{result['name']} {result['label']}", result)
         return {"id": aid, **result}
 
     @app.post("/api/backtest/compare")
     def backtest_compare(body: CompareBody):
-        result = runner.compare(body.symbols, body.variants, body.common())
+        result = records.attach(runner.compare(body.symbols, body.variants, body.common()), store)
         names = "、".join(dict.fromkeys(r["name"] for r in result["rows"]))
         aid = store.save_artifact("compare", f"{names} 策略对比"[:80], result)
         return {"id": aid, **result}
 
     @app.post("/api/backtest/optimize")
     def backtest_optimize(body: OptimizeBody):
-        result = runner.optimize(body.symbol, body.strategy, body.grid, body.fixed_params, body.objective,
-                                 body.train_ratio, max(1, min(body.top_n, 10)), body.common())
+        result = records.attach(runner.optimize(body.symbol, body.strategy, body.grid, body.fixed_params, body.objective,
+                                                body.train_ratio, max(1, min(body.top_n, 10)), body.common()), store)
         aid = store.save_artifact("optimize", f"{result['name']} 参数寻优", result)
         return {"id": aid, **result}
 
     @app.post("/api/backtest/rl")
     def backtest_rl(body: RLBody):
         """强化学习实验：训练几秒到十几秒，结果和其它回测一样存成可以再打开的记录。"""
-        result = rl.run(rl.RLSpec(**dump(body, exclude_none=True)))
+        result = records.attach(rl.run(rl.RLSpec(**dump(body, exclude_none=True))), store)
         aid = store.save_artifact("rl", f"{result['name']} {result['label']}", result)
         return {"id": aid, **result}
 
@@ -475,8 +478,11 @@ def create_app(settings: Settings | None = None, brain: Brain | None = None, war
         item = store.get_artifact(aid[:40])
         if item is None:
             raise HTTPException(404, "结果不存在或已被清理")
+        payload = item["payload"]
+        if item["kind"] in records.KINDS and not isinstance(payload.get("provenance"), dict):
+            payload = {**payload, "provenance": records.missing()}      # 加上这一段以前存的：页面上写"没有记录"
         # 结果本身也有 kind（标的类型）等字段，这里的元信息用不会冲突的名字
-        return {**item["payload"], "id": item["id"], "artifact_kind": item["kind"],
+        return {**payload, "id": item["id"], "artifact_kind": item["kind"],
                 "artifact_title": item["title"], "created_at": item["created_at"]}
 
     # -------------------------------------------------------------- 对话 ----

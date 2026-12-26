@@ -293,7 +293,20 @@ public enum Runner {
         ]
     }
 
-    /// 单次回测，返回完整结果（含逐日净值，供画图）。
+    /// 算过的一组（Records.trial）：自定义条件的表达式算策略本身，别的参数是可调的数。
+    static func trial(_ prep: Prepared, _ spec: BacktestSpec, _ strategy: String, _ params: JSONObject, sharpe: Double?,
+                      part: String? = nil, ratio: Double? = nil) -> JSONObject {
+        let spec0 = Strategies.spec(strategy)
+        var texts = JSONObject()
+        for p in spec0?["params"]?.arrayValue ?? [] where p["type"]?.stringValue == "expr" {
+            if let name = p["name"]?.stringValue { texts[name] = params[name] ?? .null }
+        }
+        return Records.trial(symbol: prep.sym.canonical, name: prep.name, strategy: strategy,
+                             title: spec0?["title"]?.stringValue ?? strategy, texts: texts, params: params,
+                             settings: Records.settingsKey(spec), sharpe: sharpe, part: part, ratio: ratio)
+    }
+
+    /// 单次回测，返回完整结果（含逐日净值，供画图）。provenance 里的 trials、targets 由 Records.attach 记账时换掉。
     public static func runBacktest(_ spec: BacktestSpec, data: BacktestData) async throws -> JSONObject {
         do {
             guard case let .object(given) = spec.params else { throw BacktestError("params 应为对象") }
@@ -313,7 +326,12 @@ public enum Runner {
             let strategy: JSONObject = ["name": .string(spec.strategy), "title": spec0["title"] ?? "",
                                         "params": .object(params), "description": .string(description)]
             let label: JSON = Py.falsy(spec.label) ? .string(description) : spec.label
-            return package(prep, spec, res, m, strategy, label)
+            var out = package(prep, spec, res, m, strategy, label)
+            let t = trial(prep, spec, spec.strategy, params, sharpe: m["sharpe"]?.doubleValue)
+            out["provenance"] = ["data": [Records.fingerprint(prep)], "trials": [.object(t)],
+                                 "targets": [.object(Records.target(t, label: "", equity: res.equity, initial: prep.cfg.initialCapital,
+                                                                    ppy: prep.cfg.rules.periodsPerYear, riskFree: riskFree))]]
+            return out
         } catch let error as StrategyError {
             throw BacktestError(error.message)
         }
@@ -329,6 +347,8 @@ public enum Runner {
         // 方案里已经有「买入持有」时，它本身就是参照线，不再另画一条不计费用的基准
         let hasBuyHold = variants.contains { $0["strategy"]?.stringValue == "buy_hold" }
         var rows: [JSON] = [], curves: [JSON] = [], errors: [JSON] = []
+        var fingerprints: [JSON] = [], trials: [JSON] = [], targets: [JSONObject] = []
+        var targetNames: [String] = []
         var dates: [String]?
         for s in symbols {
             var capital: JSON = commonIn["initial_capital"] ?? .null
@@ -354,6 +374,15 @@ public enum Runner {
                     continue
                 }
                 if Py.falsy(capital) { capital = result["settings"]?["initial_capital"] ?? .null }  // 同一标的各方案同样的资金
+                let prov = result["provenance"]
+                for d in prov?["data"]?.arrayValue ?? [] where !fingerprints.contains(d) { fingerprints.append(d) }   // 每只一份
+                trials += prov?["trials"]?.arrayValue ?? []
+                for tg in prov?["targets"]?.arrayValue ?? [] {
+                    var t = tg.objectValue ?? JSONObject()
+                    t["label"] = result["label"] ?? ""
+                    targets.append(t)
+                    targetNames.append(Py.str(result["name"] ?? ""))
+                }
                 let m = result["metrics"]!.objectValue!
                 var row: JSONObject = ["symbol": result["symbol"]!, "name": result["name"]!, "label": result["label"]!,
                                        "strategy": result["strategy"]!["name"]!, "params": result["strategy"]!["params"]!]
@@ -392,6 +421,9 @@ public enum Runner {
             out["series"] = .null
             out["period"] = .null
         }
+        let many = Set(rows.map { Py.str($0["symbol"] ?? "") }).count > 1     // 几只股票一起比时，折算夏普那句带上股票名
+        for k in targets.indices where many { targets[k]["label"] = .string("\(targetNames[k]) \(Py.str(targets[k]["label"] ?? ""))") }
+        out["provenance"] = ["data": .array(fingerprints), "trials": .array(trials), "targets": .array(targets.map(JSON.object))]
         return out
     }
 
@@ -451,7 +483,8 @@ public enum Runner {
             throw BacktestError("区间太短，无法切分出足够长的样本内/样本外，请拉长回测区间")
         }
         let rf = (Py.float(spec.riskFreePct) ?? 2.0) / 100.0
-        var scored: [(Double, JSONObject, JSONObject)] = []
+        var scored: [(Double, JSONObject, JSONObject, EngineResult, JSONObject)] = []
+        var trials: [JSON] = []
         for p in candidates {
             let res: EngineResult, m: JSONObject
             do {
@@ -460,8 +493,10 @@ public enum Runner {
                 skipped += 1
                 continue
             }
+            let t = trial(prep, spec, strategy, p, sharpe: m["sharpe"]?.doubleValue, part: "in", ratio: trainRatio)
+            trials.append(.object(t))                         // 算过就算试过一组（没成交、没排上的也算）
             guard let score = m[key]?.doubleValue, !res.fills.isEmpty else { continue }
-            scored.append((score, p, m))
+            scored.append((score, p, m, res, t))
         }
         if scored.isEmpty { throw BacktestError("所有参数组合在样本内都没有产生交易，无法寻优") }
         // Python 的 sort(reverse=True) 是稳定排序：分数相同的保持原来的先后
@@ -471,8 +506,9 @@ public enum Runner {
         // 排序用的指标（卡玛不在 keyMetrics 里）也放进结果行：页面看得到排序依据，下面的过拟合提醒也要用它
         let metricsShown = keyMetrics.contains(key) ? keyMetrics : keyMetrics + [key]
         var rows: [JSON] = []
-        for (_, p, mIn) in scored.prefix(max(1, min(topN, 10))) {
+        for (_, p, mIn, _, _) in scored.prefix(max(1, min(topN, 10))) {
             let (_, mOut) = try simulate(prep, strategy, p, i0: split, i1: prep.i1, riskFree: rf)
+            trials.append(.object(trial(prep, spec, strategy, p, sharpe: mOut["sharpe"]?.doubleValue, part: "out", ratio: trainRatio)))
             var shown = JSONObject()
             for k in names { shown[k] = p[k] }
             var inSample = JSONObject(), outSample = JSONObject()
@@ -490,6 +526,8 @@ public enum Runner {
         let objectiveName = ["sharpe": "夏普比率", "return": "总收益", "calmar": "卡玛比率"][objective]!
         let warning = (oos != nil && !oos!.isNull && scoreDrop(best, key))
             ? "本次最优参数在样本外明显变差，过拟合迹象较强。" : "即使样本外表现尚可，也只代表历史，不代表未来。"
+        let bestTarget = Records.target(scored[0].4, label: "样本内排第一的那组", equity: scored[0].3.equity,
+                                        initial: prep.cfg.initialCapital, ppy: prep.cfg.rules.periodsPerYear, riskFree: rf)
         return [
             "type": "optimize", "symbol": .string(prep.sym.canonical), "name": .string(prep.name),
             "strategy": .string(strategy), "objective": .string(objective),
@@ -501,6 +539,7 @@ public enum Runner {
             "settings": .object(settings(prep, spec)),
             "notes": .array((prep.notes + ["共测试 \(scored.count) 组参数，按样本内\(objectiveName)排序。",
                                            "样本内最优往往带有过拟合成分，请以样本外表现为准；" + warning]).map(JSON.string)),
+            "provenance": ["data": [Records.fingerprint(prep)], "trials": .array(trials), "targets": [.object(bestTarget)]],
         ]
     }
 

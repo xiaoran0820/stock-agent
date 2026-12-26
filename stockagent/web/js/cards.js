@@ -201,6 +201,14 @@ function metric(k, v, cls, sub) {
     sub ? h("div", { class: "s" }, sub) : null);
 }
 const val = (v, f) => (isNum(v) ? f(v) : "--");
+/** 这次计算的记录（后端 server/quant/records.py 给的 provenance）：程序版本、行情摘要、试过几组、折算夏普，
+ *  再加"怎么记的"几条口径，每句一条脚注。以前存的结果后端给一句"没有记录"；连这一段都没有（更早的后端）就什么都不加。 */
+function recordNotes(r) {
+  const p = r && r.provenance;
+  if (!p || typeof p !== "object") return [];
+  const texts = (a) => (Array.isArray(a) ? a.filter((x) => typeof x === "string" && x) : []);
+  return [...texts(p.lines), ...texts(p.notes)];
+}
 /** 正文里一串脚注号 [1][2]…（局限和口径都在结果末尾）。 */
 // 一组脚注编号排在一起、不在中间折行（窄屏上 [1] 留在行尾、[2][3] 掉到下一行不好认）
 const allRefs = (fn) => fn.count ? [h("span", { class: "fn-refs" }, ...Array.from({ length: fn.count }, (_, i) => fn.ref(i + 1)))] : [];
@@ -230,7 +238,7 @@ export function backtestView(r, { embedded = false } = {}) {
   // 不是口径，照旧显眼地放在最前面
   const urgent = (n) => n.includes("请调高初始资金");
   const fn = embedded ? null : footnotes([...r.notes.filter((n) => !urgent(n)), `成交设置：${settingsText}。`, eventsText,
-    "回测基于历史数据和简化的成交假设（日线撮合、固定滑点），不代表未来收益。策略是纪律，不是预测。"]);
+    ...recordNotes(r), "回测基于历史数据和简化的成交假设（日线撮合、固定滑点），不代表未来收益。策略是纪律，不是预测。"]);
   const bh = term("买入持有");
 
   return h("div", {},
@@ -315,7 +323,7 @@ export function compareView(r, { compact = false } = {}) {
   if (compact) return h("div", {}, chartBlock, table, ...errors);
   const first = r.rows[0];
   const fn = footnotes(["在同一段历史上挑出表现最好的方案有事后选择的成分，不代表它以后也最好。",
-    "各方案都用默认参数、同一起点、同一笔资金，按相同的成交规则撮合。"]);
+    "各方案都用默认参数、同一起点、同一笔资金，按相同的成交规则撮合。", ...recordNotes(r)]);
   return h("div", {},
     h("div", { class: "result-head" }, h("h2", {}, multiSymbol ? "多只股票对比" : first.name),
       multiSymbol ? null : h("span", { class: "tag" }, first.symbol), h("span", {}, `${r.rows.length} 个方案`)),
@@ -344,7 +352,7 @@ export function optimizeView(r, { compact = false } = {}) {
     `样本外 ${r.out_of_sample_period.start} 至 ${r.out_of_sample_period.end}（用来检验）。` +
     `同期买入持有：样本内 ${val(r.buy_hold.in_sample_return_pct, fmtPct)}，样本外 ${val(r.buy_hold.out_of_sample_return_pct, fmtPct)}。`);
   if (compact) return h("div", {}, periods, table);
-  const fn = footnotes(r.notes);
+  const fn = footnotes([...r.notes, ...recordNotes(r)]);
   return h("div", {},
     h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, "参数寻优"),
       ...allRefs(fn)),
@@ -400,7 +408,7 @@ export function rlView(r) {
   // 后端给的几句是对这次结果的解读（过拟合没有、跑没跑赢买入持有和随机猴子、学出了什么习惯），是正文，不做脚注；
   // 它最后那句"以上都是对历史的模拟……"和下面这条脚注说的是一回事，不重复
   const readings = r.notes.filter((n) => n !== "以上都是对历史的模拟，不代表未来，也不是买卖建议。");
-  const fn = footnotes(["强化学习的结果是对一段历史的模拟：它学到的规则只对这段行情成立，不代表未来，也不是买卖建议。"]);
+  const fn = footnotes([...recordNotes(r), "强化学习的结果是对一段历史的模拟：它学到的规则只对这段行情成立，不代表未来，也不是买卖建议。"]);
   return h("div", {},
     h("div", { class: "result-head" }, h("h2", {}, r.name), h("span", { class: "tag" }, r.symbol), h("span", {}, r.label)),
     h("p", { class: "sub hint" },

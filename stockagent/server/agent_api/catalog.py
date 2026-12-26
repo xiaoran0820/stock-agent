@@ -208,11 +208,12 @@ def too_long(text: str) -> str | None:
 
 # 外部 AI 调用时给工具的库：读照常，写一律不做 -------------------------------------------
 
-_SKIP_WRITES = {"save_artifact", "save_screen_run"}     # 工具顺手存的结果：外部调用时不存，返回 None
+# 工具顺手存的结果、回测记的"试过几组"（server/quant/records.py）：外部调用时不存，返回 None
+_SKIP_WRITES = {"save_artifact", "save_screen_run", "save_tries"}
 
 
 class ReadOnlyStore:
-    """包一层原来的库：读照常；工具顺手存结果的两个方法变成不存；别的写方法一律报错（标成只读的工具不该调到）。"""
+    """包一层原来的库：读照常；_SKIP_WRITES 里那几个顺手存结果、记账的方法变成不存；别的写方法一律报错（标成只读的工具不该调到）。"""
 
     _WRITE_PREFIXES = ("save_", "add_", "delete_", "remove_", "update_", "set_", "clear_", "put_", "insert_",
                        "watchlist_add", "watchlist_remove", "rename_", "create_", "append_")

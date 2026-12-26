@@ -28,10 +28,16 @@ CREATE TABLE IF NOT EXISTS screen_runs (
     id TEXT PRIMARY KEY, created_at REAL NOT NULL, title TEXT NOT NULL, universe TEXT NOT NULL,
     preset TEXT, matched INTEGER NOT NULL, shown INTEGER NOT NULL, payload TEXT NOT NULL, key TEXT);
 CREATE INDEX IF NOT EXISTS idx_screen_runs_time ON screen_runs(created_at);
+CREATE TABLE IF NOT EXISTS backtest_tries (
+    try_key TEXT PRIMARY KEY, strategy_key TEXT NOT NULL, symbol TEXT NOT NULL, strategy TEXT NOT NULL,
+    sharpe REAL, first_at REAL NOT NULL, last_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_backtest_tries_strategy ON backtest_tries(strategy_key);
+CREATE INDEX IF NOT EXISTS idx_backtest_tries_symbol ON backtest_tries(symbol);
 """
 
 MAX_ARTIFACTS = 400
 MAX_SCREEN_RUNS = 500      # 选股记录单独一张表、单独的上限：要隔几周几个月回头看，不能被回测结果挤掉
+# 回测页"试过几组"的账（server/quant/records.py）也单独一张表、不设上限：结果被挤掉了，试过的组数不能跟着少
 DEFAULT_WATCHLIST = [
     ("000300.SH", "沪深300", "CN", "index"), ("600519.SH", "贵州茅台", "CN", "stock"),
     ("300750.SZ", "宁德时代", "CN", "stock"), ("00700.HK", "腾讯控股", "HK", "stock"),
@@ -129,6 +135,57 @@ class Store:
             sql += " WHERE kind=?"
             args = (kind,)
         return self._all(sql + " ORDER BY created_at DESC LIMIT ?", args + (limit,))
+
+    # -- 回测试过几组（server/quant/records.py） ------------------------------
+    def save_tries(self, items: list[dict]) -> int:
+        """记下算过的各组：同一组（try_key）只记一次，再算只更新夏普（新的没有夏普时留着旧的）和时间。返回新添了几组。
+        外部 AI 经 MCP 调用时库是只读的（agent_api/catalog.py 的 ReadOnlyStore），这个方法返回 None、什么都不记。"""
+        now = time.time()
+        added = 0
+        with self._lock:
+            self._db.execute("BEGIN")
+            try:
+                for t in items:
+                    sharpe = t.get("sharpe")
+                    cur = self._db.execute(
+                        "INSERT OR IGNORE INTO backtest_tries(try_key, strategy_key, symbol, strategy, sharpe, first_at, last_at) "
+                        "VALUES (?,?,?,?,?,?,?)", (t["try_key"], t["strategy_key"], t["symbol"], t["strategy"], sharpe, now, now))
+                    if cur.rowcount:
+                        added += 1
+                    else:
+                        self._db.execute("UPDATE backtest_tries SET sharpe=COALESCE(?, sharpe), last_at=? WHERE try_key=?",
+                                         (sharpe, now, t["try_key"]))
+                self._db.execute("COMMIT")
+            except BaseException:
+                self._db.execute("ROLLBACK")
+                raise
+        return added
+
+    def tries_known(self, keys: list[str]) -> set[str]:
+        """这些组里账上已经有的。"""
+        out: set[str] = set()
+        keys = list(dict.fromkeys(keys))
+        for k in range(0, len(keys), 500):
+            chunk = keys[k:k + 500]
+            rows = self._all(f"SELECT try_key FROM backtest_tries WHERE try_key IN ({','.join('?' * len(chunk))})", tuple(chunk))
+            out.update(r["try_key"] for r in rows)
+        return out
+
+    def tries_count(self, strategy_key: str | None = None, symbol: str | None = None) -> int:
+        """同一个策略（strategy_key）或同一只股票（symbol）上一共试过几组。"""
+        col, value = ("strategy_key", strategy_key) if strategy_key is not None else ("symbol", symbol)
+        row = self._one(f"SELECT COUNT(*) AS n FROM backtest_tries WHERE {col}=?", (value,))
+        return int(row["n"]) if row else 0
+
+    def tries_sharpes(self, symbol: str) -> list[float]:
+        rows = self._all("SELECT sharpe FROM backtest_tries WHERE symbol=? AND sharpe IS NOT NULL ORDER BY first_at, try_key",
+                         (symbol,))
+        return [float(r["sharpe"]) for r in rows]
+
+    def tries_since(self) -> str | None:
+        """这本账从哪天开始记（本机日期）；还没有记录时是 None。"""
+        row = self._one("SELECT MIN(first_at) AS t FROM backtest_tries")
+        return time.strftime("%Y-%m-%d", time.localtime(row["t"])) if row and row["t"] is not None else None
 
     # -- 选股记录 -------------------------------------------------------------
     def save_screen_run(self, result: dict, key: str | None = None) -> str:

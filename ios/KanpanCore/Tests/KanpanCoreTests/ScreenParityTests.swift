@@ -48,6 +48,7 @@ final class ScreenParityTests: XCTestCase {
                     default: break
                     }
                 }
+                if key == "provenance", v.objectValue != nil { return (key, normalizeProvenance(normalize(v))) }
                 return (key, normalize(v))
             }))
         case let .array(items):

@@ -22,6 +22,7 @@ from . import indicators as ind
 from . import screen as screen_mod
 from .backtest import rl, runner
 from .backtest import signals as signals_mod
+from .server.quant import records
 from .backtest.expr import DOC as EXPR_DOC
 from .backtest.strategies import STRATEGIES
 from .data import service as ds
@@ -287,10 +288,11 @@ def _run_backtest(args: dict, ctx: ToolContext) -> ToolResult:
         params=args.get("params") if isinstance(args.get("params"), dict) else {},
         label=_str(args, "label", required=False, max_len=40) or None,
         **{k: args[k] for k in _COMMON_BT if args.get(k) is not None})
-    result = runner.run_backtest(spec)
+    result = records.attach(runner.run_backtest(spec), ctx.store)      # 外部 AI 经 MCP 调用时库是只读的，不记账
     title = f"{result['name']} {result['label']}"
     aid = ctx.store.save_artifact("backtest", title, result)
     data = runner.summarize(result)
+    data.update(records.brief(result))
     data["result_id"] = aid
     data["reminder"] = "回测基于历史数据和简化的成交假设，不代表未来收益"
     return ToolResult(data, {"type": "backtest", "artifact_id": aid, "title": title,
@@ -303,14 +305,14 @@ def _compare_backtests(args: dict, ctx: ToolContext) -> ToolResult:
     if not isinstance(variants, list) or not all(isinstance(v, dict) for v in variants):
         raise ToolError("variants 应为对象数组，例如 [{\"strategy\":\"ma_cross\",\"params\":{\"fast\":5,\"slow\":20}}]")
     common = {k: args[k] for k in _COMMON_BT if args.get(k) is not None}
-    result = runner.compare(_strs(args, "symbols", 6), variants, common)
+    result = records.attach(runner.compare(_strs(args, "symbols", 6), variants, common), ctx.store)
     names = "、".join(dict.fromkeys(r["name"] for r in result["rows"]))
     title = f"{names} 策略对比"[:80]
     aid = ctx.store.save_artifact("compare", title, result)
     data = {"result_id": aid, "period": result["period"],
             "rows": [{k: v for k, v in r.items() if k not in ("params",) and v not in (None, [])}
                      for r in result["rows"]],
-            "errors": result["errors"],
+            "errors": result["errors"], **records.brief(result),
             "reminder": "同一段历史上表现最好的策略有事后挑选的成分，不代表未来也最好"}
     return ToolResult(data, {"type": "compare", "artifact_id": aid, "title": title, "rows": len(result["rows"])})
 
@@ -324,15 +326,16 @@ def _optimize_strategy(args: dict, ctx: ToolContext) -> ToolResult:
         train_ratio = float(args.get("train_ratio") or 0.7)
     except (TypeError, ValueError):
         raise ToolError("train_ratio 应为 0.4~0.9 之间的小数") from None
-    result = runner.optimize(
+    result = records.attach(runner.optimize(
         _str(args, "symbol"), _str(args, "strategy"), grid,
         fixed_params=args.get("fixed_params") if isinstance(args.get("fixed_params"), dict) else None,
         objective=_str(args, "objective", required=False) or "sharpe",
-        train_ratio=train_ratio, top_n=_int(args, "top_n", 5, 1, 10), common=common)
+        train_ratio=train_ratio, top_n=_int(args, "top_n", 5, 1, 10), common=common), ctx.store)
     title = f"{result['name']} {STRATEGIES[result['strategy']].title} 参数寻优"
     aid = ctx.store.save_artifact("optimize", title, result)
     data = {k: result[k] for k in ("symbol", "name", "strategy", "objective", "in_sample_period",
                                    "out_of_sample_period", "tested", "skipped_invalid", "top", "buy_hold", "notes")}
+    data.update(records.brief(result))
     data["result_id"] = aid
     return ToolResult(data, {"type": "optimize", "artifact_id": aid, "title": title})
 
@@ -353,10 +356,11 @@ def _run_rl_experiment(args: dict, ctx: ToolContext) -> ToolResult:
     reward = args.get("reward") if preset == "custom" else None
     spec = rl.RLSpec(symbol=_str(args, "symbol"), preset=preset, reward=reward,
                      **{k: args[k] for k in _RL_ARGS if args.get(k) is not None})
-    result = rl.run(spec)
+    result = records.attach(rl.run(spec), ctx.store)
     title = f"{result['name']} {result['label']}"
     aid = ctx.store.save_artifact("rl", title, result)
     data = rl.summarize(result)
+    data.update(records.brief(result))
     data["result_id"] = aid
     data["reminder"] = ("以测试期（猴子没见过的行情）为准；它学到的规则只是对这段历史的拟合，"
                         "不是买卖信号，也不能据此判断现在该买还是该卖")

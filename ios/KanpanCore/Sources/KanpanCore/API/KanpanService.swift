@@ -11,6 +11,18 @@ public enum KanpanInfo {
     /// App 沙盒里放数据的目录名：还是改名以前的「看盘助手」，不跟着 appName 改——改了覆盖安装后自选股、对话、
     /// 回测记录、AI 设置就找不到了（和 Python 版的 Library/Application Support/看盘助手 是同一个目录）
     public static let dataFolderName = "看盘助手"
+    /// 是哪个程序算的（回测结果的 provenance.program，对应 Python 版 stockagent/program.py）：后端版本号，
+    /// 在 App 里再加 App 的版本号和构建号（Info.plist 的 CFBundleShortVersionString、CFBundleVersion）。
+    /// Mac 上的 swift test、kanpan-serve 不是 App，只有后端版本号。
+    public static let program: JSONObject = {
+        var out: JSONObject = ["version": .string(version), "source": "app"]
+        let bundle = Bundle.main
+        if bundle.bundleURL.pathExtension == "app" {
+            if let v = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String { out["app_version"] = .string(v) }
+            if let b = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String { out["build"] = .string(b) }
+        }
+        return out
+    }()
 }
 
 public struct KanpanConfig {

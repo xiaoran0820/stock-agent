@@ -361,10 +361,10 @@ enum Tools {
         let label = try str(a, "label", required: false, maxLength: 40)
         spec.label = label.isEmpty ? .null : .string(label)
         for key in commonBacktestKeys { if let v = present(a[key]) { try spec.set(key, v) } }
-        let result = try await Runner.runBacktest(spec, data: ctx.backtest)
+        let result = try Records.attach(try await Runner.runBacktest(spec, data: ctx.backtest), store: ctx.store)
         let title = "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))"
         let id = try ctx.store.saveArtifact(kind: "backtest", title: title, payload: result)
-        var data = Runner.summarize(result)
+        var data = Runner.summarize(result).merging(Records.brief(result))
         data["result_id"] = .string(id)
         data["reminder"] = "回测基于历史数据和简化的成交假设，不代表未来收益"
         return ToolResult(data, ["type": "backtest", "artifact_id": .string(id), "title": .string(title),
@@ -380,8 +380,8 @@ enum Tools {
         guard case let .array(list)? = a["variants"], list.allSatisfy({ $0.objectValue != nil }) else {
             throw ToolError("variants 应为对象数组，例如 [{\"strategy\":\"ma_cross\",\"params\":{\"fast\":5,\"slow\":20}}]")
         }
-        let result = try await Runner.compare(try strs(a, "symbols", 6), list.compactMap(\.objectValue), common(a),
-                                              data: ctx.backtest)
+        let result = try Records.attach(try await Runner.compare(try strs(a, "symbols", 6), list.compactMap(\.objectValue),
+                                                                 common(a), data: ctx.backtest), store: ctx.store)
         let rows = (result["rows"]?.arrayValue ?? []).compactMap(\.objectValue)
         var names: [String] = []
         for r in rows {
@@ -390,14 +390,15 @@ enum Tools {
         }
         let title = Py.prefix("\(names.joined(separator: "、")) 策略对比", 80)
         let id = try ctx.store.saveArtifact(kind: "compare", title: title, payload: result)
-        let data: JSONObject = [
+        var data: JSONObject = [
             "result_id": .string(id), "period": result["period"] ?? .null,
             "rows": .array(rows.map { r in
                 .object(JSONObject(r.pairs.filter { $0.key != "params" && !$0.value.isNull && $0.value != .array([]) }))
             }),
             "errors": result["errors"] ?? .array([]),
-            "reminder": "同一段历史上表现最好的策略有事后挑选的成分，不代表未来也最好",
         ]
+        data = data.merging(Records.brief(result))
+        data["reminder"] = "同一段历史上表现最好的策略有事后挑选的成分，不代表未来也最好"
         return ToolResult(data, ["type": "compare", "artifact_id": .string(id), "title": .string(title), "rows": .int(rows.count)])
     }
 
@@ -409,15 +410,18 @@ enum Tools {
         let ratioJSON: JSON = a["train_ratio"].flatMap { Py.falsy($0) ? nil : $0 } ?? 0.7
         guard let ratio = Py.float(ratioJSON) else { throw ToolError("train_ratio 应为 0.4~0.9 之间的小数") }
         let objectiveText = try str(a, "objective", required: false)
-        let result = try await Runner.optimize(symbol: try str(a, "symbol"), strategy: try str(a, "strategy"), grid: grid,
-                                               fixedParams: a["fixed_params"]?.objectValue,
-                                               objective: objectiveText.isEmpty ? "sharpe" : objectiveText, trainRatio: ratio,
-                                               topN: try int(a, "top_n", 5, 1, 10), common: common(a), data: ctx.backtest)
+        let result = try Records.attach(
+            try await Runner.optimize(symbol: try str(a, "symbol"), strategy: try str(a, "strategy"), grid: grid,
+                                      fixedParams: a["fixed_params"]?.objectValue,
+                                      objective: objectiveText.isEmpty ? "sharpe" : objectiveText, trainRatio: ratio,
+                                      topN: try int(a, "top_n", 5, 1, 10), common: common(a), data: ctx.backtest),
+            store: ctx.store)
         let strategyTitle = Strategies.spec(result["strategy"]?.stringValue ?? "")?["title"]?.stringValue ?? ""
         let title = "\(Py.str(result["name"] ?? .null)) \(strategyTitle) 参数寻优"
         let id = try ctx.store.saveArtifact(kind: "optimize", title: title, payload: result)
         var data = JSONObject(["symbol", "name", "strategy", "objective", "in_sample_period", "out_of_sample_period", "tested",
                                "skipped_invalid", "top", "buy_hold", "notes"].map { ($0, result[$0] ?? .null) })
+        data = data.merging(Records.brief(result))
         data["result_id"] = .string(id)
         return ToolResult(data, ["type": "optimize", "artifact_id": .string(id), "title": .string(title)])
     }
@@ -430,10 +434,10 @@ enum Tools {
         spec.preset = .string(preset)
         spec.reward = preset == "custom" ? (a["reward"] ?? .null) : .null
         for key in rlKeys { if let v = present(a[key]) { try spec.set(key, v) } }
-        let result = try await RL.run(spec, data: ctx.backtest)
+        let result = try Records.attach(try await RL.run(spec, data: ctx.backtest), store: ctx.store)
         let title = "\(Py.str(result["name"] ?? "")) \(Py.str(result["label"] ?? ""))"
         let id = try ctx.store.saveArtifact(kind: "rl", title: title, payload: result)
-        var data = RL.summarize(result)
+        var data = RL.summarize(result).merging(Records.brief(result))
         data["result_id"] = .string(id)
         data["reminder"] = "以测试期（猴子没见过的行情）为准；它学到的规则只是对这段历史的拟合，不是买卖信号，也不能据此判断现在该买还是该卖"
         let test = result["vote"]?["test"]

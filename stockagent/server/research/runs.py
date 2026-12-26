@@ -2,7 +2,10 @@
 都记成一次运行，服务重启以后还在，笔记本里 `q.run(编号)` 读的就是它。
 
 每次运行冻结：规格（参数）、代码（公式的原文，或者 Python 代码的全文）、数据的指纹（哪个股票池、哪个版本、日期范围、
-几只、收盘价和复权因子的摘要）、在哪儿跑的（本机 / 笔记本 / Colab）。完整结果存成压缩的 JSON 文件
+几只、收盘价和复权因子的摘要）、在哪儿跑的（本机 / 笔记本 / Colab）、是哪个程序算的（stockagent/program.py：版本号、
+代码摘要，从源码跑时再加提交号和没提交的改动；记录它的那个进程自己的，笔记本里跑的记笔记本内核那个进程的）。
+在 Colab 上跑的另记导出笔记本时的程序（result["colab"]["program"]，导回的那一步给的；没给就是没记下）。
+这一项是 2026-12-26 加的：以前的运行没有，页面上写"没有记录"。完整结果存成压缩的 JSON 文件
 （`research/runs/<编号>.json.gz`），库里只放摘要。行情本身不复制进每次运行（那样每次几十 MB）：
 数据仓更新以后，拿指纹对一下就知道数据变没变；成果库里的东西另存它算出来的值（library.py）。
 
@@ -14,11 +17,13 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import sqlite3
 import threading
 from pathlib import Path
 
 import numpy as np
 
+from ... import program as program_mod
 from .common import ResearchError, day_str, jsonable, now_iso
 from .db import ResearchDB, dumps, loads
 
@@ -32,8 +37,11 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, created_at TEXT NOT NULL, place TEXT NOT NULL,
     pool TEXT NOT NULL DEFAULT '', strategy_key TEXT NOT NULL DEFAULT '', spec TEXT NOT NULL DEFAULT '{}',
-    code TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}', summary TEXT NOT NULL DEFAULT '{}', size INTEGER DEFAULT 0);
+    code TEXT NOT NULL DEFAULT '', data TEXT NOT NULL DEFAULT '{}', summary TEXT NOT NULL DEFAULT '{}', size INTEGER DEFAULT 0,
+    program TEXT NOT NULL DEFAULT '{}');
 """
+NO_PROGRAM = "没有记录（这次运行是加上这一项以前记的）"
+NO_COLAB_PROGRAM = "没有记下（导回的这一步没有把导出时的程序传过来）"
 
 
 def fingerprint(panel) -> dict:
@@ -46,6 +54,25 @@ def fingerprint(panel) -> dict:
     return {"pool": panel.pool, "version": panel.version, "market": panel.market, "first": day_str(panel.dates[0]),
             "last": day_str(panel.dates[-1]), "days": len(panel.dates), "symbols": len(panel.symbols),
             "digest": h.hexdigest()[:16]}
+
+
+def program_of(place: str, result: dict) -> dict:
+    """这次运行记哪个程序：本进程的；在 Colab 上跑的再加上导出笔记本时的那一份（没给就是 None，页面上写没记下）。"""
+    out = program_mod.info()
+    if place == "colab":
+        colab = result.get("colab") if isinstance(result.get("colab"), dict) else {}
+        out["colab"] = colab.get("program") if isinstance(colab.get("program"), dict) else None
+    return out
+
+
+def program_text(p: dict | None) -> str:
+    """给人看的一句（运行记录页的"程序"那一行）。"""
+    if not isinstance(p, dict) or not p:
+        return NO_PROGRAM
+    if "colab" not in p:
+        return program_mod.describe(p)
+    colab = program_mod.describe(p["colab"]) if p.get("colab") else NO_COLAB_PROGRAM
+    return f"导回以后在本机算的：{program_mod.describe(p)}；在 Colab 上跑的代码是导出笔记本时的那一份：{colab}"
 
 
 def code_of(spec: dict) -> str:
@@ -101,6 +128,13 @@ class Runs:
         self._lock = threading.Lock()
         with db._lock:
             db._conn.executescript(SCHEMA)
+            cols = {r[1] for r in db._conn.execute("PRAGMA table_info(runs)")}
+            if "program" not in cols:            # 2026-12-26 以前的库没有这一列：补上，旧的运行是 '{}'（没有记录）
+                try:
+                    db._conn.execute("ALTER TABLE runs ADD COLUMN program TEXT NOT NULL DEFAULT '{}'")
+                except sqlite3.OperationalError as exc:      # 笔记本内核同时开着这个库，它先补上了
+                    if "duplicate column" not in str(exc).lower():
+                        raise
             db._conn.commit()
 
     def path(self, run_id: str) -> Path:
@@ -124,13 +158,15 @@ class Runs:
             if isinstance(spec, dict) and spec.get("kind") == "backtest":
                 skey = strategy_key(spec)
             self.db.execute(
-                "INSERT INTO runs (id, kind, title, created_at, place, pool, strategy_key, spec, code, data, summary, size) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, "
-                "place=excluded.place, pool=excluded.pool, strategy_key=excluded.strategy_key, spec=excluded.spec, "
-                "code=excluded.code, data=excluded.data, summary=excluded.summary, size=excluded.size",
+                "INSERT INTO runs (id, kind, title, created_at, place, pool, strategy_key, spec, code, data, summary, size, "
+                "program) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, "
+                "title=excluded.title, place=excluded.place, pool=excluded.pool, strategy_key=excluded.strategy_key, "
+                "spec=excluded.spec, code=excluded.code, data=excluded.data, summary=excluded.summary, size=excluded.size, "
+                "program=excluded.program",
                 (run_id, kind, title[:200], now_iso(), place, str(spec.get("pool") or (spec.get("base") or {}).get("pool") or ""),
                  skey, dumps(spec), code_of(spec if spec.get("kind") != "sweep" else spec.get("base") or {}),
-                 dumps(result.get("data") or {}), dumps(jsonable(headline(kind, result))), len(blob)))
+                 dumps(result.get("data") or {}), dumps(jsonable(headline(kind, result))), len(blob),
+                 dumps(jsonable(program_of(place, result)))))
             self._prune(pinned or set())
         return self.get(run_id, with_result=False)
 
@@ -146,7 +182,8 @@ class Runs:
         return {"id": r["id"], "kind": r["kind"], "kind_name": KIND_NAMES.get(r["kind"], r["kind"]), "title": r["title"],
                 "created_at": r["created_at"], "place": r["place"], "place_name": WHERE.get(r["place"], r["place"]),
                 "pool": r["pool"], "strategy_key": r["strategy_key"], "code": r["code"], "data": loads(r["data"], {}),
-                "summary": loads(r["summary"], {}), "spec": loads(r["spec"], {}), "size": r["size"]}
+                "summary": loads(r["summary"], {}), "spec": loads(r["spec"], {}), "size": r["size"],
+                "program": loads(r.get("program"), {}), "program_text": program_text(loads(r.get("program"), {}))}
 
     def list(self, kind: str | None = None, pool: str | None = None, strategy_key: str | None = None,
              limit: int = 100) -> list[dict]:
