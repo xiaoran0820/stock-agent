@@ -229,6 +229,34 @@ def test_sina_factor_is_mapped_from_each_ex_date_on(monkeypatch):
     assert "/sh600000/" in seen[-1]
 
 
+def test_a_failed_factor_does_not_refetch_raw_prices_and_an_empty_stock_is_not_retried(tmp_path, monkeypatch):
+    from stockagent.data.http import DataError
+    d = days("2020-01-01", 30)
+    raw_calls, factor_calls = [], []
+
+    def raw(code):
+        raw_calls.append(code)
+        n = 0 if code == "600002" else 30
+        return {"market": "CN", "kind": "stock", "dates": d[:n], "raw": np.full(n, 10.0), "volume": np.full(n, 1e5)}
+
+    def factor(code, dates):
+        factor_calls.append(code)
+        if code == "600001" and factor_calls.count(code) < 3:
+            raise DataError("新浪复权因子看不懂：600001")
+        return np.ones(len(dates))
+
+    monkeypatch.setattr(sl, "raw_bars", raw)
+    monkeypatch.setattr(sl, "sina_factor", factor)
+    from tests.conftest import skip_sleep
+    skip_sleep(monkeypatch, sl)                                        # 重试前的等待不用真的等
+    data = sl.fetch_prices(["600001", "600002", "600003"], str(tmp_path / "p.pkl"), log=lambda s: None, pause=0, cn_factor="sina")
+    assert raw_calls == ["600001", "600002", "600003"]                 # 因子重试了两次，原始价只取了一遍
+    assert factor_calls.count("600001") == 3 and data["600001"]["quality"] == "total_return"
+    assert "没有取到" in data["600002"]["error"] and "600002" not in factor_calls
+    again = sl.fetch_prices(["600001", "600002", "600003"], str(tmp_path / "p.pkl"), log=lambda s: None, pause=0, cn_factor="sina")
+    assert raw_calls == ["600001", "600002", "600003"] and again.keys() == data.keys()     # 再跑一遍：都不用取了
+
+
 def test_switching_cn_to_sina_reuses_stored_raw_prices(tmp_path, monkeypatch):
     import pickle
     px = _prices(n=50)
@@ -346,6 +374,8 @@ def test_bias_compares_todays_list_with_the_lists_at_the_time(tmp_path, monkeypa
 
     cov = res["覆盖"]
     assert cov["进过名单的"] == 61 and cov["行情完整"] == 60 and cov["没取到的"] == {"000099": "没有取到 000099 的日线"}
+    assert cov["有财报的"] == 60 and cov["今天已经不在名单里的"] == {"只数": 21, "行情完整": 20, "有财报的": 20}
+    assert set(res["特征覆盖"]) == {"甲′", "乙′"}
     assert cov["逐年（6 月底）"]["2010"] == {"名单里": 61, "当月有行情": 60, "比例": 0.9836}
     assert cov["逐年（6 月底）"]["2016"] == {"名单里": 40, "当月有行情": 40, "比例": 1.0}
     gap = res["等权收益"]

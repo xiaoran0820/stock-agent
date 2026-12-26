@@ -184,6 +184,7 @@ def fetch_prices(codes: list[str], path: str, log=print, tries: int = 4, pause: 
 
     todo = [c for c in codes if not done(c)]
     waited = 0.0
+    raw_kept: dict[str, dict] = {}                                  # 这一只刚取的原始价：复权因子没取到重试时不用再取一遍
 
     def attempt(fn, code: str) -> dict:
         errors = 0
@@ -201,7 +202,13 @@ def fetch_prices(codes: list[str], path: str, log=print, tries: int = 4, pause: 
 
     def via_sina(code: str) -> dict:
         old = data.get(code) or {}
-        px = {k: old[k] for k in ("market", "kind", "dates", "raw", "volume")} if "raw" in old else raw_bars(code)
+        if code not in raw_kept:
+            raw_kept.clear()
+            raw_kept[code] = ({k: old[k] for k in ("market", "kind", "dates", "raw", "volume")} if "raw" in old
+                              else raw_bars(code))
+        px = raw_kept[code]
+        if not len(px["dates"]):
+            raise DataError(f"没有取到 {code} 的日线")                  # 数据源里没有这只（多半是很早就退市的）：不用再试
         fac = sina_factor(code, px["dates"])
         return dict(px, factor=fac, close=px["raw"] * fac, quality="total_return", source=SINA)
 
@@ -737,11 +744,13 @@ def return_gap(a: "pd.DataFrame", b: "pd.DataFrame") -> dict:
     return out
 
 
-def member_coverage(prices: dict, panel: "pd.DataFrame", histories: dict) -> dict:
-    """历史上进过名单的股票，行情取到了多少；逐年：6 月底名单里的股票，那个月在面板里有一行的占多少。"""
+def member_coverage(prices: dict, panel: "pd.DataFrame", histories: dict, fund: dict | None = None,
+                    today: list[str] | None = None) -> dict:
+    """历史上进过名单的股票，行情、财报取到了多少；逐年：6 月底名单里的股票，那个月在面板里有一行的占多少。"""
     import pandas as pd
     ever, odd = ever_members(histories)
     ok = [c for c in ever if prices.get(c, {}).get("quality") == "total_return"]
+    left = sorted(set(ever) - set(today or []))                        # 进过名单、今天已经不在的
     missing = {c: (prices.get(c, {}).get("error") or prices.get(c, {}).get("quality") or "没取") for c in ever if c not in ok}
     years = {}
     have = panel.groupby("date")["sym"].agg(set)
@@ -753,7 +762,11 @@ def member_coverage(prices: dict, panel: "pd.DataFrame", histories: dict) -> dic
         if listed and day in have.index:
             years[str(year)] = {"名单里": len(listed), "当月有行情": len(listed & have[day]),
                                 "比例": round(len(listed & have[day]) / len(listed), 4)}
-    return {"进过名单的": len(ever) + len(odd), "不是沪深两市没算的": odd, "行情完整": len(ok),
+    extra = {} if fund is None else {
+        "有财报的": sum(1 for c in ever if fund.get(c)),
+        "今天已经不在名单里的": {"只数": len(left), "行情完整": sum(1 for c in left if c in set(ok)),
+                         "有财报的": sum(1 for c in left if fund.get(c))}}
+    return {"进过名单的": len(ever) + len(odd), "不是沪深两市没算的": odd, "行情完整": len(ok), **extra,
             "没取到行情": len(missing), "没取到的": missing, "逐年（6 月底）": years,
             "名单": {i: h.counts() for i, h in histories.items()}}
 
@@ -786,7 +799,9 @@ def bias(prices_path: str, fund_path: str, members_dir: str, log=print) -> dict:
                      "训练期方向变了": bool(np.sign(o["t"]) != np.sign(r["t"]))})
     out = {"规则": {"出处": "docs/qpan-plan.md 6.3（2026-12-26 事先写下）", "用途": "只估计幸存者偏差，不是重新检验，不产生新的过关",
                    "偏差从哪个月底起比": BIAS_FROM, "分界": SPLIT, "数据截至": END},
-           "覆盖": member_coverage(prices, panel, histories),
+           "覆盖": member_coverage(prices, panel, histories, fund, today),
+           "特征覆盖": {"甲′": feature_coverage(panel_a[panel_a["date"] >= BIAS_FROM]),
+                    "乙′": feature_coverage(panel[panel["member"] & (panel["date"] >= BIAS_FROM)])},
            "甲全段（和 12-01 的表对照用）": full, "甲′（今天的成分股）": a, "乙′（当时的成分股）": b, "对比": diff,
            "等权收益": return_gap(pool_returns(panel_a, BIAS_FROM), pool_returns(panel, BIAS_FROM, "member")),
            "乙′下三条都满足的（不算找到规律）": [f"{r['name']}（{r['view']}）" for r in b if r["pass"]]}
