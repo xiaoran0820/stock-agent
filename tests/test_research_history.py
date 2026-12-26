@@ -391,6 +391,15 @@ def test_allocation_leaves_out_whoever_is_not_listed_that_day():
     held = {row["symbol"] for row in out["latest"]["rows"]}
     last = {s for s, m in zip(panel.symbols, panel.member[-1]) if m}
     assert held == last and len(held) == 10                           # 最后一天不在名单里的两只不分钱
+    assert allocation.pick(panel, None) == list(range(12))
+    allocation_cap = allocation.MAX_ASSETS
+    try:
+        allocation.MAX_ASSETS = 10                                     # 每天名单里最多 10 只：不超；12 列全算就超了
+        assert len(allocation.pick(panel, None)) == 12
+        with pytest.raises(ResearchError, match="有 12 只"):
+            allocation.pick(dataclasses.replace(panel, member=None), None)
+    finally:
+        allocation.MAX_ASSETS = allocation_cap
     window = np.ones((60, 3)) * np.arange(60)[:, None]
     np.testing.assert_array_equal(np.isnan(allocation._listed(window, np.array([[True, False, True]]), 0)).all(axis=0),
                                   [False, True, False])

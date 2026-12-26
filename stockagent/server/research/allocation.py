@@ -287,8 +287,10 @@ def _listed(window: np.ndarray, mem: np.ndarray | None, t: int) -> np.ndarray:
 
 def pick(panel, symbols: list[str] | None) -> list[int]:
     if not symbols:
-        if len(panel.symbols) > MAX_ASSETS:
-            raise ResearchError(f"这个股票池有 {len(panel.symbols)} 只，配置一次最多 {MAX_ASSETS} 只：挑出要配置的股票")
+        member = getattr(panel, "member", None)       # 有名单的池：看每天名单里最多几只（列数是进过名单的全部股票）
+        size = len(panel.symbols) if member is None else int(member.sum(axis=1).max(initial=0))
+        if size > MAX_ASSETS:
+            raise ResearchError(f"这个股票池有 {size} 只，配置一次最多 {MAX_ASSETS} 只：挑出要配置的股票")
         return list(range(len(panel.symbols)))
     where = {s: j for j, s in enumerate(panel.symbols)}
     missing = [s for s in symbols if s not in where]
