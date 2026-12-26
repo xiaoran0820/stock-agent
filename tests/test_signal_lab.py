@@ -244,3 +244,172 @@ def test_switching_cn_to_sina_reuses_stored_raw_prices(tmp_path, monkeypatch):
         assert out[code]["source"] == sl.SINA and out[code]["quality"] == "total_return"
         np.testing.assert_allclose(out[code]["close"], px["raw"] * 0.5)
     assert out["AAPL"]["source"] == "腾讯复权数据"                       # 美股不动
+
+
+# ---------------------------------------------------------------- 估计幸存者偏差（2026-12-26） ----
+
+def _history(index, base, changes=(), first="2006-01-02"):
+    from stockagent.data import index_history as ih
+    return ih.IndexHistory(index=index, source="测试名单", first=first, checked_to="2026-12-21", base=list(base),
+                           changes=[dict(c) for c in changes])
+
+
+def test_member_flags_follow_the_lists_on_the_day_the_features_are_taken():
+    months = pd.date_range("2018-01-31", "2018-12-31", freq="ME")
+    rows = [{"sym": s, "date": d, "day": d - pd.Timedelta(days=2)}
+            for d in months for s in ("600009", "000003", "600001", "600002")]           # 故意不按股票排
+    p = pd.DataFrame(rows)
+    hs = _history("hs300", ["600001.SH", "600002.SH"],
+                  [{"date": "2018-06-11", "added": ["000003.SZ"], "removed": ["600002.SH"]}])
+    zz = _history("zz500", ["000003.SZ"], [{"date": "2018-06-11", "added": ["600002.SH"], "removed": ["000003.SZ"]},
+                                           {"date": "2018-09-28", "added": [], "removed": ["600002.SH"]}], first="2018-03-05")
+    got = p.assign(m=sl.member_flags(p, {"hs300": hs, "zz500": zz})).groupby("sym")["m"].apply(list).to_dict()
+    assert got["600001"] == [True] * 12                       # 一直在沪深300
+    assert got["600002"] == [True] * 8 + [False] * 4          # 6 月从沪深300 换到中证500，9-28 调出（那天已经不在）
+    assert got["000003"] == [False] * 2 + [True] * 10         # 中证500 的名单 3 月才有；6 月换到沪深300
+    assert got["600009"] == [False] * 12                      # 从来没进过
+    assert sl.plain("600001.SH") == "600001" and sl.plain("430001.BJ") is None
+    assert sl.ever_members({"hs300": _history("hs300", ["600001.SH", "430001.BJ"])}) == (["600001"], ["430001.BJ"])
+
+
+def _monthly_panel(n=40, seed=3, months=("2006-01-31", "2026-10-31")):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for d in pd.date_range(*months, freq="ME"):
+        signal = rng.normal(size=n)
+        fwd = 0.02 * signal + rng.normal(0, 0.08, n)
+        for s in range(n):
+            rows.append({"sym": f"S{s:02d}", "market": "CN", "date": d, "next": d + pd.offsets.MonthEnd(1),
+                         "fwd": fwd[s], "mom": signal[s], "rev": rng.normal()})
+    p = pd.DataFrame(rows)
+    for f in sl.FEATURES:
+        if f not in p:
+            p[f] = np.nan
+    return p
+
+
+def test_a_member_column_that_is_always_true_changes_nothing():
+    p = _monthly_panel()
+    plain, flagged = sl.evaluate(p, "CN"), sl.evaluate(p.assign(member=True), "CN", member="member")
+    assert len(plain) == len(flagged) == 4
+    for a, b in zip(plain, flagged):
+        assert a.keys() == b.keys()
+        for k in a:
+            assert a[k] == b[k] or (a[k] != a[k] and b[k] != b[k]), k
+    late = sl.evaluate(p, "CN", start="2007-01-31")           # 换训练期的起点：月数少了，留出期不动
+    assert late[0]["months"] == plain[0]["months"] - 12 and late[0]["hold_months"] == plain[0]["hold_months"]
+
+
+def test_timing_keeps_each_stocks_own_history_and_only_averages_members():
+    p = _monthly_panel(n=40)
+    months = sorted(p["date"].unique())
+    newcomer = p["sym"].isin([f"S{s:02d}" for s in range(35, 40)])
+    p = p.assign(member=~newcomer | (p["date"] >= months[60]))           # 后 5 只第 60 个月才进名单
+    ts = sl.timing_series(p, "mom", member="member").set_index("date")
+    assert ts.loc[months[59], "n"] == 35 and ts.loc[months[60], "n"] == 40   # 进名单的当月就有值：标准化用的是它自己以前的数
+    everyone = sl.timing_series(p, "mom").set_index("date")
+    assert everyone.loc[months[59], "n"] == 40
+    early = sl.timing_series(p[~newcomer], "mom").set_index("date")       # 前 35 只自己算一遍：进名单以前两边一样
+    np.testing.assert_allclose(ts.loc[months[30]:months[59], "z"], early.loc[months[30]:months[59], "z"])
+    assert ts.loc[months[60], "z"] != pytest.approx(early.loc[months[60], "z"])
+
+
+def test_bias_compares_todays_list_with_the_lists_at_the_time(tmp_path, monkeypatch):
+    import json
+    import pickle
+    from stockagent.data import index_history as ih
+    rng = np.random.default_rng(7)
+    today = [f"6{i:05d}" for i in range(40)]
+    gone = [f"0{i:05d}" for i in range(1, 21)]                # 2015 年被调出的 20 只，行情到 2015 年底
+    prices, fund = {}, {}
+    for k, code in enumerate(today + gone):
+        n = 5700 if code in today else 2900
+        px = _prices(n=n, seed=k)
+        px["dates"] = days("2004-11-01", n)
+        if code in gone:                                      # 后来被调出的：在名单里的时候就一路走低
+            drag = np.exp(-0.0012 * np.arange(n))
+            px["close"], px["raw"] = px["close"] * drag, px["raw"] * drag
+        prices[code] = px
+        fund[code] = _quarters(2004, 2026, rng, bps0=float(rng.uniform(2, 8)))
+    prices["000099"] = {"error": "没有取到 000099 的日线"}      # 进过名单、数据源里没有的
+    sh, sz = (lambda cs: [c + ".SH" for c in cs]), (lambda cs: [c + ".SZ" for c in cs])
+    members = tmp_path / "members"
+    ih.save(members, _history("hs300", sh(today[:30]) + sz(gone) + ["000099.SZ"],
+                              [{"date": "2015-06-15", "added": sh(today[30:]), "removed": sz(gone) + ["000099.SZ"]}]))
+    ih.save(members, _history("zz500", sh(today[30:]), [{"date": "2015-06-15", "added": [], "removed": sh(today[30:])}],
+                              first="2007-01-15"))
+    monkeypatch.setattr(sl, "symbols", lambda: {"CN": today, "US": []})
+    (tmp_path / "p.pkl").write_bytes(pickle.dumps(prices))
+    (tmp_path / "f.json").write_text(json.dumps(fund), encoding="utf-8")
+    res = sl.bias(str(tmp_path / "p.pkl"), str(tmp_path / "f.json"), str(members), log=lambda s: None)
+    json.dumps(res, allow_nan=False)
+
+    cov = res["覆盖"]
+    assert cov["进过名单的"] == 61 and cov["行情完整"] == 60 and cov["没取到的"] == {"000099": "没有取到 000099 的日线"}
+    assert cov["逐年（6 月底）"]["2010"] == {"名单里": 61, "当月有行情": 60, "比例": 0.9836}
+    assert cov["逐年（6 月底）"]["2016"] == {"名单里": 40, "当月有行情": 40, "比例": 1.0}
+    gap = res["等权收益"]
+    assert gap["训练期"]["甲平均只数"] == 40 and 45 < gap["训练期"]["乙平均只数"] < 60
+    assert gap["训练期"]["乙减甲_月_pct"] < -0.2 and gap["训练期"]["差的t"] < -5      # 当时的名单里有后来走低的：收益更低
+    assert gap["训练期"]["乙减甲_年_pct"] == pytest.approx(gap["训练期"]["乙减甲_月_pct"] * 12, abs=1e-3)   # 存的时候各自四舍五入过
+    assert gap["留出期"]["乙减甲_月_pct"] == 0 and gap["留出期"]["乙平均只数"] == 40     # 2015 年以后两份名单一样
+    assert res["规则"]["偏差从哪个月底起比"] == "2007-01-31" and "不产生新的过关" in res["规则"]["用途"]
+    a, b, full = res["甲′（今天的成分股）"], res["乙′（当时的成分股）"], res["甲全段（和 12-01 的表对照用）"]
+    assert len(a) == len(b) == len(full) == len(res["对比"]) == 20 and {r["market"] for r in a + b} == {"CN"}
+    by = {(r["feature"], r["view"]): r for r in res["对比"]}
+    row, src_a, src_b = by[("mom", "截面")], a[0], b[0]
+    assert (src_a["feature"], src_a["view"]) == ("mom", "截面")
+    assert row["甲_t"] == src_a["t"] and row["乙_t"] == src_b["t"] and row["t差"] == pytest.approx(src_b["t"] - src_a["t"])
+    assert src_a["months"] == full[0]["months"] - 12          # 甲′ 从 2007-01 起，比全段少 12 个月
+    assert src_a["hold_t"] == src_b["hold_t"]                 # 留出期两份名单一样，数也一样
+    assert isinstance(res["乙′下三条都满足的（不算找到规律）"], list)
+    assert "乙留出 t" in sl.bias_table(res["对比"]).splitlines()[0] and len(sl.bias_table(res["对比"]).splitlines()) == 21
+
+
+def test_cli_adds_everyone_who_was_ever_listed_and_can_leave_out_us_stocks(tmp_path, monkeypatch):
+    from stockagent.data import index_history as ih
+    with pytest.raises(SystemExit, match="先跑 members 命令"):
+        sl.load_histories(str(tmp_path))
+    ih.save(tmp_path, _history("hs300", ["600000.SH", "000001.SZ", "430001.BJ"]))
+    ih.save(tmp_path, _history("zz500", ["600001.SH"], first="2007-01-15"))
+    monkeypatch.setattr(sl, "symbols", lambda: {"CN": ["600000", "600005"], "US": ["AAPL"]})
+    seen = {}
+    monkeypatch.setattr(sl, "fetch_prices", lambda codes, path, log, cn_factor="tencent":
+                        seen.update(prices=list(codes), factor=cn_factor) or {})
+    monkeypatch.setattr(sl, "fetch_fund", lambda syms, path, log: seen.update(fund={k: list(v) for k, v in syms.items()}) or {})
+    sl.main(["prices", "--cn-only", "--members", str(tmp_path), "--cn-factor", "sina", "--out", str(tmp_path / "p.pkl")])
+    assert seen["prices"] == ["000001", "600000", "600001", "600005"] and seen["factor"] == "sina"
+    sl.main(["fund", "--cn-only", "--members", str(tmp_path), "--out", str(tmp_path / "f.json")])
+    assert seen["fund"] == {"CN": ["000001", "600000", "600001", "600005"], "US": []}
+    sl.main(["prices", "--out", str(tmp_path / "p.pkl")])                      # 不加这两个开关：和以前一样
+    assert seen["prices"] == ["600000", "600005", "AAPL"] and seen["factor"] == "tencent"
+
+
+def test_members_command_stores_both_lists(tmp_path, monkeypatch):
+    from stockagent.data import bs_client
+    from tests.fake_baostock import codes, fetcher
+    line = {"hs300": [["2006-01-02", codes(0, 300)], ["2012-07-02", codes(3, 300)]],
+            "zz500": [["2007-01-15", codes(1000, 500)]]}
+    opened = []
+
+    class Session:
+        def __init__(self, usage=None, **kw):
+            opened.append(usage)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        members = staticmethod(fetcher(line))
+
+    monkeypatch.setattr(bs_client, "Session", Session)
+    said: list[str] = []
+    out = sl.fetch_members(str(tmp_path), log=said.append)
+    assert len(opened) == 1                                                     # 两个指数共用一次连接
+    assert out["hs300"]["changes"] == 1 and out["hs300"]["ever"] == 303 and out["hs300"]["first"] == "2006-01-02"
+    assert out["zz500"]["first"] == "2007-01-15" and out["zz500"]["changes"] == 0
+    stored = sl.load_histories(str(tmp_path))
+    assert stored["hs300"].changes[0]["date"] == "2012-07-02" and stored["zz500"].source == bs_client.SOURCE
+    assert any("沪深300" in s and "查到" in s for s in said)

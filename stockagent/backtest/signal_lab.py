@@ -27,6 +27,16 @@
         [--val pool.pkl.val.json] --out lab_report.json
 
 取数可以中断，同样的命令再跑一遍会接着取、补上没取全的。
+
+2026-12-26 加：估计幸存者偏差（规则事先写在 docs/qpan-plan.md 6.3，只用来估计偏差，不产生新的"过关"）。
+沪深300、中证500 的历史成分股用 Baostock 按日期取（stockagent/data/bs_client.py，要先装 baostock），
+同一套检验在"今天的成分股"和"当时的成分股"两种口径下各算一遍，看差多少：
+
+    .venv/bin/python -m stockagent.backtest.signal_lab members --dir lab_members
+    .venv/bin/python -m stockagent.backtest.signal_lab prices --cn-only --members lab_members --cn-factor sina --out lab_prices.pkl
+    .venv/bin/python -m stockagent.backtest.signal_lab fund --cn-only --members lab_members --out lab_fund.json
+    .venv/bin/python -m stockagent.backtest.signal_lab bias --prices lab_prices.pkl --fund lab_fund.json \
+        --members lab_members --out lab_bias.json
 """
 
 from __future__ import annotations
@@ -47,10 +57,41 @@ FETCH_FROM = date(2004, 11, 1)           # 12 个月动量要一年多的预热
 TRAIN_FROM, SPLIT = "2006-01-01", "2023-11-24"
 
 
+BIAS_FROM = "2007-01-31"                # 估计幸存者偏差从这个月底起比：中证500 的历史名单 2007-01-15 才有
+BIAS_INDEXES = ("hs300", "zz500")
+
+
 def symbols() -> dict[str, list[str]]:
     u = universe()
     return {"CN": sorted(set(u["csi300"]["成分"]) | set(u["csi500"]["成分"])),
             "US": sorted(set(u["sp500"]["代码"]) - {"GOOG", "FOX", "NWS"})}     # 同一公司的第二类股票不重复算
+
+
+def load_histories(members_dir: str) -> dict:
+    """存下来的历史成分股（`members` 命令取的）：{指数: IndexHistory}。缺哪个都报错，不拿残缺的名单算。"""
+    from ..data import index_history as ih
+    out = {}
+    for index in BIAS_INDEXES:
+        h = ih.load(Path(members_dir), index)
+        if h is None:
+            raise SystemExit(f"{members_dir} 里没有 {index} 的历史成分股，先跑 members 命令")
+        out[index] = h
+    return out
+
+
+def plain(code: str) -> str | None:
+    """统一代码（600000.SH）换成这里用的 6 位数字；不是沪深两市的返回 None（新浪复权因子只认沪深）。"""
+    number, _, market = code.partition(".")
+    return number if market in ("SH", "SZ") else None
+
+
+def ever_members(histories: dict) -> tuple[list[str], list[str]]:
+    """历史上进过名单的全部股票：(6 位代码, 不是沪深两市所以没算的)。"""
+    codes, odd = set(), set()
+    for h in histories.values():
+        for c in h.union():
+            (codes if plain(c) else odd).add(plain(c) or c)
+    return sorted(codes), sorted(odd)
 
 
 # ---------------------------------------------------------------- 行情 ----
@@ -379,11 +420,11 @@ def build_panel(prices: dict, fund: dict, codes: list[str]) -> "pd.DataFrame":
 
 # ---------------------------------------------------------------- 检验 ----
 
-def periods(panel: "pd.DataFrame") -> tuple:
+def periods(panel: "pd.DataFrame", start: str = TRAIN_FROM) -> tuple:
     """训练期：月底在 2006-01 之后、下个月的收益也落在 SPLIT 以前；留出期：月底在 SPLIT 之后。"""
     import pandas as pd
     split = pd.Timestamp(SPLIT)
-    train = (panel["date"] >= pd.Timestamp(TRAIN_FROM)) & (panel["next"] <= split)
+    train = (panel["date"] >= pd.Timestamp(start)) & (panel["next"] <= split)
     hold = panel["date"] > split
     return panel[train], panel[hold]
 
@@ -410,14 +451,18 @@ def monthly_ic(panel: "pd.DataFrame", feature: str, min_stocks: int = 30) -> "pd
     return pd.DataFrame(rows)
 
 
-def timing_series(panel: "pd.DataFrame", feature: str, window: int = 36, min_obs: int = 12) -> "pd.DataFrame":
-    """择时：每只股票的特征按它自己过去 window 个月标准化（不含当月，只用以前的数据），再按月对全体股票取平均。"""
+def timing_series(panel: "pd.DataFrame", feature: str, window: int = 36, min_obs: int = 12,
+                  member: str | None = None) -> "pd.DataFrame":
+    """择时：每只股票的特征按它自己过去 window 个月标准化（不含当月，只用以前的数据），再按月对全体股票取平均。
+    member：只对这一列为真的行取平均（当时的成分股）；标准化照旧用这只股票完整的历史。"""
     import pandas as pd
-    p = panel[["sym", "date", feature, "fwd"]].sort_values(["sym", "date"])
+    p = panel[["sym", "date", feature, "fwd"] + ([member] if member else [])].sort_values(["sym", "date"])
     g = p.groupby("sym")[feature]
     mean = g.transform(lambda x: x.rolling(window, min_periods=min_obs).mean().shift(1))
     std = g.transform(lambda x: x.rolling(window, min_periods=min_obs).std().shift(1))
     p = p.assign(z=(p[feature] - mean) / std.where(std > 0))
+    if member:
+        p = p[p[member]]
     out = p.dropna(subset=["z", "fwd"]).groupby("date").agg(z=("z", "mean"), fwd=("fwd", "mean"), n=("z", "size"))
     return out[out["n"] >= 30].reset_index()
 
@@ -441,16 +486,18 @@ def verdict(train_t: float, half1: float, half2: float, hold_t: float) -> bool:
         and np.sign(half2) == sign
 
 
-def evaluate(panel: "pd.DataFrame", market: str) -> list[dict]:
-    """一个市场的全部检验：每个特征 × 截面 / 择时。"""
+def evaluate(panel: "pd.DataFrame", market: str, start: str = TRAIN_FROM, member: str | None = None) -> list[dict]:
+    """一个市场的全部检验：每个特征 × 截面 / 择时。start、member 只给估计幸存者偏差用（见 bias）：
+    换训练期的起点；member 是面板里的一列真假，只在这一列为真的行里排名、取平均（当时的成分股）。"""
     import pandas as pd
-    train, hold = periods(panel[panel["market"] == market])
+    train, hold = periods(panel[panel["market"] == market], start)
+    only = (lambda df: df[df[member]]) if member else (lambda df: df)
     out = []
     for f, name in FEATURES.items():
         if train[f].notna().sum() == 0:
             continue
         # 截面：IC 的月度序列
-        ic_tr, ic_ho = monthly_ic(train, f), monthly_ic(hold, f)
+        ic_tr, ic_ho = monthly_ic(only(train), f), monthly_ic(only(hold), f)
         if len(ic_tr) >= 24:
             half = len(ic_tr) // 2
             row = {"market": market, "feature": f, "name": name, "view": "截面",
@@ -462,9 +509,9 @@ def evaluate(panel: "pd.DataFrame", market: str) -> list[dict]:
             row["pass"] = verdict(row["t"], row["half1"], row["half2"], row["hold_t"])
             out.append(row)
         # 择时：全市场平均（独立样本是月份数）
-        ts_all = timing_series(panel[panel["market"] == market], f)      # 标准化要用到训练期以前的数据，整段一起算
+        ts_all = timing_series(panel[panel["market"] == market], f, member=member)   # 标准化要用到训练期以前的数据，整段一起算
         split = pd.Timestamp(SPLIT)
-        ts_tr = ts_all[(ts_all["date"] >= pd.Timestamp(TRAIN_FROM)) & (ts_all["date"] < split)]
+        ts_tr = ts_all[(ts_all["date"] >= pd.Timestamp(start)) & (ts_all["date"] < split)]
         ts_tr = ts_tr[ts_tr["date"].isin(train["date"].unique())]
         ts_ho = ts_all[ts_all["date"] > split]
         if len(ts_tr) >= 24:
@@ -621,6 +668,141 @@ def report(prices_path: str, fund_path: str, val_path: str | None = None, log=pr
     return _clean(out)
 
 
+# ---------------------------------------------------------------- 幸存者偏差 ----
+# 规则事先写在 docs/qpan-plan.md 6.3（2026-12-26，取数和算结果之前）：只用来估计 12-01 那次结果偏了多少，
+# 不是重新检验、不产生新的"过关"；留出期已经看过，不拿这里的数挑东西。
+
+def fetch_members(members_dir: str, log=print) -> dict:
+    """用 Baostock 取沪深300、中证500 的历史成分股，存到 members_dir（联网；能中断，再跑一遍接着取）。"""
+    from ..data import bs_client, index_history as ih
+    root = Path(members_dir)
+    usage = bs_client.Usage(root / "baostock_usage.json")
+    out = {}
+    with bs_client.Session(usage) as s:
+        for index in BIAS_INDEXES:
+            def tell(p):
+                if p["done"] % 20 == 0 or p["done"] == p["total"]:
+                    log(f"  {p['name']} 查到 {p['day']}（{p['done']}/{p['total']}），问了 {p['requests']} 次，调整 {p['changes']} 次")
+            h = ih.build(s.members, index, old=ih.load(root, index), progress=tell,
+                         checkpoint=lambda x: ih.save(root, x), source=bs_client.SOURCE)
+            ih.save(root, h)
+            out[index] = h.counts()
+            log(f"{index}：{out[index]}，今天一共向 Baostock 问了 {usage.count} 次")
+    return out
+
+
+def member_flags(panel: "pd.DataFrame", histories: dict) -> np.ndarray:
+    """月度面板的每一行：取特征那天（day），这只股票在不在这几个指数任何一个的名单里。"""
+    days = panel["day"].to_numpy(dtype="datetime64[D]")
+    syms = panel["sym"].to_numpy()
+    out = np.zeros(len(panel), dtype=bool)
+    spells: dict[str, list] = {}
+    for h in histories.values():
+        for code, parts in h.spells().items():
+            if plain(code):
+                spells.setdefault(plain(code), []).extend(parts)
+    order = np.argsort(syms, kind="stable")
+    cuts = np.flatnonzero(np.r_[True, syms[order][1:] != syms[order][:-1], True])
+    for a, b in zip(cuts[:-1], cuts[1:]):
+        rows = order[a:b]
+        d = days[rows]
+        hit = np.zeros(len(rows), dtype=bool)
+        for start, end in spells.get(syms[rows[0]], ()):
+            hit |= (d >= np.datetime64(start, "D")) & ((d < np.datetime64(end, "D")) if end else True)
+        out[rows] = hit
+    return out
+
+
+def pool_returns(panel: "pd.DataFrame", start: str, member: str | None = None) -> "pd.DataFrame":
+    """每个月：全体股票（或当时的成分股）等权的下月收益，和有几只。"""
+    import pandas as pd
+    p = panel[(panel["date"] >= pd.Timestamp(start)) & panel["fwd"].notna()]
+    if member:
+        p = p[p[member]]
+    return p.groupby("date").agg(ret=("fwd", "mean"), n=("fwd", "size"), next=("next", "first")).reset_index()
+
+
+def return_gap(a: "pd.DataFrame", b: "pd.DataFrame") -> dict:
+    """甲、乙两种口径的等权月收益：各自的均值、乙 − 甲、折成一年多少。训练期、留出期分开。"""
+    import pandas as pd
+    m = a.merge(b, on="date", suffixes=("_a", "_b"))
+    split = pd.Timestamp(SPLIT)
+    out = {}
+    for name, part in (("训练期", m[m["next_a"] <= split]), ("留出期", m[m["date"] > split])):
+        gap = (part["ret_b"] - part["ret_a"]).to_numpy()
+        out[name] = {"月数": int(len(part)), "甲月均收益_pct": float(part["ret_a"].mean() * 100),
+                     "乙月均收益_pct": float(part["ret_b"].mean() * 100), "乙减甲_月_pct": float(gap.mean() * 100),
+                     "乙减甲_年_pct": float(gap.mean() * 12 * 100), "差的t": _t(gap),
+                     "甲平均只数": float(part["n_a"].mean()), "乙平均只数": float(part["n_b"].mean())}
+    return out
+
+
+def member_coverage(prices: dict, panel: "pd.DataFrame", histories: dict) -> dict:
+    """历史上进过名单的股票，行情取到了多少；逐年：6 月底名单里的股票，那个月在面板里有一行的占多少。"""
+    import pandas as pd
+    ever, odd = ever_members(histories)
+    ok = [c for c in ever if prices.get(c, {}).get("quality") == "total_return"]
+    missing = {c: (prices.get(c, {}).get("error") or prices.get(c, {}).get("quality") or "没取") for c in ever if c not in ok}
+    years = {}
+    have = panel.groupby("date")["sym"].agg(set)
+    for year in range(2007, int(END[:4]) + 1):
+        day = pd.Timestamp(f"{year}-06-30")
+        listed = set()
+        for h in histories.values():
+            listed |= {plain(c) for c in (h.members_on(day.date()) or []) if plain(c)}
+        if listed and day in have.index:
+            years[str(year)] = {"名单里": len(listed), "当月有行情": len(listed & have[day]),
+                                "比例": round(len(listed & have[day]) / len(listed), 4)}
+    return {"进过名单的": len(ever) + len(odd), "不是沪深两市没算的": odd, "行情完整": len(ok),
+            "没取到行情": len(missing), "没取到的": missing, "逐年（6 月底）": years,
+            "名单": {i: h.counts() for i, h in histories.items()}}
+
+
+def bias(prices_path: str, fund_path: str, members_dir: str, log=print) -> dict:
+    """同一套检验在两种口径下各算一遍（只有 A 股）：甲 = 今天的成分股，乙 = 当时的成分股。"""
+    prices = pickle.loads(Path(prices_path).read_bytes())
+    fund = json.loads(Path(fund_path).read_text(encoding="utf-8"))
+    histories = load_histories(members_dir)
+    today = symbols()["CN"]
+    ever, _ = ever_members(histories)
+    t0 = time.time()
+    panel = build_panel(prices, fund, sorted(set(today) | set(ever)))
+    panel["member"] = member_flags(panel, histories)
+    panel_a = panel[panel["sym"].isin(set(today))]
+    log(f"月度面板：{len(panel)} 行（今天的成分股 {len(panel_a)} 行），{time.time() - t0:.0f} 秒")
+    full = evaluate(panel_a, "CN")
+    a, b = evaluate(panel_a, "CN", start=BIAS_FROM), evaluate(panel, "CN", start=BIAS_FROM, member="member")
+    key = lambda r: (r["feature"], r["view"])  # noqa: E731
+    by_b = {key(r): r for r in b}
+    diff = []
+    for r in a:
+        o = by_b.get(key(r))
+        if o is None:
+            continue
+        diff.append({"feature": r["feature"], "name": r["name"], "view": r["view"],
+                     **{f"甲_{k}": r.get(k) for k in ("stat", "t", "half1", "half2", "hold_stat", "hold_t", "spread_pct", "pass")},
+                     **{f"乙_{k}": o.get(k) for k in ("stat", "t", "half1", "half2", "hold_stat", "hold_t", "spread_pct", "pass")},
+                     "t差": o["t"] - r["t"], "留出期t差": o["hold_t"] - r["hold_t"],
+                     "训练期方向变了": bool(np.sign(o["t"]) != np.sign(r["t"]))})
+    out = {"规则": {"出处": "docs/qpan-plan.md 6.3（2026-12-26 事先写下）", "用途": "只估计幸存者偏差，不是重新检验，不产生新的过关",
+                   "偏差从哪个月底起比": BIAS_FROM, "分界": SPLIT, "数据截至": END},
+           "覆盖": member_coverage(prices, panel, histories),
+           "甲全段（和 12-01 的表对照用）": full, "甲′（今天的成分股）": a, "乙′（当时的成分股）": b, "对比": diff,
+           "等权收益": return_gap(pool_returns(panel_a, BIAS_FROM), pool_returns(panel, BIAS_FROM, "member")),
+           "乙′下三条都满足的（不算找到规律）": [f"{r['name']}（{r['view']}）" for r in b if r["pass"]]}
+    return _clean(out)
+
+
+def bias_table(rows: list[dict]) -> str:
+    def num(x, fmt):
+        return format(x, fmt) if x is not None and np.isfinite(x) else "—"
+    lines = [f"{'特征':26s} {'看法':4s} {'甲 t':>6s} {'乙 t':>6s} {'差':>6s} {'甲留出 t':>8s} {'乙留出 t':>8s} {'差':>6s}"]
+    for r in rows:
+        lines.append(f"{r['name']:26s} {r['view']:4s} {num(r['甲_t'], '+6.1f')} {num(r['乙_t'], '+6.1f')} {num(r['t差'], '+6.1f')} "
+                     f"{num(r['甲_hold_t'], '+8.1f')} {num(r['乙_hold_t'], '+8.1f')} {num(r['留出期t差'], '+6.1f')}")
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- 命令行 ----
 
 def main(argv=None) -> None:
@@ -629,9 +811,18 @@ def main(argv=None) -> None:
     for name, text in (("prices", "取约 1300 只股票 2005 年以来的日线"), ("fund", "取它们的财报")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--out", required=True)
+        p.add_argument("--cn-only", action="store_true", help="只取 A 股（估计幸存者偏差用不到美股）")
+        p.add_argument("--members", help="members 命令存名单的目录：把历史上进过沪深300、中证500 的股票也取上")
         if name == "prices":
             p.add_argument("--cn-factor", choices=("tencent", "sina"), default="tencent",
                            help="A 股复权因子的来源（腾讯复权接口限流时用 sina）")
+    p = sub.add_parser("members", help="用 Baostock 取沪深300、中证500 的历史成分股（要先装 baostock）")
+    p.add_argument("--dir", required=True)
+    p = sub.add_parser("bias", help="估计幸存者偏差：今天的成分股 / 当时的成分股两种口径各算一遍（规则见 docs/qpan-plan.md 6.3）")
+    p.add_argument("--prices", required=True)
+    p.add_argument("--fund", required=True)
+    p.add_argument("--members", required=True)
+    p.add_argument("--out", required=True)
     p = sub.add_parser("report", help="数据覆盖 + 全部检验（判定办法见本文件开头）")
     p.add_argument("--prices", required=True)
     p.add_argument("--fund", required=True)
@@ -640,13 +831,35 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     say = lambda s: print(s, flush=True)  # noqa: E731
     syms = symbols()
+    if a.cmd in ("prices", "fund"):
+        if a.members:
+            ever, odd = ever_members(load_histories(a.members))
+            say(f"历史上进过名单的 {len(ever)} 只" + (f"（另有 {len(odd)} 只不是沪深两市的没算）" if odd else "") +
+                f"，其中 {len(set(ever) - set(syms['CN']))} 只不在今天的名单里")
+            syms["CN"] = sorted(set(syms["CN"]) | set(ever))
+        if a.cn_only:
+            syms["US"] = []
     if a.cmd == "prices":
         data = fetch_prices(syms["CN"] + syms["US"], a.out, say, cn_factor=a.cn_factor)
-        ok = [c for c, v in data.items() if v.get("quality") == "total_return"]
-        say(f"完成：{len(ok)} / {len(syms['CN']) + len(syms['US'])} 只复权完整")
+        want = set(syms["CN"] + syms["US"])
+        ok = [c for c, v in data.items() if c in want and v.get("quality") == "total_return"]
+        say(f"完成：{len(ok)} / {len(want)} 只复权完整")
     elif a.cmd == "fund":
         data = fetch_fund(syms, a.out, say)
-        say(f"完成：{sum(1 for v in data.values() if v)} / {len(data)} 只有财报")
+        want = set(syms["CN"] + syms["US"])
+        say(f"完成：{sum(1 for c, v in data.items() if c in want and v)} / {len(want)} 只有财报")
+    elif a.cmd == "members":
+        fetch_members(a.dir, say)
+    elif a.cmd == "bias":
+        res = bias(a.prices, a.fund, a.members, say)
+        Path(a.out).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        cov = dict(res["覆盖"], 没取到的=f"{len(res['覆盖']['没取到的'])} 只（明细在文件里）")
+        say(json.dumps({"覆盖": cov, "等权收益": res["等权收益"]}, ensure_ascii=False, indent=1))
+        say("甲全段（和 12-01 的表对照）：")
+        say(table(res["甲全段（和 12-01 的表对照用）"]))
+        say("甲′ / 乙′：")
+        say(bias_table(res["对比"]))
+        say("乙′下三条都满足的（不算找到规律）：" + ("、".join(res["乙′下三条都满足的（不算找到规律）"]) or "没有"))
     elif a.cmd == "report":
         res = report(a.prices, a.fund, a.val, say)
         Path(a.out).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
