@@ -469,8 +469,9 @@ def history_member(hist, dates: np.ndarray, symbols: list[str]) -> tuple[np.ndar
             text += (f"没有存下日线的 {len(absent)} 只（代码后来换了的公司、数据源没有的，或者这次没取到）在名单里的那些日子缺着："
                      f"按天算，名单里的股票平均有 {share.mean():.1%} 在面板里，最少的一天 {share.min():.1%}（{day_str(dates[worst])}）。")
         notes.append(text)
-    notes.append("幸存者偏差比用今天的名单小，但没有消掉：缺着的那几只多半正是后来出了事的；"
-                 "退市、换了代码的持仓在回测里按最后一个收盘价了结，实际可能拿不到这个价。")
+    notes.append(("幸存者偏差比用今天的名单小，但没有消掉：缺着的那几只多半正是后来出了事的；" if absent else
+                  "进过名单的股票都有日线，但幸存者偏差不能说完全没有：")
+                 + "退市、换了代码的持仓在回测里按最后一个收盘价了结，实际可能拿不到这个价，退市以后的损失没算。")
     first = np.datetime64(hist.first, "D")
     if len(dates) and dates[0] < first:
         notes.append(f"{hist.first} 以前没有名单，那段日子不参加计算（行情仍然用来给指标预热）。")

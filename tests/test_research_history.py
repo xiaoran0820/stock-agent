@@ -124,7 +124,11 @@ def test_panel_knows_who_was_listed_each_day(tmp_path):
     text = "".join(panel.notes)
     assert "替身名单" in text and "第一份是 2006-01-02" in text and "查到 2020-12-28" in text and "2 次调整" in text
     assert "进过名单的 54 只里，面板里有 53 只" in text and "没有存下日线的 1 只" in text and "约 50 只" in text
-    assert "按最后一个收盘价了结" in text and "今天的成分股：" not in text
+    assert "按最后一个收盘价了结" in text and "缺着的那几只" in text and "今天的成分股：" not in text
+    whole, _ = wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols + ["600002.SH"])
+    assert whole.shape[1] == 54
+    full_notes = "".join(wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols + ["600002.SH"])[1])
+    assert "进过名单的股票都有日线" in full_notes and "缺着的那几只" not in full_notes and "没有存下日线" not in full_notes
     assert "只查到" not in text                              # 名单是新的：没有"过期"那一句
     cut = panel.until("2019-06-28")                          # 切片、只读视图都带着名单
     assert cut.member.shape == cut.close.shape and (cut.member == panel.member[:len(cut.dates)]).all()
