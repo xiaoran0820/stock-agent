@@ -7,7 +7,7 @@ import { qa } from "./api.js";
 import { Charts, corrTable, lineChart } from "./charts.js";
 import { attachRunning, compact, dateInput, errorView, field, fx, lastRun, metrics, noPools, notes, numInput, panel, pct, readNum, recall,
   remember, ret, selectInput, spct, table, TaskBox } from "./common.js";
-import { dataLine, holdoutLine } from "./results.js";
+import { countText, dataLine, holdoutLine } from "./results.js";
 
 const SHRINKS = [["ledoit_wolf", "Ledoit–Wolf 收缩"], ["none", "不收缩（样本协方差）"]];
 
@@ -167,14 +167,14 @@ export class AllocPart {
     swap(this.resultSlot, view.el);
     const ms = r.methods || [];
     const best = ms.slice().sort((a, b) => (b.summary.sharpe || -9) - (a.summary.sharpe || -9))[0];
-    this.ctx.setStatus(`${ms.length} 种办法 · ${(r.settings || {}).assets} 只${best ? ` · 夏普最高的是${best.name}（${fx(best.summary.sharpe, 2)}）` : ""}`);
+    this.ctx.setStatus(`${ms.length} 种办法 · ${countText(r.settings)}${best ? ` · 夏普最高的是${best.name}（${fx(best.summary.sharpe, 2)}）` : ""}`);
     this.ctx.changed();
   }
 
   context() {
     if (!this.result) return { label: "研究 · 资产配置", text: "研究 · 资产配置：还没有结果" };
     const r = this.result;
-    const text = `研究 · 资产配置（${(r.data || {}).pool}，${(r.settings || {}).assets} 只）：` + (r.methods || []).map((m) =>
+    const text = `研究 · 资产配置（${(r.data || {}).pool}，${countText(r.settings)}）：` + (r.methods || []).map((m) =>
       `${m.name} 年化 ${fx((m.summary.annual_return || 0) * 100, 1)}%、波动 ${fx((m.summary.annual_vol || 0) * 100, 1)}%、夏普 ${fx(m.summary.sharpe, 2)}、最大回撤 ${fx((m.summary.max_drawdown || 0) * 100, 1)}%`).join("；") +
       "。历史上按规则算的，没算成本，不是推荐。";
     return { label: "研究 · 资产配置", text: text.slice(0, 600) };
@@ -192,7 +192,7 @@ export function allocResult(ctx, r) {
   const ms = r.methods || [];
   const head = panel("资产配置", { aside: dataLine(r, ctx) },
     h("div", { class: "q-pad" },
-      h("p", { class: "q-setting-line" }, `${st.assets} 只 · 回看 ${st.lookback} 天 · 每 ${st.rebalance} 天调整 · 单只上限 ${pct(st.max_weight, 0)} · γ = ${st.risk_aversion} · ${st.shrink === "none" ? "不收缩" : "Ledoit–Wolf 收缩"}`),
+      h("p", { class: "q-setting-line" }, `${countText(st)} · 回看 ${st.lookback} 天 · 每 ${st.rebalance} 天调整 · 单只上限 ${pct(st.max_weight, 0)} · γ = ${st.risk_aversion} · ${st.shrink === "none" ? "不收缩" : "Ledoit–Wolf 收缩"}`),
       holdoutLine(r.holdout)),
     table([
       { label: "办法", get: (m) => m.name, title: "", cls: "text" },

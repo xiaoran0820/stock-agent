@@ -11,7 +11,7 @@ import { exportCard } from "./colabui.js";
 import { attachRunning, compact, dateInput, errorView, field, fx, int, kv, lastRun, metrics, money, noPools, notes, numInput,
   openInNotebook, panel, pct, readNum, recall, remember, ret, rowsOf, saveToLibrary, selectInput, spct, table, TaskBox } from "./common.js";
 import { EXECUTIONS, formatParams, ModelEditor, SignalEditor } from "./forms.js";
-import { dataLine, holdoutLine, KIND_NAMES, lookaheadBox, saveCsv } from "./results.js";
+import { countText, dataLine, holdoutLine, KIND_NAMES, lookaheadBox, saveCsv } from "./results.js";
 
 const SOURCES = [["factor", "因子"], ["model", "模型"]];
 const BLOCKED = { limit_up: "涨停买不进", limit_down: "跌停卖不出", suspended: "停牌", unaffordable: "钱不够买一手" };
@@ -593,7 +593,7 @@ export function backtestReport(ctx, r, { runId = null, actions = true } = {}) {
   // 11 设置
   add("设置", panel("设置", { aside: "这次回测用的全部设置；同样的设置、同样的数据算出来一样" },
     kv([
-      ["股票池", `${(ctx.stored().find((p) => p.id === st.pool) || {}).name || st.pool || ""}（${st.symbols ?? "—"} 只）`],
+      ["股票池", `${(ctx.stored().find((p) => p.id === st.pool) || {}).name || st.pool || ""}（${countText(st) || "— 只"}）`],
       ["打分", sig.text],
       ["参数", Object.keys(sig.params || {}).length ? formatParams(sig.params) : null],
       ["持有只数", direct ? "（代码给目标仓位，不用）" : st.hold],

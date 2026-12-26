@@ -10,14 +10,22 @@ import { EXECUTION_NAMES } from "./forms.js";
 
 export const KIND_NAMES = { factor: "因子", model: "模型", strategy: "策略", result: "结果" };
 
+/** 几只。「按当时的成分股」的池给两个数：面板里是进过名单的全部股票，每天参加计算的只有当天名单里的（后端的 settings.listed）。 */
+export function countText(settings, data = null) {
+  const s = settings || {};
+  const d = data || {};
+  const n = isNum(s.symbols) ? s.symbols : isNum(s.assets) ? s.assets : (isNum(d.symbols) ? d.symbols : null);
+  if (n === null) return "";
+  return isNum(s.listed) ? `进过名单的 ${n} 只，每天名单里约 ${s.listed} 只` : `${n} 只`;
+}
+
 /** 结果顶上的一行：哪个池、哪段、几只、几天。 */
 export function dataLine(result, ctx = null) {
   const d = result.data || {};
   const pool = ctx ? (ctx.stored().find((p) => p.id === d.pool) || {}).name : null;
   const s = result.settings || {};
   return [pool || d.pool, s.start && s.end ? `${s.start} ~ ${s.end}` : (d.first && d.last ? `${d.first} ~ ${d.last}` : ""),
-    isNum(s.symbols) ? `${s.symbols} 只` : isNum(s.assets) ? `${s.assets} 只` : (isNum(d.symbols) ? `${d.symbols} 只` : ""),
-    d.digest ? `数据指纹 ${d.digest.slice(0, 8)}` : ""].filter(Boolean).join(" · ");
+    countText(s, d), d.digest ? `数据指纹 ${d.digest.slice(0, 8)}` : ""].filter(Boolean).join(" · ");
 }
 
 /** 留出期的状态（结果旁边）：设了的话说清这里只用到它以前、这个池看过几次。 */
