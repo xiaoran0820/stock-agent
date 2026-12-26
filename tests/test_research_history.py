@@ -489,6 +489,10 @@ def test_allocation_leaves_out_whoever_is_not_listed_that_day():
     held = {row["symbol"] for row in out["latest"]["rows"]}
     last = {s for s, m in zip(panel.symbols, panel.member[-1]) if m}
     assert held == last and len(held) == 10                           # 最后一天不在名单里的两只不分钱
+    assert out["settings"]["assets"] == 12 and out["settings"]["listed"] == 10
+    assert "进过名单的 12 只（每次调整只分给当天名单里的，约 10 只）" in out["notes"][0]
+    plain = allocation.simulate(dataclasses.replace(panel, member=None), spec)
+    assert "listed" not in plain["settings"] and "，12 只，回看" in plain["notes"][0]
     assert allocation.pick(panel, None) == list(range(12))
     allocation_cap = allocation.MAX_ASSETS
     try:

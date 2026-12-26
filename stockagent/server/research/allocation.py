@@ -264,7 +264,12 @@ def simulate(panel, spec: dict, job=None) -> dict:
         out_methods.append({"id": m, "name": METHODS[m]["name"], "explain": METHODS[m]["explain"], "summary": st,
                             "equity": nums(eq), "drawdown": nums(eq / peak - 1)})
     latest = _latest(panel, ret, cols, spec, methods, mem)
-    notes = [f"区间 {day_str(dates[0])} ~ {day_str(dates[-1])}，{n} 只，回看 {lb} 天，每 {every} 个交易日调整一次，"
+    listed = None                                  # 有名单的池：每次调整只分给当天名单里的，说只数时两个数都给
+    if mem is not None:
+        per_day = mem[first:].sum(axis=1)
+        listed = int(np.median(per_day[per_day > 0])) if (per_day > 0).any() else 0
+    size = f"{n} 只" if listed is None else f"进过名单的 {n} 只（每次调整只分给当天名单里的，约 {listed} 只）"
+    notes = [f"区间 {day_str(dates[0])} ~ {day_str(dates[-1])}，{size}，回看 {lb} 天，每 {every} 个交易日调整一次，"
              f"共 {len(schedule)} 次。按当天收盘价调整，不算成本，也没按 A 股涨跌停、整手的规矩（组合回测里算）。"]
     if spec["shrink"] == "ledoit_wolf" and rhos:
         notes.append(f"协方差按 Ledoit–Wolf 收缩，收缩比例平均 {np.mean(rhos):.2f}（0 是不收缩，1 是只看平均方差）。")
@@ -276,7 +281,8 @@ def simulate(panel, spec: dict, job=None) -> dict:
     return {"symbols": names, "names": [panel.names[j] for j in cols], "dates": [day_str(d) for d in dates],
             "methods": out_methods, "latest": latest,
             "settings": dict({k: spec[k] for k in ("lookback", "rebalance", "max_weight", "risk_aversion", "shrink")},
-                             start=day_str(dates[0]), end=day_str(dates[-1]), assets=n),
+                             start=day_str(dates[0]), end=day_str(dates[-1]), assets=n,
+                             **({} if listed is None else {"listed": listed})),
             "notes": notes}
 
 
