@@ -791,7 +791,8 @@ details[open]::details-content { block-size: auto; }
 /* ---------------------------------------------------------- 通用组件 ---- */
 /* 脚注（ui.js 的 footnotes）：区块末尾一条细线，下面是编号的说明；正文里的 [1] 是等宽小字，点了滚过去 */
 .footnotes { display: grid; gap: var(--sp-1h); margin-top: var(--sp-6); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
-.footnotes li { display: grid; grid-template-columns: 28px minmax(0, 1fr); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
+/* 编号那一栏要放得下两位数的 [10]（回测结果带上实验记录以后常有十几条）：等宽小字 4 个字符约 28px，再留一点空 */
+.footnotes li { display: grid; grid-template-columns: 34px minmax(0, 1fr); font-size: var(--fs-sm); line-height: var(--lead-note); color: var(--text-2); }
 .fn-no { justify-self: start; align-self: start; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-3); }
 button.fn-no { padding: 0; border: 0; background: none; line-height: inherit; color: var(--text-2); text-decoration: underline; text-decoration-color: var(--line-3); text-underline-offset: 3px; }
 @media (hover: hover) { button.fn-no:hover { color: var(--text); } }
