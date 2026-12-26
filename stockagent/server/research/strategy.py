@@ -124,9 +124,16 @@ def run(panel, score: np.ndarray, first: int, spec: dict, fit: dict | None = Non
                      f"停牌 {blocked['suspended']} 次、钱不够一手 {blocked['unaffordable']} 次；涨跌停、停牌的之后每天再试。")
     if res.settled:
         names = "、".join(f"{x['symbol']}（最后一根 {x['last_bar']}）" for x in res.settled[:5])
-        notes.append(f"有 {len(res.settled)} 只持仓连着 {portfolio.GONE_AFTER} 个交易日没有行情（多半是退市，或者换了代码），"
-                     f"按最后一个收盘价了结、没算费用：{names}{'…' if len(res.settled) > 5 else ''}。"
-                     "真退市的实际拿到的可能不是这个价；了结以前那一年里每天补单都记了一次「停牌」。")
+        notes.append(f"有 {len(res.settled)} 只持仓已经不在当天的名单里、又连着 {portfolio.GONE_AFTER} 个交易日没有行情"
+                     f"（多半是退市、被合并，或者换了代码），按最后一个收盘价了结、没算费用：{names}{'…' if len(res.settled) > 5 else ''}。"
+                     "真退市的实际拿到的可能不是这个价；也可能是暂停上市几年以后又恢复的，那以后的涨跌没算。"
+                     "了结以前那段时间里每天补单都记了一次「停牌」。")
+    if res.idle_end:
+        names = "、".join(f"{x['symbol']}（最后一根 {x['last_bar']}）" for x in res.idle_end[:5])
+        share = sum(x["amount"] for x in res.idle_end) / res.equity[-1] if res.equity[-1] > 0 else 0.0
+        notes.append(f"到回测结束，有 {len(res.idle_end)} 只持仓已经连着 {portfolio.GONE_AFTER} 个交易日以上没有行情"
+                     f"（长期停牌，也可能是退市、换了代码）：没有了结，一直按最后一个收盘价算在净值里，"
+                     f"合计占期末资金的 {share:.1%}：{names}{'…' if len(res.idle_end) > 5 else ''}。")
     notes += sim["notes"] + list(panel.notes) + [
         "两个基准都不算成本；策略算了佣金、印花税、规费和滑点。", DISCLAIMER, CONCLUSION]
     out["notes"] = notes

@@ -15,7 +15,7 @@ from stockagent.data import bs_client, index_history as ih
 from stockagent.data.http import DataError
 from stockagent.markets import CN_TZ
 from stockagent.server.pa import pool as pa_pool
-from stockagent.server.research import allocation, colab_entry, formula, library, model, pycode, qapi
+from stockagent.server.research import allocation, colab_entry, formula, library, model, pycode, qapi, report, service, specs
 from stockagent.server.research import portfolio as pf
 from stockagent.server.research import warehouse as wh
 from stockagent.server.research.common import ResearchError, digest, only_members
@@ -128,7 +128,8 @@ def test_panel_knows_who_was_listed_each_day(tmp_path):
     assert "替身名单" in text and "第一份是 2006-01-02" in text and "查到 2020-12-28" in text and "2 次调整" in text
     assert "进过名单的 54 只里，面板里有 53 只" in text and "没有存下日线的 1 只" in text and "约 50 只" in text
     assert "按最后一个收盘价了结" in text and "缺着的那几只" in text and "今天的成分股：" not in text
-    whole, _ = wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols + ["600002.SH"])
+    whole, _, usable = wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols + ["600002.SH"])
+    assert usable == len(panel.dates)                         # 名单查到 2020-12-28，日线到 12-31：没有过期的日子
     assert whole.shape[1] == 54
     full_notes = "".join(wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols + ["600002.SH"])[1])
     assert "进过名单的股票都有日线" in full_notes and "缺着的那几只" not in full_notes and "没有存下日线" not in full_notes
@@ -147,11 +148,127 @@ def test_a_list_that_is_out_of_date_is_not_stretched(tmp_path):
     assert download(r, "sz50_hist").state == "done"
     panel = r.warehouse.panel("sz50_hist")
     last_ok = np.datetime64("2019-06-03") + np.timedelta64(wh.STALE_DAYS, "D")
-    late = panel.dates > last_ok
-    assert late.any() and not panel.member[late].any() and panel.member[~late].any(axis=1).all()
-    assert any("名单只查到 2019-06-03" in n and "再点一次下载" in n for n in panel.notes)
-    score = formula.evaluate(panel, "-pct_change(close, 20)")
-    assert not np.isfinite(score[late]).any() and np.isfinite(score[~late]).any()
+    stored = r.warehouse.load_bars("600010.SH")[1]["dates"]
+    assert stored[-1] > last_ok                                               # 日线存到了 2020 年底
+    # 面板只到名单还管用的最后一天：过期的日子不在里面，谁也算不到那里去
+    assert panel.dates[-1] <= last_ok < panel.dates[-1] + np.timedelta64(5, "D")
+    assert panel.member.any(axis=1).all() and panel.close.shape[0] == panel.member.shape[0] == len(panel.dates)
+    assert panel.up_open.shape[0] == len(panel.dates)
+    assert any("名单只查到 2019-06-03" in n and "没放进面板" in n and "再点一次下载" in n for n in panel.notes)
+    # 以前（2026-12-26 复查时发现）回测、两个基准、资产配置会拿着最后一次调仓的持仓一直算到 2020 年底
+    spec = specs.backtest_spec({"pool": "sz50_hist", "hold": 5, "rebalance": 20,
+                                "signal": {"kind": "factor", "formula": "-pct_change(close, 20)"}})
+    out = r.run_backtest(None, spec)
+    assert out["equity"]["dates"][-1] == str(panel.dates[-1]) and out["settings"]["last_decision"] > "2019-06-03"
+    days = np.asarray(stored).astype("datetime64[D]")
+    _, notes, usable = wh.history_member(r.warehouse.history_of("sz50_hist"), days, ["600010.SH"])
+    assert usable == int((days <= last_ok).sum()) and any(f"{len(days) - usable} 个交易日没有名单" in n for n in notes)
+    # 日线都在名单过期以后：没有一天能算
+    late_only = history_from(until=date(2017, 6, 7))
+    other = make(tmp_path / "late", history=late_only)
+    assert download(other, "sz50_hist").state == "done"
+    with pytest.raises(ResearchError, match="存下的日线都在那以后"):
+        other.warehouse.panel("sz50_hist")
+
+
+def test_a_second_look_after_the_list_changed_is_a_new_look(tmp_path):
+    """留出期的登记认名单：名单续上以后结果会变，不能当成"同样的数据、结果一样，不另记"。"""
+    until = {"day": date(2020, 6, 3)}
+
+    def history(index, old, root, job):
+        return ih.build(fetcher(TIMELINE), index, old=old, until=until["day"], source="替身名单",
+                        checkpoint=lambda h: ih.save(root / "members", h))
+    r = make(tmp_path, history=history)
+    assert download(r, "sz50_hist").state == "done"                            # 名单只查到 2020-06-01
+    r.set_holdout("sz50_hist", "2020-03-02", "留着")
+    body = {"kind": "backtest", "purpose": "看一眼", "spec": {"pool": "sz50_hist", "hold": 5, "rebalance": 20,
+                                                          "signal": {"kind": "factor", "formula": "-pct_change(close, 20)"}}}
+    first = r.run_validate(None, r.validate_spec(body))
+    again = r.run_validate(None, r.validate_spec(body))
+    assert first["look"]["recorded"] and not again["look"]["recorded"]          # 同样的数据、同样的名单：不另记
+    assert first["look"]["summary"]["listing"] == again["look"]["summary"]["listing"]
+    until["day"] = date(2020, 12, 30)
+    assert download(r, "sz50_hist").state == "done"                            # 名单续上了；日线当天取过，没有重取
+    third = r.run_validate(None, r.validate_spec(body))
+    assert third["look"]["recorded"] and third["look"]["number"] == 2 and len(r.holdouts.looks("sz50_hist")) == 2
+    assert third["equity"]["dates"][-1] > first["equity"]["dates"][-1]
+    assert third["look"]["summary"]["listing"] != first["look"]["summary"]["listing"]
+    # 数据的最后一天一样、只有名单不一样，也认得出来；没有名单的池不带这一项
+    panel = r.warehouse.panel("sz50_hist")
+    moved = panel.member.copy()
+    moved[-1, 0] = not moved[-1, 0]
+    assert service._listing_mark(panel) != service._listing_mark(dataclasses.replace(panel, member=moved))
+    assert service._listing_mark(dataclasses.replace(panel, member=None)) is None
+
+
+def test_a_later_start_from_another_pool_does_not_shorten_the_stored_bars(tmp_path):
+    """同一只股票的日线几个池共用一个文件。今天名单的池起点晚、后更新，不能把文件改短：
+    不然「按当时的成分股」的池早年只剩后来被调出的那些有行情（幸存者偏差反过来）。"""
+    asked: list[tuple[str, str]] = []
+    r = make(tmp_path)
+    r.warehouse.fetch = lambda symbol, start: asked.append((symbol, start.isoformat())) or bars_source(symbol, start)
+    assert download(r, "sz50_hist", start="2018-01-01").state == "done"
+    r.db.execute("UPDATE symbols SET fetched_at = fetched_at - 60 * 86400")     # 过了两个月
+    asked.clear()
+    assert download(r, "sz50", start="2019-06-03").state == "done"             # 今天的名单，起点晚一年半
+    assert len(asked) == 50 and {start for _, start in asked} == {"2018-01-01"}
+    rows = r.warehouse.symbol_rows(["600010.SH", "600103.SH"])
+    assert rows["600010.SH"]["first"] < "2018-01-10" and rows["600010.SH"]["start"] == "2018-01-01"
+    panel = r.warehouse.panel("sz50_hist")
+    i = panel.index_of("2018-06-01")
+    assert np.isfinite(panel.close[i][panel.member[i]]).all()                  # 那天名单里的都还有行情
+    assert not any("开头那段日子缺着" in n for n in panel.notes)
+    # 真被取短了的（以前的版本留下的文件）：说明里要说出来，覆盖只数照实数
+    has = np.isfinite(panel.close)
+    j = panel.symbols.index("600010.SH")
+    has[:100, j] = False
+    _, notes, _ = wh.history_member(r.warehouse.history_of("sz50_hist"), panel.dates, panel.symbols, has)
+    text = "".join(notes)
+    assert "有 1 只存下的日线开始得比它进名单晚" in text and "开头那段日子缺着" in text
+    assert "没有存下日线的 1 只" in text and "最少的一天 96.0%" in text      # 50 只里缺 600002 和它：48 / 50
+
+
+def test_moving_the_start_earlier_asks_again_for_stocks_the_source_did_not_have(tmp_path):
+    asked: list[str] = []
+
+    def source(symbol, start):
+        asked.append(symbol)
+        if symbol == "600001.SH" and start > date(2019, 3, 29):
+            raise DataError("没有取到 600001.SH 的日线")             # 起始日以后一根都没有：数据源说的也是这句话
+        return bars_source(symbol, start)
+    r = make(tmp_path)
+    r.warehouse.fetch = source
+    first = download(r, "sz50_hist", start="2019-06-03")
+    assert first.state == "done" and set(first.result["failed"]) == {"600001.SH", "600002.SH"}
+    row = r.warehouse.symbol_rows(["600001.SH"])["600001.SH"]
+    assert row["start"] == "2019-06-03" and r.warehouse.known_absent(row, "history", start=date(2019, 6, 3))
+    assert r.warehouse.known_absent(row, "history", start=date(2019, 9, 2))      # 起点往后挪：还是没有，不用问
+    assert not r.warehouse.known_absent(row, "history", start=date(2018, 1, 1))  # 起点改早：早年也许有，再问一次
+    assert not r.warehouse.known_absent(dict(row, start=None), "history", start=date(2019, 6, 3))   # 没记从哪天问的
+    asked.clear()
+    again = download(r, "sz50_hist", start="2018-01-01")
+    assert again.state == "done" and "600001.SH" in asked and set(again.result["failed"]) == {"600002.SH"}
+    panel = r.warehouse.panel("sz50_hist")
+    j = panel.symbols.index("600001.SH")
+    assert panel.member[panel.index_of("2018-06-01"), j] and np.isfinite(panel.close[panel.index_of("2018-06-01"), j])
+    kept = r.warehouse.symbol_rows(["600010.SH"])["600010.SH"]                   # 存着日线的：出一次错不改它的起点
+    r.warehouse.note_error("600010.SH", "CN", "超时", date(2020, 1, 1))
+    assert r.warehouse.symbol_rows(["600010.SH"])["600010.SH"]["start"] == kept["start"] == "2018-01-01"
+
+
+def test_a_list_file_that_cannot_be_read_is_set_aside_and_fetched_again(tmp_path):
+    calls: list[str] = []
+    r = make(tmp_path, history=history_from(calls=calls))
+    assert download(r, "sz50_hist").state == "done"
+    path = r.warehouse.members_dir / "sz50.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"format": 1', '"format": 99'), encoding="utf-8")
+    with pytest.raises(ResearchError, match="再点一次下载会把名单从头取一遍"):
+        r.warehouse.history_of("sz50_hist")
+    job = download(r, "sz50_hist")
+    assert job.state == "done", job.error
+    assert any("读不了" in n and "sz50.json.bad" in n and "从头取了一遍" in n for n in job.result["notes"])
+    assert (r.warehouse.members_dir / "sz50.json.bad").exists() and len(calls) == 2
+    assert r.warehouse.history_of("sz50_hist").checked_to == "2020-12-28" and r.warehouse.panel("sz50_hist").member is not None
 
 
 def test_a_refresh_that_fails_keeps_the_stored_list_and_says_so(tmp_path):
@@ -456,34 +573,90 @@ def test_benchmarks_only_buy_what_was_listed_when_decided():
     np.testing.assert_allclose(same_day, [1, 1, 1.1, 1.1])
 
 
-def test_a_holding_with_no_bars_for_a_year_is_settled_at_its_last_close(monkeypatch):
+def test_the_equal_weight_benchmark_sells_a_dropped_stock_at_the_price_it_trades_at():
+    closes = [[10, 10], [10, 10], [10, 10], [20, 10], [20, 10]]
+    opens = [[10, 10], [10, 10], [10, 10], [10, 10], [20, 10]]
+    listed = [[1, 1], [1, 1], [0, 1], [0, 1], [0, 1]]                 # A 第 2 天收盘后已经不在名单里；第 3 天开盘 10、收盘 20
+    p = with_member(make_panel(closes, opens=opens, symbols=("A.US", "B.US"), market="US"), listed)
+    eq = pf.frictionless(p, [1, 3], 0, 4, "next_open", rebalance=True)
+    np.testing.assert_allclose(eq, [1, 1, 1, 1, 1])                   # 第 3 天按开盘价 10 卖掉 A：它当天涨到 20 和这条线无关
+    free = pf.frictionless(dataclasses.replace(p, member=None), [1, 3], 0, 4, "next_open", rebalance=True)
+    np.testing.assert_allclose(free, [1, 1, 1, 1.5, 1.5])             # 没有名单：A、B 一直各一半，和以前一样
+
+
+def test_a_holding_dropped_from_the_list_with_no_bars_for_a_year_is_settled_at_its_last_close(monkeypatch):
     monkeypatch.setattr(pf, "GONE_AFTER", 5)
     nan = np.nan
     closes = [[10, 50], [10, 50], [12, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 55], [nan, 55]]
-    p = make_panel(closes, symbols=("A.US", "B.US"), market="US")
-    res = run(p, {0: [0.5, 0.5], 8: [0.0, 1.0]}, capital=1000, multiple=0)
+    gone = [[1, 1]] * 3 + [[0, 1]] * 7                               # A 没行情的那天起就不在名单里了（退市的当即调出）
+    panel = lambda rows, listed: with_member(make_panel(rows, symbols=("A.US", "B.US"), market="US"), listed)  # noqa: E731
+    plan = {0: [0.5, 0.5], 8: [0.0, 1.0]}
+    res = run(panel(closes, gone), plan, capital=1000, multiple=0)
     assert [(o["date"], o["symbol"], o["side"], o["shares"], o["reason"]) for o in res.orders[:3]] == [
         ("2024-01-03", "A.US", "buy", 50, "调仓"), ("2024-01-03", "B.US", "buy", 10, "调仓"),
         ("2024-01-09", "A.US", "sell", 50, pf.REASON_GONE)]            # 连着 5 天没有行情：按最后的收盘价 12 了结
-    gone = res.orders[2]
-    assert gone["price"] == 12 and gone["amount"] == 600 and gone["fee"] == 0
+    order = res.orders[2]
+    assert order["price"] == 12 and order["amount"] == 600 and order["fee"] == 0
     assert res.settled == [{"date": "2024-01-09", "symbol": "A.US", "last_bar": "2024-01-04", "amount": 600.0}]
-    assert res.cash[7] == pytest.approx(600) and res.holdings[7] == 1
+    assert res.cash[7] == pytest.approx(600) and res.holdings[7] == 1 and res.idle_end == []
     trade = next(t for t in res.trades if t["symbol"] == "A.US")
     assert trade["reason"] == pf.REASON_GONE and trade["pnl"] == pytest.approx(100) and not trade["open"]
     assert res.orders[3]["symbol"] == "B.US" and res.orders[3]["side"] == "buy"      # 第 9 天的调仓用上了拿回来的钱
-    assert res.equity[-1] == pytest.approx(1000 + 100 + 10 * 5 + 10 * 0 + (600 // 55) * 0)
+    assert res.equity[-1] == pytest.approx(1000 + 100 + 10 * 5)
+    # 了结的那一笔不是真的卖出：不算补单，也不算进换手
+    section = report.orders_section(res.orders, res.blocked, res.blocked_events)
+    assert section["settled"] == 1 and section["retries"] == 0 and section["sells"] == 1 and section["count"] == 4
+    traded = sum(o["amount"] for o in res.orders if o["reason"] == "调仓")
+    turnover = report.costs_section(res, 1000, 252)["turnover_annual"]
+    assert turnover == pytest.approx(traded / 2 / float(np.mean(res.equity)) / (9 / 252), abs=6e-4)
 
     # 只看过去：后来又有行情也好、再也没有也好，了结以前的每一天都一样
     back = [row[:] for row in closes]
     back[9][0] = 20.0
-    other = run(make_panel(back, symbols=("A.US", "B.US"), market="US"), {0: [0.5, 0.5], 8: [0.0, 1.0]}, capital=1000, multiple=0)
+    other = run(panel(back, gone), plan, capital=1000, multiple=0)
     np.testing.assert_allclose(other.equity[:9], res.equity[:9])
     assert other.settled == res.settled
 
     short = [[10, 50], [10, 50], [12, 50], [nan, 50], [nan, 50], [nan, 50], [14, 50], [14, 50], [14, 50], [14, 50]]
-    kept = run(make_panel(short, symbols=("A.US", "B.US"), market="US"), {0: [0.5, 0.5]}, capital=1000, multiple=0)
-    assert kept.settled == [] and kept.holdings[-1] == 2              # 停牌三天又回来的：不动
+    kept = run(panel(short, gone), {0: [0.5, 0.5]}, capital=1000, multiple=0)
+    assert kept.settled == [] and kept.holdings[-1] == 2 and kept.idle_end == []     # 停牌三天又回来的：不动
+
+
+def test_a_long_suspension_is_held_while_the_stock_is_still_listed_or_there_is_no_list(monkeypatch):
+    """长期停牌和退市，光看行情分不出来：有名单的池看那天还在不在名单里，没有名单的池不了结（长江电力 2008 ~ 2009 年
+    停了 251 个交易日，一直在上证50 里；照「一年没有行情就了结」会在复牌前两天把它按停牌前的价钱了结）。"""
+    monkeypatch.setattr(pf, "GONE_AFTER", 5)
+    nan = np.nan
+    closes = [[10, 50], [10, 50], [12, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 50], [nan, 55], [nan, 55], [6, 55],
+              [6, 55]]
+    symbols = ("A.US", "B.US")
+    plan = {0: [0.5, 0.5], 8: [0.0, 1.0]}
+    stuck = {"symbol": "A.US", "last_bar": "2024-01-04", "days": 7, "amount": 600.0}
+
+    plain = make_panel(closes[:10], symbols=symbols, market="US")                     # 没有名单的池：不了结
+    res = run(plain, plan, capital=1000, multiple=0)
+    assert res.settled == [] and res.holdings[-1] == 2 and res.idle_end == [stuck]
+    assert res.blocked["suspended"] == 1                                              # 最后一天想卖，停着牌卖不掉
+    assert res.equity[-1] == pytest.approx(600 + 10 * 55)                             # A 按最后的收盘价 12 算着
+
+    listed = with_member(plain, [[1, 1]] * 10)                                        # 一直在名单里：不了结
+    res = run(listed, plan, capital=1000, multiple=0)
+    assert res.settled == [] and res.idle_end == [stuck]
+
+    resumed = with_member(make_panel(closes, symbols=symbols, market="US"), [[1, 1]] * 12)
+    res = run(resumed, plan, capital=1000, multiple=0)                                # 复牌那天按真的价钱卖掉：亏的照实算
+    assert res.settled == [] and res.idle_end == []
+    sell = next(o for o in res.orders if o["symbol"] == "A.US" and o["side"] == "sell")
+    assert (sell["date"], sell["price"], sell["reason"]) == ("2024-01-12", 6, "补单")
+    assert next(t for t in res.trades if t["symbol"] == "A.US")["pnl"] == pytest.approx(50 * (6 - 10))
+
+    later = with_member(plain, [[1, 1]] * 9 + [[0, 1]])                               # 停了很久以后才调出名单：调出那天了结
+    res = run(later, plan, capital=1000, multiple=0)
+    assert [(x["date"], x["symbol"]) for x in res.settled] == [("2024-01-11", "A.US")] and res.idle_end == []
+
+    stale = with_member(plain, [[1, 1]] * 3 + [[0, 0]] * 7)                           # 名单过期、整行是假的日子：不判断
+    res = run(stale, plan, capital=1000, multiple=0)
+    assert res.settled == [] and res.idle_end == [stuck]
 
 
 def test_allocation_leaves_out_whoever_is_not_listed_that_day():

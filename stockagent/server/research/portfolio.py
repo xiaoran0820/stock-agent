@@ -10,9 +10,15 @@
   同一只股票当天不会又买又卖，所以自然满足（代码里仍然按当天买入的数量拦着）。
 - 价格用复权价（等于分红再投资）；股数、按股收的费用、每手多少股按当时的真实股价折算（真实价 = 复权价 / 复权因子）。
 - 很小的调整不做：要买卖的金额不到组合的 min_trade（默认 0.1%）就不动；清仓不受这个限制。
-- 拿着的股票连着 `GONE_AFTER` 个交易日没有行情（多半是退市了，或者换了代码）：按最后一个收盘价了结，不算费用和滑点，
-  钱回到现金里。只看过去——不用"它以后再也没有行情"这件当时不知道的事；真退市的实际拿到的可能不是这个价，
-  了结了几只写在结果的说明里。2026-12-26 加：按当时的成分股回测时退市的股票也在池里，不了结的话钱会一直压在上面。
+- 拿着的股票没有行情时一直拿着（卖单每天再试），按最后一个收盘价算在净值里。只有**有名单的池**（按当时的成分股）
+  会了结：那天已经不在名单里、又连着 `GONE_AFTER` 个交易日没有行情的（退市、被合并、换了代码），按最后一个收盘价
+  了结，不算费用和滑点，钱回到现金里——退市的股票也在这种池里，不了结的话钱会一直压在上面。只看过去：不用
+  "它以后再也没有行情"这件当时不知道的事，只用当天的名单。那天还在名单里的不了结：退市、被合并的股票指数公司几个月内
+  就调出了（12-26 数的：没有行情满 250 个交易日时，后来再没恢复的 30 只全都已经不在名单里），留在名单里的是长期停牌，
+  以后要复牌（长江电力 2008-05 ~ 2009-05 停了 251 个交易日，一直在名单里）。
+  没有名单的池分不清长期停牌和退市，所以不了结，和 2026-12-26 以前一样。依据是 12-26 拿真实日线数的，数在
+  `docs/qpan-plan.md` 6.4。了结了几只、期末还有几只很久没有行情的持仓，都写在结果的说明里；真退市的实际拿到的
+  可能不是最后那个价，暂停上市几年以后又恢复的（当时分不出来）之后的涨跌也没算。
 - 有名单的池（`panel.member`，按当时的成分股）：打分已经只在当天的成分股里有值，所以调出名单的持仓在下一次调仓卖掉；
   两个不算成本的基准也只分给决定那天在名单里的股票。
 """
@@ -31,8 +37,8 @@ from .common import ResearchError, day_str
 
 REASON_REBALANCE = "调仓"
 REASON_RETRY = "补单"           # 前几天没成交（涨跌停、停牌），之后补上的
-REASON_GONE = "一年没有行情，了结"
-GONE_AFTER = 250                # 拿着的股票连着这么多个交易日没有行情就了结（一年左右；重组停牌几个月的不算）
+REASON_GONE = "调出名单又一年没有行情，了结"
+GONE_AFTER = 250                # 调出名单的持仓连着这么多个交易日没有行情就了结（一年左右；重组停牌几个月的不算）
 
 
 @dataclass
@@ -101,7 +107,8 @@ class Result:
     costs: dict = field(default_factory=lambda: {"commission": 0.0, "duty": 0.0, "other": 0.0, "slippage": 0.0})
     pnl: np.ndarray | None = None            # 每只股票的盈亏（已平仓 + 期末持仓按收盘价估值）
     first_trade: int | None = None
-    settled: list[dict] = field(default_factory=list)     # 一年没有行情、按最后一个收盘价了结的持仓
+    settled: list[dict] = field(default_factory=list)     # 调出名单又一年没有行情、按最后一个收盘价了结的持仓
+    idle_end: list[dict] = field(default_factory=list)    # 期末还拿着、但已经一年以上没有行情的持仓（没有了结）
 
 
 def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) -> Result:
@@ -131,6 +138,7 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
     pnl = np.zeros(n)
     has_bar = np.isfinite(panel.close)
     idle = np.zeros(n, dtype=int)             # 每只股票已经连着几个交易日没有行情（买得进的那天一定有行情，从 0 数起）
+    member = getattr(panel, "member", None)   # 有名单的池：那天在不在名单里（没有名单的池是 None，不了结）
 
     def order(i: int, j: int, side: str, px: float, shares: float, reason: str) -> None:
         nonlocal cash
@@ -172,7 +180,7 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
             res.first_trade = i
 
     def settle(i: int, j: int) -> None:
-        """拿着的股票连着 GONE_AFTER 个交易日没有行情：按最后一个收盘价了结（不是真的卖出，不算费用和滑点）。"""
+        """已经不在名单里、又连着 GONE_AFTER 个交易日没有行情的持仓：按最后一个收盘价了结（不是真的卖出，不算费用和滑点）。"""
         nonlocal cash
         seen = np.flatnonzero(has_bar[:i + 1, j] & np.isfinite(factor[:i + 1, j]))
         if not len(seen):
@@ -267,8 +275,9 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
     for k, i in enumerate(range(i0, i1 + 1)):
         bought[:] = 0.0
         idle = np.where(has_bar[i], 0, idle + 1)
-        for j in np.flatnonzero((units > 0) & (idle >= GONE_AFTER)):
-            settle(i, int(j))
+        if member is not None and member[i].any():        # 那天有名单可查（名单过期、还没有名单的日子整行是假，不判断）
+            for j in np.flatnonzero((units > 0) & (idle >= GONE_AFTER) & ~member[i]):
+                settle(i, int(j))
         decided = decisions.get(i - 1) if at_open else decisions.get(i)
         if decided is not None:
             target = np.asarray(decided, dtype=float)
@@ -286,6 +295,10 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
         worth = units[j] * float(np.nan_to_num(mark[i1, j]))
         _close_trade(res, panel, tr, i1, float(np.nan_to_num(mark[i1, j])) / factor[i1, j], "期末持仓", worth)
         pnl[j] += tr["proceeds"] + worth - tr["cost"]
+    for j in np.flatnonzero((units > 0) & (idle >= GONE_AFTER)):       # 期末还拿着、很久没有行情的：没了结，说明里要写
+        seen = np.flatnonzero(has_bar[:i1 + 1, j])
+        res.idle_end.append({"symbol": panel.symbols[int(j)], "last_bar": day_str(panel.dates[int(seen[-1])]) if len(seen) else None,
+                             "days": int(idle[j]), "amount": round(float(units[j] * np.nan_to_num(mark[i1, j])), 2)})
     res.pnl = pnl
     return res
 
@@ -377,10 +390,11 @@ def frictionless(panel, days: list[int], i0: int, i1: int, execution: str, rebal
     for k, i in enumerate(range(i0, i1 + 1)):
         if i in marks and (first or rebalance):
             ok = np.isfinite(px[i])
+            worth = np.where(ok, px[i], mark[i])          # 当天有成交价的按成交价折钱（调出名单的也是），停牌的按最后的收盘价
             if member is not None:
                 ok = ok & member[max(0, i - lag)]
             if ok.any():
-                total = cash + float(np.nansum(units * np.where(ok, px[i], mark[i])))
+                total = cash + float(np.nansum(units * worth))
                 units = np.where(ok, total / ok.sum() / np.where(ok, px[i], 1.0), 0.0)
                 cash = 0.0
                 first = False

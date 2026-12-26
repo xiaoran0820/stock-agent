@@ -208,7 +208,9 @@ def orders_section(orders: list[dict], blocked: dict, events: list[dict]) -> dic
             rows[c].append(v)
     return {"count": len(orders), "buys": sum(1 for o in orders if o["side"] == "buy"),
             "sells": sum(1 for o in orders if o["side"] == "sell"),
-            "retries": sum(1 for o in orders if o["reason"] != "调仓"), "blocked": dict(blocked),
+            "retries": sum(1 for o in orders if o["reason"] == "补单"),
+            "settled": sum(1 for o in orders if o["reason"] not in ("调仓", "补单")),      # 了结的（不是真的卖出）
+            "blocked": dict(blocked),
             "blocked_events": events, "rows": _rows(rows), "rows_total": len(orders), "all_rows": rows}
 
 
@@ -242,7 +244,7 @@ def costs_section(res, capital: float, ppy: int) -> dict:
     years = max(len(eq) - 1, 1) / ppy
     c = res.costs
     total = c["commission"] + c["duty"] + c["other"] + c["slippage"]
-    traded = sum(o["amount"] for o in res.orders)
+    traded = sum(o["amount"] for o in res.orders if o["reason"] in ("调仓", "补单"))      # 了结的那一笔不是成交，不算换手
     shares = np.array([o["volume_share"] for o in res.orders if o["volume_share"] is not None], dtype=float)
     cap = {"orders": len(shares)}
     if len(shares):

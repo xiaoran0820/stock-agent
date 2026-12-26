@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 from collections import OrderedDict
 from datetime import date
@@ -34,6 +35,15 @@ MIN_INSAMPLE_DAYS = 250        # 设留出期时，它以前至少要留多少�
 NO_HOLDOUT_NOTE = ("样本内：这个股票池没设留出期，用的是全段数据。规格要是看着这段数据挑的，结果在这段上会偏好；"
                    "想留一段只看一次，先给这个池设留出期。")
 CODE_CACHE = 8                 # Python 代码算的打分、偷看未来的检查各留几份（同样的代码、参数、数据不重算）
+
+
+def _listing_mark(panel) -> str | None:
+    """有名单的池（按当时的成分股）：每天名单的摘要；别的池是 None。留出期的登记用它认"数据是不是同一份"。"""
+    member = getattr(panel, "member", None)
+    if member is None:
+        return None
+    table = np.ascontiguousarray(member, dtype=bool)
+    return hashlib.sha1(repr(table.shape).encode() + table.tobytes()).hexdigest()[:12]
 
 
 class Research:
@@ -176,6 +186,7 @@ class Research:
         signal = spec["signal"] if kind == "backtest" else spec
         score, first, fit = self.signal_scores(signal, panel, job)      # 打分只用当天及以前的数据：前 n_in 行就是在留出期以前算的
         data_end = day_str(panel.dates[-1])
+        listing = _listing_mark(panel)
         ppy = factor_mod.periods_per_year(panel.market)
         notes: list[str] = []
         if kind == "backtest":
@@ -210,9 +221,12 @@ class Research:
                        "t_insample": ins.get("t"), "from": day_str(panel.dates[i_s]), "to": data_end, "data_end": data_end}
             notes.append(f"留出期这段的平均 IC {_fx(summary['ic_mean'], 4)}（t = {_fx(summary['t'])}），"
                          f"留出期以前 {_fx(summary['ic_mean_insample'], 4)}（t = {_fx(summary['t_insample'])}）。")
+        if listing is not None:
+            summary["listing"] = listing          # 有名单的池：名单变了（补全了、续上了）结果就可能不一样，不算"同样的数据"
         skey = specs.spec_key(spec)
         prev = next((x for x in self.holdouts.looks(pool, skey) if x["start"] == ho.isoformat() and x["kind"] == kind
-                     and (x["summary"] or {}).get("data_end") == data_end), None)
+                     and (x["summary"] or {}).get("data_end") == data_end
+                     and (x["summary"] or {}).get("listing") == listing), None)
         look = prev or self.holdouts.record_look(pool, ho.isoformat(), v["purpose"], kind, skey, summary)
         number = sum(1 for x in self.holdouts.looks(pool) if x["id"] <= look["id"])
         counts = self.holdouts.counts(pool, skey)

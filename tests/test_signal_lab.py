@@ -396,6 +396,17 @@ def test_bias_compares_todays_list_with_the_lists_at_the_time(tmp_path, monkeypa
     assert "乙留出 t" in sl.bias_table(res["对比"]).splitlines()[0] and len(sl.bias_table(res["对比"]).splitlines()) == 21
 
 
+def test_a_half_fetched_list_is_refused(tmp_path):
+    """名单取到一半断了：文件在，只是没查完。拿它算的话，断的那天以后会被当成"一直没调整"。"""
+    from stockagent.data import index_history as ih
+    ih.save(tmp_path, ih.IndexHistory(index="hs300", source="测试", first="2006-01-02", checked_to="2026-12-21",
+                                      base=["600001.SH"]))
+    ih.save(tmp_path, ih.IndexHistory(index="zz500", source="测试", first="2007-01-15", checked_to="2012-06-04",
+                                      base=["000002.SZ"]))
+    with pytest.raises(SystemExit, match="zz500 的历史成分股只查到 2012-06-04"):
+        sl.load_histories(str(tmp_path))
+
+
 def test_cli_adds_everyone_who_was_ever_listed_and_can_leave_out_us_stocks(tmp_path, monkeypatch):
     from stockagent.data import index_history as ih
     with pytest.raises(SystemExit, match="先跑 members 命令"):

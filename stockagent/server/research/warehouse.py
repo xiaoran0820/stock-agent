@@ -22,8 +22,10 @@
 全部股票，面板多一张 `member`（日期 × 股票：那天在不在名单里）：
 - 排名、分组、选股、等权基准只在当天的成分股里做（`Panel.eligible`、`common.only_members`）；
 - 按时间算的（滚动窗口、收益、估协方差的回看）仍然用完整的行情——进名单以前的价格当时也看得到；
-- 名单查到哪天为止写在说明里；比那天晚 `STALE_DAYS` 天以后的日子没有名单，不参加计算（不拿过期的名单接着算）；
+- 名单查到哪天为止写在说明里；比那天晚 `STALE_DAYS` 天以后的日子没有名单，不放进面板（不拿过期的名单接着算：
+  留在面板里的话，回测、基准、配置会拿着最后一次调仓的持仓一直算下去）；
 - 进过名单、却没有存下日线的股票（代码后来换了的公司、数据源没有的）数出来写在说明里：偏差小了，不是没了；
+  存下的日线开始得比进名单晚的也算缺着。同一只股票的日线几个池共用一个文件，下载时照更早的起点取，不把它改短；
 - 留出期和它对应的那个"今天名单"的池共用（`holdout_pool`）：同一个指数、同一段行情，不能各记各的。
 Baostock 的客户端是可选的，没装时这三个池下载不了，说明里写原因，别的池不受影响。
 """
@@ -442,19 +444,26 @@ def limit_flags(sym: Symbol, raw_open: np.ndarray, raw_close: np.ndarray, factor
 HISTORY_SIZE = {"sz50_hist": 200, "hs300_hist": 900, "zz500_hist": 2000}     # 还没取名单时估下载量用：进过名单的大约几只
 
 
-def history_member(hist, dates: np.ndarray, symbols: list[str]) -> tuple[np.ndarray, list[str]]:
-    """历史成分股 → 面板上的「那天在不在名单里」（日期 × 股票）和给人看的说明。
+def history_member(hist, dates: np.ndarray, symbols: list[str],
+                   has_bar: np.ndarray | None = None) -> tuple[np.ndarray, list[str], int]:
+    """历史成分股 → 面板上的「那天在不在名单里」（日期 × 股票）、给人看的说明、前多少行有名单可用。
 
-    名单查到的那天以后再过 STALE_DAYS 天的日子、第一份名单以前的日子，都没有名单：整行是假，不参加计算。"""
+    第一份名单以前的日子没有名单：整行是假，不参加计算（行情仍然用来预热）。名单查到的那天以后再过 STALE_DAYS 天的
+    日子也没有名单：这里整行是假，`_build_panel` 再把这些行从面板里去掉——留着的话，回测、基准、资产配置会拿着
+    最后一次调仓的持仓一直算到数据的最后一天（2026-12-26 复查时发现的）。has_bar（日期 × 股票，那天有没有日线）给了的话，
+    名单里的股票要是存下的日线还没开始（起始日期取晚了，或者另一个池把它取短了），那些日子也算缺着。"""
     dates = np.asarray(dates).astype("datetime64[D]")
     member = hist.mask(dates, symbols)
     last_ok = np.datetime64(hist.checked_to, "D") + np.timedelta64(STALE_DAYS, "D")
     stale = dates > last_ok
+    usable = int(len(dates) - stale.sum())                      # 日期是排好的：过期的那些行连着排在最后
     member[stale] = False
     everyone = hist.union()
     listed = hist.mask(dates, everyone).sum(axis=1)             # 每天名单里该有几只（不管有没有存下日线）
     listed[stale] = 0
-    have = member.sum(axis=1)
+    late = member & ~np.maximum.accumulate(np.asarray(has_bar, dtype=bool), axis=0) if has_bar is not None else None
+    late_n = int(late.any(axis=0).sum()) if late is not None else 0
+    have = (member & ~late).sum(axis=1) if late_n else member.sum(axis=1)
     days = np.flatnonzero(listed > 0)
     notes = [f"名单按当时的成分股算：{hist.source or '历史成分股'}，第一份是 {hist.first}，查到 {hist.checked_to}，"
              f"其间记下 {len(hist.changes)} 次调整。每天只有当天名单里的股票参加排名、分组、选股和等权基准；"
@@ -465,21 +474,29 @@ def history_member(hist, dates: np.ndarray, symbols: list[str]) -> tuple[np.ndar
         worst = int(days[int(np.argmin(share))])
         typical = int(np.median(listed[days]))
         text = (f"历史上进过名单的 {len(everyone)} 只里，面板里有 {len(everyone) - len(absent)} 只；每天名单里约 {typical} 只。")
+        why = []
         if absent:
-            text += (f"没有存下日线的 {len(absent)} 只（代码后来换了的公司、数据源没有的，或者这次没取到）在名单里的那些日子缺着："
-                     f"按天算，名单里的股票平均有 {share.mean():.1%} 在面板里，最少的一天 {share.min():.1%}（{day_str(dates[worst])}）。")
+            why.append(f"没有存下日线的 {len(absent)} 只（代码后来换了的公司、数据源没有的，或者这次没取到）在名单里的那些日子缺着")
+        if late_n:
+            why.append(f"有 {late_n} 只存下的日线开始得比它进名单晚（下载的起始日期晚、别的池把这只的日线取短了，或者那时停着牌），"
+                       "开头那段日子缺着")
+        if why:
+            text += ("；".join(why) + f"：按天算，名单里的股票平均有 {share.mean():.1%} 在面板里，"
+                     f"最少的一天 {share.min():.1%}（{day_str(dates[worst])}）。")
         notes.append(text)
     notes.append(("幸存者偏差比用今天的名单小，但没有消掉：缺着的那几只多半正是后来出了事的；" if absent else
+                  "进过名单的股票都存了日线，但有的开头缺着一段，幸存者偏差不能说完全没有：" if late_n else
                   "进过名单的股票都有日线，但幸存者偏差不能说完全没有：")
-                 + "退市、换了代码的持仓在回测里按最后一个收盘价了结，实际可能拿不到这个价，退市以后的损失没算。")
+                 + "调出名单以后又一年没有行情的持仓（退市、被合并、换了代码）在回测里按最后一个收盘价了结，"
+                   "实际可能拿不到这个价，退市以后的损失没算。")
     first = np.datetime64(hist.first, "D")
     if len(dates) and dates[0] < first:
         notes.append(f"{hist.first} 以前没有名单，那段日子不参加计算（行情仍然用来给指标预热）。")
     if stale.any():
-        notes.append(f"名单只查到 {hist.checked_to}：{day_str(dates[int(np.argmax(stale))])} 起的日子没有名单，不参加计算。"
-                     "在数据仓里再点一次下载会接着取名单。")
+        notes.append(f"名单只查到 {hist.checked_to}：{day_str(dates[usable])} 起的 {int(stale.sum())} 个交易日没有名单，"
+                     "没放进面板、不参加计算（不拿过期的名单接着算）。在数据仓里再点一次下载会接着取名单。")
     notes.append("公式里先做截面运算（cs_rank 这类）、外面再套滚动窗口的，一只股票进名单以后要攒够窗口那么多天才有值。")
-    return member, notes
+    return member, notes, usable
 
 
 # ---------------------------------------------------------------- 仓库 ----
@@ -621,10 +638,13 @@ class Warehouse:
             arrays["dates"] = z["date"].astype("datetime64[D]")
         return meta, arrays
 
-    def note_error(self, symbol: str, market: str, message: str) -> None:
-        self.db.execute("INSERT INTO symbols (symbol, market, error, error_at) VALUES (?,?,?,?) ON CONFLICT(symbol) DO "
-                        "UPDATE SET error=excluded.error, error_at=excluded.error_at",
-                        (symbol, market, message[:300], time.time()))
+    def note_error(self, symbol: str, market: str, message: str, start: date | None = None) -> None:
+        """记下这只没取到（原话、时间）。start 是这次从哪天起要的：没存着日线的记下它，以后把起始日期改早了才知道该再问一次；
+        存着日线的不动那一列——它说的是存着的文件从哪天起。"""
+        self.db.execute("INSERT INTO symbols (symbol, market, error, error_at, start) VALUES (?,?,?,?,?) ON CONFLICT(symbol) DO "
+                        "UPDATE SET error=excluded.error, error_at=excluded.error_at, "
+                        "start=CASE WHEN COALESCE(symbols.bars, 0) > 0 THEN symbols.start ELSE excluded.start END",
+                        (symbol, market, message[:300], time.time(), start.isoformat() if start else None))
 
     def symbol_rows(self, symbols: list[str]) -> dict[str, dict]:
         if not symbols:
@@ -717,7 +737,7 @@ class Warehouse:
         if not members:
             raise ResearchError("股票池是空的")
         rows = self.symbol_rows(members)
-        absent = [s for s in members if self.known_absent(rows.get(s), pool["kind"])]
+        absent = [s for s in members if self.known_absent(rows.get(s), pool["kind"], start=start)]
         todo = [s for s in members if s not in set(absent) and not self.is_fresh(rows.get(s), start, pool["market"])]
         if absent:
             notes.append(f"有 {len(absent)} 只数据源里没有日线（代码后来换了的公司、退市太早的），这次没再去取；"
@@ -739,14 +759,20 @@ class Warehouse:
         t0 = time.monotonic()
         for k, sym in enumerate(todo):
             job.check()
-            bars = self._fetch_with_retries(job, sym, start, k, total)
+            since = start
+            had = rows.get(sym) or {}
+            if had.get("bars") and had.get("start"):
+                # 同一只股票的日线几个池共用一个文件：别的池（或者这个池以前）从更早的日子取过，就照更早的取，
+                # 不把存着的日线改短——不然那个池早年的日子里这只就没有行情了
+                since = min(start, parse_day(had["start"]))
+            bars = self._fetch_with_retries(job, sym, since, k, total)
             if isinstance(bars, str):
                 failed[sym] = bars
-                self.note_error(sym, pool["market"], bars)
+                self.note_error(sym, pool["market"], bars, since)
             else:
                 bars.lot = int((pool.get("lots") or {}).get(sym) or 0)
                 bars.name = names.get(sym, "")
-                self.save_bars(bars, start)
+                self.save_bars(bars, since)
             elapsed = time.monotonic() - t0
             left = (total - k - 1) * elapsed / (k + 1)
             job.progress(done=k + 1, message=f"{sym} 好了，还剩 {total - k - 1} 只，约 {int(left // 60)} 分 {int(left % 60)} 秒")
@@ -768,7 +794,7 @@ class Warehouse:
         try:
             return index_history.load(self.members_dir, index)
         except DataError as exc:
-            raise ResearchError(f"{exc}。在数据仓里删掉这个池再下载一次") from None
+            raise ResearchError(f"{exc}。在数据仓里再点一次下载会把名单从头取一遍（要向数据源查几百次）") from None
 
     def _history_stamp(self, pool_id: str) -> str:
         """名单的内容摘要加查到哪天（都会改变面板上的名单）。文件没动就不重读；重存一遍内容没变的，摘要也不变。"""
@@ -790,9 +816,13 @@ class Warehouse:
             hit = self._history_stamps[index] = (key, text)
         return hit[1]
 
-    def known_absent(self, row: dict | None, kind: str | None, now: float | None = None) -> bool:
-        """按当时的成分股的池里，数据源明说没有的股票（换了代码的、退市太早的）：隔 RECHECK_GONE 再试一次，不用每次都去问。"""
+    def known_absent(self, row: dict | None, kind: str | None, now: float | None = None, start: date | None = None) -> bool:
+        """按当时的成分股的池里，数据源明说没有的股票（换了代码的、退市太早的）：隔 RECHECK_GONE 再试一次，不用每次都去问。
+        start 是这次要从哪天起取：比上次问的早（或者上次没记从哪天问的）就不算——"起始日以后一根都没有"也是这句话，
+        起始日期改早以后，早年退市的那几只正是要补的。"""
         if kind != "history" or not row or row.get("bars"):
+            return False
+        if start is not None and (not row.get("start") or start.isoformat() < row["start"]):
             return False
         gone = any(w in (row.get("error") or "") for w in ("找不到", "没有取到", "无法识别"))
         return gone and (now or time.time()) - float(row.get("error_at") or 0) < RECHECK_GONE
@@ -801,11 +831,21 @@ class Warehouse:
         """取（或接着取）名单。没取成时：已经存下的还能用就用它（说明里写清查到哪天），一份都没有就报错。"""
         from .jobs import Cancelled
         index = history_index(pool_id)
-        old = self.history_of(pool_id)
+        notes: list[str] = []
+        try:
+            old = index_history.load(self.members_dir, index)
+        except DataError as exc:
+            # 存着的名单文件读不了（格式变了，或者被别的东西改坏了）：改个名字留着，从头取一遍
+            path = index_history.path_for(self.members_dir, index)
+            bad = path.with_name(path.name + ".bad")
+            os.replace(path, bad)
+            self._history_stamps.pop(index, None)
+            old = None
+            notes.append(f"存着的历史成分股文件读不了（{exc}），改名成 {bad.name} 留着，这次把名单从头取了一遍")
         try:
             hist = self.history(index, old, self.root, job)
             index_history.save(self.members_dir, hist)
-            return hist, []
+            return hist, notes
         except Cancelled:
             raise
         except DataError as exc:
@@ -841,7 +881,8 @@ class Warehouse:
             fresh = sum(1 for s in members if self.is_fresh(rows.get(s), parse_day(pool.get("start") or DEFAULT_START),
                                                             pool["market"]))
             errors = {s: r["error"] for s, r in rows.items() if r.get("error")}
-            absent = sum(1 for s in members if self.known_absent(rows.get(s), pool.get("kind")))
+            absent = sum(1 for s in members if self.known_absent(
+                rows.get(s), pool.get("kind"), start=parse_day(pool.get("start") or DEFAULT_START)))
             fresh += absent                                   # 数据源里没有的：现在没什么可取的，不算"该更新"
             out.append({
                 "history": pool.get("history"),               # 按当时的成分股的池：名单从哪天起、查到哪天、调整几次
@@ -944,8 +985,14 @@ class Warehouse:
             hist = self.history_of(pool["id"])
             if hist is None:
                 raise ResearchError("这个股票池的历史成分股没有存下来，先在数据仓里下载")
-            member, more = history_member(hist, dates, symbols)
+            member, more, usable = history_member(hist, dates, symbols, np.isfinite(mats["close"]))
             notes += more
+            if usable < 1:
+                raise ResearchError(f"历史成分股只查到 {hist.checked_to}，存下的日线都在那以后。在数据仓里再点一次下载会接着取名单")
+            if usable < t:                    # 名单过期以后的日子不进面板：谁也不会拿着旧持仓接着往后算
+                dates, member = dates[:usable], member[:usable]
+                mats = {k: v[:usable] for k, v in mats.items()}
+                flags = {k: v[:usable] for k, v in flags.items()}
         else:
             notes.append(survivor_note(pool.get("kind")))
         names = pool.get("names") or {}

@@ -75,6 +75,8 @@ def load_histories(members_dir: str) -> dict:
         h = ih.load(Path(members_dir), index)
         if h is None:
             raise SystemExit(f"{members_dir} 里没有 {index} 的历史成分股，先跑 members 命令")
+        if str(h.checked_to) < END:                   # 取到一半的：名单以后的日子会被当成"一直没调整"
+            raise SystemExit(f"{index} 的历史成分股只查到 {h.checked_to}，数据截至 {END}：先把 members 命令跑完（会接着取）")
         out[index] = h
     return out
 
