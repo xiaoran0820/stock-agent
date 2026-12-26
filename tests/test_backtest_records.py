@@ -430,3 +430,32 @@ def test_colab_import_hands_over_the_program_that_exported(tmp_path, monkeypatch
     (col.root / job_id / "import.json").unlink()
     col.import_result(blob)
     assert seen == [marker, None]
+
+
+def _research_panel(member=None):
+    from stockagent.server.research.warehouse import Panel
+    rng = np.random.default_rng(11)
+    dates = np.arange(np.datetime64("2024-01-02"), np.datetime64("2024-01-12"))
+    close = np.round(10 + rng.normal(0, 1, (len(dates), 3)).cumsum(axis=0), 2)
+    flags = np.zeros(close.shape, dtype=bool)
+    return Panel("p", "CN", ["600000.SH", "600004.SH", "600006.SH"], ["甲", "乙", "丙"], np.full(3, 100), dates, close, close,
+                 close, close, np.ones_like(close), np.ones_like(close), flags, flags, flags, flags, member=member)
+
+
+def test_research_fingerprint_counts_the_member_list_only_when_there_is_one():
+    """「按当时的成分股」的池（panel.member）：名单不同摘要就不同；没有名单的池摘要和加名单以前一模一样。"""
+    from stockagent.server.research.runs import fingerprint
+    plain = fingerprint(_research_panel())
+    assert plain["digest"] == "012352e81d10b716"                  # 改之前的算法算的（日期、代码、收盘价、因子），已有的记录对得上
+    member = np.ones((10, 3), dtype=bool)
+    member[:5, 2] = False                                          # 第三只前五天不在名单里
+    other = member.copy()
+    other[3, 0] = False
+    with_list = fingerprint(_research_panel(member))
+    assert with_list["digest"] != plain["digest"]
+    assert fingerprint(_research_panel(member.copy()))["digest"] == with_list["digest"]
+    assert fingerprint(_research_panel(other))["digest"] != with_list["digest"]
+    assert fingerprint(_research_panel(member.astype(np.uint8)))["digest"] == with_list["digest"]   # 按真假算，和存成什么类型无关
+    assert {k: v for k, v in with_list.items() if k != "digest"} == {k: v for k, v in plain.items() if k != "digest"}
+    sliced = _research_panel(member).slice(0, 4)                   # 截一段：名单跟着截
+    assert fingerprint(sliced)["digest"] != fingerprint(_research_panel().slice(0, 4))["digest"]

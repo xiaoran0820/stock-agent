@@ -45,12 +45,17 @@ NO_COLAB_PROGRAM = "没有记下（导回的这一步没有把导出时的程序
 
 
 def fingerprint(panel) -> dict:
-    """数据的指纹：同一份数据得到同一个摘要（日期、代码、收盘价、复权因子的字节）。"""
+    """数据的指纹：同一份数据得到同一个摘要（日期、代码、收盘价、复权因子的字节；「按当时的成分股」的池再加每天的名单
+    panel.member，前面先放一个 b"member" 隔开）。没有名单的池不加这一段，摘要和加名单以前一模一样，已有的记录还对得上。"""
     h = hashlib.sha256()
     h.update(np.asarray(panel.dates).astype("datetime64[D]").astype("int64").tobytes())
     h.update("\n".join(panel.symbols).encode("utf-8"))
     h.update(np.ascontiguousarray(panel.close, dtype=float).tobytes())
     h.update(np.ascontiguousarray(panel.factor, dtype=float).tobytes())
+    member = getattr(panel, "member", None)
+    if member is not None:
+        h.update(b"member")
+        h.update(np.ascontiguousarray(member, dtype=bool).tobytes())
     return {"pool": panel.pool, "version": panel.version, "market": panel.market, "first": day_str(panel.dates[0]),
             "last": day_str(panel.dates[-1]), "days": len(panel.dates), "symbols": len(panel.symbols),
             "digest": h.hexdigest()[:16]}

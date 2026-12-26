@@ -87,9 +87,14 @@
 ### 3.9 算法放哪儿
 `research/robust.py` 归 leader，研究模块也不该被回测页的核心代码 import，所以把那几个函数照抄到 `server/quant/deflate.py`，测试里拿同样的输入逐个比两边的结果。要只留一份的话，leader 可以让 `robust.py` 改成从 `server/quant/deflate.py` import（研究模块 import 量化模块的核心是允许的方向），见第 5 节。
 
+### 3.10 「按当时的成分股」的池（leader 12-26 晚上要的）
+研究运行记录的数据指纹（`runs.fingerprint`）在面板有 `member`（日期 × 股票：那天在不在名单里）时，把它的字节也算进摘要，
+前面先放一个 `b"member"` 隔开；没有名单的池不加这一段，摘要和以前一模一样（测试里拿改之前的算法算的固定值核对）。
+`panel.version` 里 leader 已经算进了名单的内容，`symbols` 那个数在这种池里是历史上进过名单的全部股票，都没动。
+
 ## 4. 没做的、没验到的
 
-- **Colab 那一步还差 leader 的一行**：`research/colab_jobs.py` 的 `import_model`、`import_tune` 里，把导出时的程序放进运行记录：`out["colab"]` 那个 dict 里加 `"program": imp.exported_by`（两处）。我这边已经做好：导出时记下、导回时交到 `imp.exported_by`、`runs.save` 认 `result["colab"]["program"]`、页面上写「在 Colab 上跑的代码是导出笔记本时的那一份：…」。现在没加这一行，Colab 导回的运行记录写「没有记下（导回的这一步没有把导出时的程序传过来）」。加了以后，这一项加上以前导出的任务导回时 `exported_by` 是 None，照样写「没记下」。
+- **Colab 那一步**（leader 已在 `5b57521` 加上，下面是原来的说明）：`research/colab_jobs.py` 的 `import_model`、`import_tune` 里，把导出时的程序放进运行记录：`out["colab"]` 那个 dict 里加 `"program": imp.exported_by`（两处）。我这边已经做好：导出时记下、导回时交到 `imp.exported_by`、`runs.save` 认 `result["colab"]["program"]`、页面上写「在 Colab 上跑的代码是导出笔记本时的那一份：…」。现在没加这一行，Colab 导回的运行记录写「没有记下（导回的这一步没有把导出时的程序传过来）」。加了以后，这一项加上以前导出的任务导回时 `exported_by` 是 None，照样写「没记下」。
 - 笔记本里 `q.run(编号)` 显示一次运行时（`research/qapi.py`，归 leader）没加程序版本，`RunView` 的 `result` 里也没有；要的话 `Runs.get` 已经给了 `program` 和 `program_text`。
 - 没在 WebKit 里看（pywebview 的真窗口、iPhone 模拟器）：会话不在窗口里，浏览器面板不出帧，用的是无界面的 Edge。App 没重新编译，网页的改动要下次编译 App 才带进去。
 - 没在 Windows 上跑过；`git` 调用照 Windows 的写法做了（CREATE_NO_WINDOW、超时），测试里调 git 时不改 PATH。
@@ -100,7 +105,7 @@
 
 ## 5. 要 leader 或用户定的
 
-1. （leader）`research/colab_jobs.py` 加上面那一行，Colab 导回的运行记录才有导出时的程序。
+1. ~~（leader）`research/colab_jobs.py` 加上面那一行~~：leader 在 `5b57521` 加了（笔记本里看一次运行也显示程序）。
 2. （leader）要不要让 `research/robust.py` 从 `server/quant/deflate.py` import，只留一份算法（现在两份，测试守着一样）。
 3. （用户）外部 AI 经 MCP 跑的回测要不要记进「试过几组」（现在不记，理由 3.6）。
 4. （leader）README、CLAUDE.md、「新功能」页加不加下面的文字。
