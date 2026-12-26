@@ -93,3 +93,28 @@
   **没有打开任何一家的源码、提示词或数据文件**，leader 和各会话都一样；GPL / AGPL 的三家（go-stock、FinceptTerminal、QuantMind）也只读了 README。
 - 用了什么：只有「别家有哪些功能」这一层，对照下来补了这些（`docs/qpan-plan.md` 第 2、3 节）：A 股盘面（涨停梯队、龙虎榜、资金流向）、每日复盘、个股体检、「多空对照」技能、几个 A 股常用指标、钉钉 / 企业微信 / 邮件三个通知渠道、自选表批量导入。算法、口径、文字都是这个项目自己写的；数据接口和各家通知服务的格式查的是数据方和服务方自己的文档或返回，查了什么记在各会话的记录里（`docs/qpan-*-notes.md`）。
 - 没有用它们的：代码、提示词、文案、整理好的名单（「知名游资席位名单」没做，核对不了）。别家给评分、买卖点位、目标价的做法没有学，和这个项目「不荐股」的边界冲突。
+
+## 2026-12-23 用户转来的七个项目的整合分析
+
+- 来历：用户在另一个 Claude 应用里让它读了七个项目（TalyxTerminal、Qlib、OpenBB、TradingAgents、vn.py、AlphaGPT、FinceptTerminal），整合成一份文档（用户自己的文档，不公开），12-23 转给 leader。文档自己写明：读的是各仓库 12-23 的源码和说明，没有安装运行。**它读过 FinceptTerminal（AGPL-3.0）的源码和架构文档**；转过来的只有功能层面的事实（有多少个屏、开源版能不能实盘），这边没有打开过 Fincept 的仓库，规矩不变：代码一行不用。
+- leader 核对那份文档时读了什么（都是用 `gh api` 一个文件一个文件取的，没有克隆、没有运行）：
+  - `microsoft/qlib`（MIT）：`scripts/data_collector/cn_index/collector.py` 里搜出来的行（数据从哪来、起始日期、类名）和同目录的 README；`baostock_5min/collector.py`、`baostock_5min/README.md`、`utils.py`、`pit/README.md`、`pit/collector.py` 只搜了有没有「并发太多会被封」这类话（没搜到）。
+  - `TalyxTerminal/TalyxTerminal`（Apache-2.0）：`modules/market/backend/sources/baostock.py` 开头的说明和 `research_parts` 里取成分股的那一段，`indices.py` 里搜出来的行，`sources/` 的文件清单。
+  - `TauricResearch/TradingAgents`（Apache-2.0）：README 里搜出来的几行，发布记录的版本号和日期。
+  - `vnpy/vnpy`（MIT）：发布记录里 4.6.0 的说明。
+  - `imbue-bit/AlphaGPT`（Apache-2.0）：顶层的文件清单；`times.py` 只用脚本查了几样东西在不在、在第几行（写死的令牌、默认标的、训练和测试的切分），**没有读正文，没有打印、没有使用那个令牌**。
+  - OpenBB：LICENSE 的头几行（写明全部文件按 Apache-2.0；GitHub 把它归成「其他」）。Fincept：只看了 GitHub 给的许可和星数。
+  - PyPI 上 `baostock`（包本身是 BSD，0.9.4，2026-09-21）和 `openbb-akshare`（AGPL-3.0-only）两个包的信息。
+- 核对出来和那份文档不一样的：Qlib 的沪深300、中证100 历史成分股是从中证指数公司的调整公告里解析的，只有中证500 用 Baostock（`query_zz500_stocks`，从 2007-01-15 起每 7 天取一次）；Talyx 的沪深300、中证500、上证50 都用 Baostock 按日期取（长区间每月取一次，6 月、12 月每周一次），标普500 用 GitHub 上一份公开的成分股起止日期表（`fja05680/sp500`，许可没查）。「并发太多会被封 IP」在 Qlib 上面那几个文件里没搜到；Talyx 的做法是整个进程一条连接、一次一个请求。
+- 没核实的：Baostock 没有实际连过，它的数据能不能再分发、有没有调用限制，没找到说明；七个项目都没有运行过。
+- 用了什么：**还没有用任何东西**。用户到 12-23 只定了一件：公式生成器排进计划、排到后面做（`docs/qpan-plan.md` 6.1）；别的几项没定（同一份文档 6.2），定了、做了以后在这里补。
+
+### 同一天：读 AlphaGPT 生成公式的那个模型
+
+- 来历：用户问「AlphaGPT 的内置 Transformer 是怎么做到的」。读的是 `imbue-bit/AlphaGPT`（Apache-2.0）提交 `d851f22`（2026-06-12），用 `gh api` 一个文件一个文件取的，没有克隆，**没有运行它的任何代码**（这台 Mac 上也没装 PyTorch）。
+- 读了：`model_core/` 的 `alphagpt.py`、`engine.py`、`vm.py`、`ops.py`、`vocab.py`、`config.py`、`backtest.py`、`data_loader.py`、`factors.py`，`CATREADME.md`、`README.md`、`requirements.txt`；`times.py` 全文——先用脚本把里面写死的令牌换成占位，读的是换过的副本，令牌没看、没打印、没用；`lord/experiment.py` 只搜了结构（它是在「模 113 加法」上比较两种权重衰减的实验，和金融无关）；`paper/20251226.pdf` 前两页（讲的是 Uniswap V4 上做市的防御，和这个模型无关）。没读：`strategy_manager/`、`execution/`、`data_pipeline/`、`dashboard/`（链上取数和实盘下单，和这个项目无关）。另外对照了 PyTorch `torch/nn/modules/activation.py` 里注意力层登记权重名字的那几行。
+- 它怎么做的（主流程 `model_core/`）：词表 18 个记号（6 个算好的特征 + 12 个运算）；一个约 9.1 万参数的小 Transformer（宽 64、4 头、2 层、每层同一套权重连用 3 遍）逐个记号抽出 12 个，一批 8192 条、1000 批；按后缀式交给栈式解释器执行，最后栈里正好剩一个才合法（不合法 −5 分，常数 −2 分）；合法的回测打分（sigmoid 过 0.85 且流动性够就持有，扣成本，每个代币一个分、取中位数）；用 REINFORCE 更新，全程最高分那条存成文件。每步之后对注意力的权重做一次「低秩衰减」（归一后做 5 次 Newton–Schulz 迭代，近似极分解的正交因子，再按比例减掉）。
+- 写了但没接上的：`QKNorm` 没被调用；「多任务输出头」是 3 个输出头按一个小网络给的权重加权平均，没有定义任务，`task_weights` 没用；评论家头的输出没人用；`StableRankMonitor` 按 `q_proj` / `k_proj` 找权重，而 PyTorch 的注意力层在这种配置下只有合并的 `in_proj_weight`，所以找不到、读数是 0（对照 PyTorch 源码读出来的，没运行）。
+- 不能照搬的地方：主流程没有语法限制（均匀乱抽 12 个记号，合法的只有 1.05%）；训练和挑选用同一份数据，没有样本外；特征的归一化、`JUMP` 运算都用整段时间的统计量（偷看未来）；仓库里没有和「照语法随机抽」的对比。`times.py`（单只 ETF 的实验版）有语法掩码、长度上限 8、后 20% 做检验，但归一化仍用整段数据；掩码对二元运算差一步（只看「空位数小于剩余步数」就放行，没算二元运算会多开一个空位），均匀乱抽时 7.9% 的公式填不完整，按每个运算的元数判断就是 100%。另有一处只是读出来的、没运行验证：`times.py` 里特征是一维的，四个按时间的运算是照二维写的，看上去会报错、被当成不合法公式丢掉。
+- 自己算的数（脚本在会话的临时目录，没进仓库，都是自己写的，不含它的代码）：参数 91,165 个；12 个记号的合法后缀式约 1.2×10¹³ 条；纯噪声里试 2 万条，最好那条的 z 值中位数 3.98，试 819 万条是 5.23（按互不相关算）；我们的公式引擎（`research/formula.py`）在模拟数据上算一条公式的中位时间是 87 毫秒（300 只 × 5716 天）、283 毫秒（800 只），819 万条要 200 ~ 650 小时。
+- 用了什么：**没有**。照这个思路在研究页做公式生成器，用户 12-23 定了排进计划、排到后面做，还没动手；动手的规矩在 `docs/qpan-plan.md` 6.1（掩码自己写、不搬它的代码），真搬了再在这里补。
