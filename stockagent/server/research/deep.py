@@ -195,8 +195,9 @@ def run(panel, spec: dict, job=None) -> dict:
     fit = FITTERS[net["engine"]]
     if job is not None:
         job.progress(stage="算特征", message=f"在算 {len(spec['features'])} 个特征")
-    x = model_mod.features(panel, spec["features"], spec["params"])
-    y = model_mod.targets(panel, spec["horizon"], spec["execution"], "ridge")
+    cols = model_mod.packing(panel)                    # 有名单的面板：每天的成分股挤到前面再训练，打分算完放回原来的列
+    x = model_mod.features(panel, spec["features"], spec["params"], cols)
+    y = model_mod.pack(model_mod.targets(panel, spec["horizon"], spec["execution"], "ridge"), cols)
     lag = spec["horizon"] + 1
     dates = panel.dates
     t_len, n_sym, k = x.shape
@@ -259,7 +260,8 @@ def run(panel, spec: dict, job=None) -> dict:
     skipped = sum(1 for r in refits if not r["trained"])
     if skipped:
         notes.append(f"有 {skipped} 次训练样本不到 {min_rows} 行，沿用了上一次的网络。")
-    return {"score": score, "first": first_fit, "refits": refits, "notes": notes, "lag": lag}
+    return {"score": model_mod.unpack(score, cols, panel.close.shape[1]), "first": first_fit, "refits": refits,
+            "notes": notes, "lag": lag}
 
 
 # ---------------------------------------------------------------- Colab 上的入口 ----

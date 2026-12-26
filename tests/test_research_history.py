@@ -309,6 +309,104 @@ def test_model_targets_rank_among_members():
     assert not np.isfinite(x[~panel.member]).any()
 
 
+def wide_member_panel(n=40, listed=14, seed=7):
+    """进过名单的有 n 只，每天名单里只有 listed 只，而且隔一阵换一批（像真的历史池：列多、每天用到的少）。"""
+    panel, _ = synthetic_panel(n, date(2018, 1, 1), date(2019, 12, 31), seed=seed)
+    t = panel.close.shape[0]
+    member = np.zeros(panel.close.shape, dtype=bool)
+    for i in range(t):
+        first = (i // 60) * 3 % n                             # 每 60 天名单往后挪 3 只
+        member[i, [(first + k * 2) % n for k in range(listed)]] = True
+    return dataclasses.replace(panel, member=member)
+
+
+def test_packing_puts_each_days_members_first_and_back_again():
+    panel = wide_member_panel()
+    cols = model.packing(panel)
+    assert cols.shape == (panel.close.shape[0], 14) and model.width(panel) == 14
+    assert model.packing(dataclasses.replace(panel, member=None)) is None
+    assert model.width(dataclasses.replace(panel, member=None)) == 40
+    for i in (0, 77, 300):                                    # 每天：就是当天名单里的那几列，先后照原来的
+        assert list(cols[i]) == list(np.flatnonzero(panel.member[i]))
+    table = np.arange(panel.close.size, dtype=float).reshape(panel.close.shape)
+    packed = model.pack(table, cols)
+    np.testing.assert_array_equal(packed[5], table[5, panel.member[5]])
+    np.testing.assert_array_equal(model.unpack(packed, cols, 40), np.where(panel.member, table, np.nan))
+    assert model.pack(table, None) is table and model.unpack(table, None, 40) is table
+    uneven = panel.member.copy()
+    uneven[10, np.flatnonzero(uneven[10])[:4]] = False        # 有一天名单里少 4 只：空位是 −1，挤紧以后是 NaN
+    cols = model.packing(dataclasses.replace(panel, member=uneven))
+    assert list(cols[10][-4:]) == [-1] * 4 and np.isnan(model.pack(table, cols)[10, -4:]).all()
+    np.testing.assert_array_equal(model.unpack(model.pack(table, cols), cols, 40), np.where(uneven, table, np.nan))
+
+
+@pytest.mark.parametrize("kind", ["ridge", "logistic"])
+def test_models_train_on_the_days_members_only_and_get_the_same_scores(kind, monkeypatch):
+    """挤紧了训练和不挤紧算出来一样（只差浮点的末位）；打分放回原来的列，名单以外没有值。"""
+    from stockagent.server.research import specs
+    panel = wide_member_panel()
+    spec = specs.model_spec({"pool": "p", "features": ["-pct_change(close, 5)", "cs_rank(volume)", "std(ret, 10)"],
+                             "train_days": 120, "retrain_every": 15, "horizon": 3, "model": kind})
+    packed = model.run(panel, spec)
+    assert packed["score"].shape == panel.close.shape and not np.isfinite(packed["score"][~panel.member]).any()
+    assert np.isfinite(packed["score"]).sum() > 1000
+    monkeypatch.setattr(model, "packing", lambda panel: None)
+    plain = model.run(panel, spec)
+    np.testing.assert_allclose(packed["score"], plain["score"], rtol=1e-7, atol=1e-10, equal_nan=True)
+    assert [r["rows"] for r in packed["refits"]] == [r["rows"] for r in plain["refits"]]
+    assert packed["first"] == plain["first"]
+
+
+def test_the_deep_template_packs_the_same_way(monkeypatch):
+    """深度学习模板（numpy 的实现）：送进去训练的行一模一样，所以打分逐位相同。"""
+    from stockagent.server.research import deep
+    panel = wide_member_panel()
+    spec = deep.signal_spec({"pool": "p", "features": ["-pct_change(close, 5)", "std(ret, 10)"], "train_days": 120,
+                             "retrain_every": 30, "horizon": 3,
+                             "net": {"hidden": [8], "epochs": 2, "batch": 256, "engine": "numpy", "seed": 7}})
+    packed = deep.run(panel, spec)
+    assert packed["score"].shape == panel.close.shape and not np.isfinite(packed["score"][~panel.member]).any()
+    assert np.isfinite(packed["score"]).sum() > 1000
+    monkeypatch.setattr(model, "packing", lambda panel: None)
+    plain = deep.run(panel, spec)
+    np.testing.assert_allclose(packed["score"], plain["score"], rtol=1e-9, atol=1e-12, equal_nan=True)
+    assert [r["train_ic"] for r in packed["refits"]] == [r["train_ic"] for r in plain["refits"]]
+
+
+def test_a_model_on_a_wide_history_pool_is_sized_by_the_days_members(monkeypatch):
+    from stockagent.server.research import specs
+    from stockagent.server.research.colab_jobs import ColabJobs
+    panel = wide_member_panel()
+    t = panel.close.shape[0]
+    spec = specs.model_spec({"pool": "p", "features": ["-pct_change(close, 5)", "std(ret, 10)"], "train_days": 120,
+                             "retrain_every": 15, "horizon": 3})
+    monkeypatch.setattr(model, "MAX_CELLS", t * 14 * 2)        # 按每天名单里的 14 只算刚好够，按 40 列算就超了
+    assert np.isfinite(model.run(panel, spec)["score"]).any()
+    ColabJobs._precheck(panel, spec)
+    with pytest.raises(ResearchError, match="数据太多"):
+        model.run(dataclasses.replace(panel, member=None), spec)
+    with pytest.raises(ResearchError, match="数据太多"):
+        ColabJobs._precheck(dataclasses.replace(panel, member=None), spec)
+
+
+def test_the_model_lookahead_check_passes_when_the_list_size_changes_over_time():
+    """截短的面板里一天最多的只数可能比完整的少（挤紧以后宽度不一样），查偷看未来不能因此误报。"""
+    from stockagent.server.research import specs
+    panel = wide_member_panel()
+    member = panel.member.copy()
+    late = member[400:].copy()
+    late[:, 30] = True                                        # 后来名单多了一只：完整面板宽 15，截短的宽 14
+    member[400:] = late
+    panel = dataclasses.replace(panel, member=member)
+    assert model.width(panel) == 15 and model.width(panel.slice(0, 380)) == 14
+    spec = specs.model_spec({"pool": "p", "features": ["-pct_change(close, 5)", "cs_rank(volume)", "std(ret, 10)"],
+                             "train_days": 120, "retrain_every": 15, "horizon": 3})
+    fit = model.run(panel, spec)
+    res = library.lookahead(panel, {"score": (fit["score"], fit["first"])},
+                            lambda cut: {"score": (model.run(cut, spec)["score"], fit["first"])})
+    assert res["ok"], res
+
+
 def test_factor_evaluation_counts_only_members_even_for_a_score_nobody_filtered():
     from stockagent.server.research import factor
     panel, score = member_panel(n=30, seed=5)

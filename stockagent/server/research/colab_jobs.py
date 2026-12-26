@@ -135,7 +135,7 @@ class ColabJobs:
         t, n = panel.close.shape
         if n < model_mod.MIN_NAMES:
             raise ResearchError(f"股票池里至少要有 {model_mod.MIN_NAMES} 只股票")
-        if t * n * len(signal["features"]) > model_mod.MAX_CELLS:
+        if t * model_mod.width(panel) * len(signal["features"]) > model_mod.MAX_CELLS:
             raise ResearchError("数据太多：少用几个特征，或者换小一点的股票池")
         need = signal["train_days"] + signal["horizon"] + 1 + 30
         if t < need:

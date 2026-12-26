@@ -40,15 +40,51 @@ KIND_NAMES = {"ridge": "岭回归（拟合收益排名）", "logistic": "逻辑�
 
 # ---------------------------------------------------------------- 特征和目标 ----
 
-def features(panel, formulas: list[str], params: dict | None = None) -> np.ndarray:
-    """日期 × 股票 × 特征：每个公式按天排名后减 0.5。"""
+def packing(panel) -> np.ndarray | None:
+    """有名单的面板（按当时的成分股）：进过名单的股票都占一列，可每天真正参加的只有当天名单里的那些。
+    训练前把每天的成分股挤到前面：返回 (日期, K) 的列号表，K 是一天里名单最多有几只，空位是 −1。别的面板返回 None。
+    训练是把各天的格子放在一起算的，同一天里谁排第几列不影响结果；打分算完再按这张表放回原来的列（`unpack`）。"""
+    member = getattr(panel, "member", None)
+    if member is None:
+        return None
+    k = int(member.sum(axis=1).max(initial=0))
+    order = np.argsort(~member, axis=1, kind="stable")[:, :k]       # 当天在名单里的排前面，原来的先后不变
+    return np.where(np.take_along_axis(member, order, axis=1), order, -1)
+
+
+def pack(table: np.ndarray, cols: np.ndarray | None) -> np.ndarray:
+    """日期 × 股票的表按 `packing` 的列号表挤紧（没有列号表就原样返回）。"""
+    if cols is None:
+        return table
+    return np.where(cols >= 0, np.take_along_axis(table, np.maximum(cols, 0), axis=1), np.nan)
+
+
+def unpack(packed: np.ndarray, cols: np.ndarray | None, n: int) -> np.ndarray:
+    """挤紧的表放回原来的列，别的格子是 NaN。"""
+    if cols is None:
+        return packed
+    out = np.full((len(packed), n), np.nan)
+    r, k = np.nonzero(cols >= 0)
+    out[r, cols[r, k]] = packed[r, k]
+    return out
+
+
+def width(panel) -> int:
+    """训练时一天占几列：有名单的面板是一天里名单最多有几只，别的是股票数。"""
+    member = getattr(panel, "member", None)
+    return panel.close.shape[1] if member is None else int(member.sum(axis=1).max(initial=0))
+
+
+def features(panel, formulas: list[str], params: dict | None = None, cols: np.ndarray | None = None) -> np.ndarray:
+    """日期 × 股票 × 特征：每个公式按天排名后减 0.5。cols 是 `packing` 的列号表：给了就按它挤紧了存。"""
     t, n = panel.close.shape
+    if cols is not None:
+        n = cols.shape[1]
     if t * n * len(formulas) > MAX_CELLS:
-        raise ResearchError("数据太多：少用几个特征，或者换小一点的股票池"
-                            + ("（按当时的成分股的池里，进过名单的股票都占一列）" if getattr(panel, "member", None) is not None else ""))
+        raise ResearchError("数据太多：少用几个特征，或者换小一点的股票池")
     out = np.full((t, n, len(formulas)), np.nan)
     for j, f in enumerate(formulas):
-        out[:, :, j] = cs_rank(formula_mod.evaluate(panel, f, params)) - 0.5
+        out[:, :, j] = pack(cs_rank(formula_mod.evaluate(panel, f, params)) - 0.5, cols)
         if not np.isfinite(out[:, :, j]).any():
             raise ResearchError(f"第 {j + 1} 个特征（{f}）一个值也没算出来：窗口太长，或者它在所有股票上都一样")
     return out
@@ -223,13 +259,15 @@ def run(panel, spec: dict, job=None) -> dict:
         raise ResearchError(f"股票池里至少要有 {MIN_NAMES} 只股票")
     if job is not None:
         job.progress(stage="算特征", message=f"在算 {len(spec['features'])} 个特征")
-    x = features(panel, spec["features"], spec["params"])
-    rank = targets(panel, spec["horizon"], spec["execution"], "ridge")
-    y = rank if spec["model"] == "ridge" else targets(panel, spec["horizon"], spec["execution"], "logistic")
+    cols = packing(panel)
+    x = features(panel, spec["features"], spec["params"], cols)
+    rank = pack(targets(panel, spec["horizon"], spec["execution"], "ridge"), cols)
+    y = rank if spec["model"] == "ridge" else pack(targets(panel, spec["horizon"], spec["execution"], "logistic"), cols)
     lag = spec["horizon"] + 1
     out = walk_forward(x, y, kind=spec["model"], window=spec["window"], train_days=spec["train_days"],
                        retrain_every=spec["retrain_every"], l2=spec["l2"], lag=lag, rank_target=rank,
                        dates=panel.dates, job=job)
+    out["score"] = unpack(out["score"], cols, panel.close.shape[1])
     out["lag"] = lag
     return out
 
