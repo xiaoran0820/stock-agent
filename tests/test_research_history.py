@@ -103,6 +103,9 @@ def test_download_takes_everyone_who_was_ever_listed(tmp_path):
     assert not any("今天的成分股" in n for n in job.result["notes"])
     status = {p["id"]: p for p in r.warehouse.status()}["sz50_hist"]
     assert status["history"]["changes"] == 2 and status["members"] == 54 and status["stored"] == 53
+    rows = {s["symbol"]: s for s in r.warehouse.symbols_view("sz50_hist")["symbols"]}
+    assert rows["600001.SH"]["ended"] and rows["600001.SH"]["last"] == "2019-03-29"      # 退市的：页面上写"已没有行情"
+    assert not rows["600002.SH"]["ended"]              # 没取到的不算（合成行情都停在 2020 年，别的几只这里也都是 ended）
 
 
 def test_panel_knows_who_was_listed_each_day(tmp_path):
@@ -200,6 +203,8 @@ def test_long_gone_stocks_are_not_refetched_every_day():
     assert not w.is_fresh(dict(live, fetched_at=stamp(2)), date(2018, 1, 1), "CN", now)      # 平常的股票：两天前取的要更新
     assert w.is_fresh(dict(gone, fetched_at=stamp(2)), date(2018, 1, 1), "CN", now)          # 退市多年的：不用天天重取
     assert not w.is_fresh(dict(gone, fetched_at=stamp(40)), date(2018, 1, 1), "CN", now)     # 隔一个月再看一次
+    assert w.ended(dict(gone, fetched_at=stamp(2))) and not w.ended(dict(live, fetched_at=stamp(2)))
+    assert not w.ended(None) and not w.ended({"bars": 0, "last": None, "fetched_at": stamp(2)})
 
 
 def test_stocks_the_source_does_not_have_are_not_asked_again_for_a_month(tmp_path):

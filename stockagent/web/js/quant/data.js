@@ -133,7 +133,9 @@ export class DataPart {
       ...["close", "open", "high", "low", "volume", "factor"].map((f) => h("option", { value: f }, names[f] || f)));
     const exportBtn = h("button", { class: "btn btn-small", type: "button", onClick: () => this.exportPanel(id, fieldSel.value) }, icon("external"), "导出");
     const close = h("a", { class: "btn btn-quiet btn-small", href: "#/quant/data" }, icon("close"), "收起");
+    const hist = pool.history;               // 按当时的成分股的池：名单调整过几次、进过名单的和现在名单里的各几只
     const src = [pool.members_source, pool.members_at ? `名单取于 ${when(pool.members_at)}` : "", pool.start ? `从 ${pool.start} 起` : "",
+      hist ? `其间调整 ${hist.changes} 次，进过名单的 ${hist.ever} 只，现在名单里 ${hist.now} 只` : "",
       pool.missing ? `名单翻页漏了 ${pool.missing} 只` : ""].filter(Boolean).join(" · ");
     const syms = view.symbols || [];
     fill(this.detailSlot, panel(`${pool.name || id} · 每只的状态`, { aside: src, tools: [h("span", { class: "q-inline" }, "整个池导出", fieldSel), exportBtn, close] },
@@ -144,7 +146,10 @@ export class DataPart {
         { label: "到", get: (s) => s.last || "—" },
         { label: "日 K", get: (s) => int(s.bars) },
         { label: "来源", get: (s) => s.source || "", cls: "text" },
-        { label: "状态", get: (s) => (s.error ? h("span", { class: "tag tag-watch", title: s.error }, "没取到") : s.fresh ? "最新" : (s.bars ? "要更新" : "没下载")), cls: "text" },
+        // 很久没有行情的（退市、换了代码、长期停牌）不写"最新"：它的日线到某一天就停了，隔一个月才再查一次
+        { label: "状态", get: (s) => (s.error ? h("span", { class: "tag tag-watch", title: s.error }, "没取到")
+          : s.ended ? h("span", { title: "很久没有新的日线了（多半是退市或者换了代码），隔一个月再查一次" }, "已没有行情")
+            : s.fresh ? "最新" : (s.bars ? "要更新" : "没下载")), cls: "text" },
         { label: "", get: (s) => (s.bars ? h("button", { class: "btn btn-quiet btn-small", type: "button", "aria-label": `导出 ${s.symbol} 的日线`,
           onClick: () => downloadUrl(qa.barsCsvUrl(s.symbol), `${s.symbol}.csv`).catch((e) => toast(`没导出来：${e.message}`)) }, "CSV") : null), cls: "q-cell-btn" },
       ], syms, { limit: 60 }),

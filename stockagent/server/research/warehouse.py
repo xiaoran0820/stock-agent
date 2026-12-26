@@ -637,17 +637,23 @@ class Warehouse:
                 out[r["symbol"]] = r
         return out
 
+    @staticmethod
+    def ended(row: dict | None) -> bool:
+        """很久没有行情的（退市、换了代码、长期停牌）：上次取的时候，最后一根日 K 已经是 GONE_DAYS 天以前的了。"""
+        if not row or not row.get("bars") or not row.get("last") or not row.get("fetched_at"):
+            return False
+        return (datetime.fromtimestamp(float(row["fetched_at"])).date() - parse_day(row["last"])).days > GONE_DAYS
+
     def is_fresh(self, row: dict | None, start: date, market: str, now: datetime | None = None) -> bool:
         """已经存了、覆盖到要的起始日期（或者上市晚于它）、在最近一次日 K 定下来以后取的。"""
         if not row or not row.get("bars"):
             return False
         covers = bool(row.get("exhausted")) or (row.get("start") or "9999") <= start.isoformat()
         fetched = float(row.get("fetched_at") or 0)
-        if covers and row.get("last") and fetched:
-            # 很久没有行情的（退市、换了代码、长期停牌）：上次取的时候就已经没有新的了，隔一个月再看一次
+        if covers and self.ended(row):
+            # 上次取的时候就已经没有新的了，隔一个月再看一次
             moment = (now or datetime.now(MARKET_TZ[market])).timestamp()
-            gone = (datetime.fromtimestamp(fetched).date() - parse_day(row["last"])).days > GONE_DAYS
-            if gone and moment - fetched < RECHECK_GONE:
+            if moment - fetched < RECHECK_GONE:
                 return True
         return covers and fetched >= settled_cutoff(market, now).timestamp()
 
@@ -865,6 +871,7 @@ class Warehouse:
             items.append({"symbol": s, "name": names.get(s, ""), "first": r.get("first"), "last": r.get("last"),
                           "bars": int(r.get("bars") or 0), "source": r.get("source", ""), "quality": r.get("quality", ""),
                           "fresh": self.is_fresh(r, start, pool["market"]), "error": r.get("error", ""),
+                          "ended": self.ended(r),          # 很久没有行情了（多半退市或换了代码）：页面上不写"最新"
                           "fetched_at": datetime.fromtimestamp(r["fetched_at"]).isoformat(timespec="seconds")
                           if r.get("fetched_at") else None})
         return {"pool": {k: pool.get(k) for k in ("id", "name", "market", "kind", "members_source", "members_at",
