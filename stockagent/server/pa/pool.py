@@ -9,7 +9,8 @@
   `pools()`、`data_version(pool)`、`symbol_rows(symbols)`、`panel(pool_id)`。面板是只读视图，这边只读不写。
 - **在后台算**，按"池 + 数据版本 + 周期 + 倾向 + 方向 + 截止日"存进 pa.db；分析时只读存好的，还没有就排进后台、
   这次只看单只的，结果里说明。数据仓重新下载以后数据版本变了，会重算。
-- 选哪个池：数据仓里包含这只股票、存了日线的池中，存下的股票最多的那个（样本最多）。
+- 选哪个池：数据仓里包含这只股票、存了日线的池中，存下的股票最多的那个（样本最多）。研究模块里「按当时的成分股」的池
+  （kind 是 history）不选：它里面是历史上进过名单的全部股票，要配着"那天在不在名单里"用，这里的统计没有按名单算。
 - 截止日 = min(分析的数据日期, 池里最后一个交易日)。只用截止日以前（含）的日线；周线、月线去掉截止日还没过完的那一根。
   往前取的年数和单只的一样（`pipeline.YEARS`）。研究模块留出期以后的那段也用：留出期管的是研究模块里看着数据挑出来的规格，
   这里的规则是事先写死的，不在这些数据上挑（理由见 docs/terminal-server-notes.md「第二部分续」）。
@@ -86,7 +87,7 @@ def pick_pool(wh: Any, symbol: str) -> Picked | None:
     best: tuple | None = None
     for pool in wh.pools() or []:
         members = list(pool.get("members") or [])
-        if symbol not in members:
+        if symbol not in members or pool.get("kind") == "history":
             continue
         rows = wh.symbol_rows(members) or {}
         stored = [r for r in rows.values() if r.get("bars") and r.get("last")]

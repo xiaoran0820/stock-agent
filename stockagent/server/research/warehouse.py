@@ -15,7 +15,17 @@
 
 股票池：A 股指数的成分股用 `data.service.get_index_members`（选股用的同一个接口，取不全就报错）；
 标普500 用 `backtest/rl_universe.json` 里存的名单（维基百科，2026-11-30 读取）；也可以自己列一组代码（同一个市场）。
-**都是今天的名单**：退市、被调出的股票不在里面，回测过去有幸存者偏差，结果里会写明。
+**这些都是今天的名单**：退市、被调出的股票不在里面，回测过去有幸存者偏差，结果里会写明。
+
+**按当时的成分股**（2026-12-26 加，kind 是 history 的三个池：上证50、沪深300、中证500）：名单按日期取自 Baostock
+（`data/bs_client.py`、`data/index_history.py`，存在 `data_dir/research/members/<指数>.json`）。池里放的是历史上进过名单的
+全部股票，面板多一张 `member`（日期 × 股票：那天在不在名单里）：
+- 排名、分组、选股、等权基准只在当天的成分股里做（`Panel.eligible`、`common.only_members`）；
+- 按时间算的（滚动窗口、收益、估协方差的回看）仍然用完整的行情——进名单以前的价格当时也看得到；
+- 名单查到哪天为止写在说明里；比那天晚 `STALE_DAYS` 天以后的日子没有名单，不参加计算（不拿过期的名单接着算）；
+- 进过名单、却没有存下日线的股票（代码后来换了的公司、数据源没有的）数出来写在说明里：偏差小了，不是没了；
+- 留出期和它对应的那个"今天名单"的池共用（`holdout_pool`）：同一个指数、同一段行情，不能各记各的。
+Baostock 的客户端是可选的，没装时这三个池下载不了，说明里写原因，别的池不受影响。
 """
 
 from __future__ import annotations
@@ -33,6 +43,7 @@ from typing import Callable
 
 import numpy as np
 
+from ...data import index_history
 from ...data.http import DataError
 from ...markets import (CHINEXT_REFORM, DAY_BAR_FINAL, MARKET_TZ, Symbol, SymbolError, parse_symbol,
                         price_limit_pct)
@@ -41,6 +52,11 @@ from .db import ResearchDB, dumps, loads
 from .jobs import Job
 
 log = logging.getLogger(__name__)
+
+HISTORY_SUFFIX = "_hist"            # 「按当时的成分股」的池：<指数>_hist
+STALE_DAYS = 35                     # 名单查到的那天以后，再过这么多天的日子就算没有名单（粗查 4 周一次，加一周余量）
+GONE_DAYS = 400                     # 最后一根日 K 比今天早这么多天的股票（退市、换了代码、长期停牌）……
+RECHECK_GONE = 30 * 86400           # ……不用每次更新都重取，隔这么久（秒）再看一次有没有新行情
 
 PAUSE = 1.0                         # 每只之间停多久（秒）
 RETRY_WAITS = (5.0, 15.0, 45.0)     # 一只失败以后，第几次重试前等多久
@@ -56,9 +72,30 @@ CUSTOM_SURVIVOR_NOTE = ("名单是现在列的：列的时候已经知道这些�
                         "拿它回测过去有幸存者偏差（偏乐观）。")
 
 
+HISTORY_SHORT_NOTE = ("名单按当时的成分股算（Baostock，每周一份）：每天只有当天名单里的股票参加排名、分组、选股，"
+                      "退市、被调出的也在里面。幸存者偏差比用今天的名单小，但没有消掉：代码后来换了的公司、"
+                      "数据源没有的股票取不到（下载完看这个池的说明里缺了几只）。")
+HISTORY_HELP = ("{name}历史上进过名单的全部股票；每天只有当天名单里的参加排名、分组、选股，退市、被调出的股票也在里面，"
+                "拿它回测过去，幸存者偏差比用今天的名单小得多。名单按周取自 Baostock（证券宝，{first} 起），"
+                "要先装它的客户端；第一次取名单要十几到几十分钟，进过名单的股票比今天的成分股多几倍，下载也久。")
+
+
 def survivor_note(kind: str | None) -> str:
-    """幸存者偏差的说明：自己列的池不是"成分股"，说法不一样。"""
+    """幸存者偏差的说明：自己列的池不是"成分股"，说法不一样；按当时的成分股算的池另有一套（面板里的更细）。"""
+    if kind == "history":
+        return HISTORY_SHORT_NOTE
     return CUSTOM_SURVIVOR_NOTE if kind == "custom" else SURVIVOR_NOTE
+
+
+def history_index(pool_id: str) -> str | None:
+    """「按当时的成分股」的池用的是哪个指数的历史名单；别的池返回 None。"""
+    base = pool_id[:-len(HISTORY_SUFFIX)] if isinstance(pool_id, str) and pool_id.endswith(HISTORY_SUFFIX) else ""
+    return base if base in index_history.INDEXES else None
+
+
+def holdout_pool(pool_id: str) -> str:
+    """留出期记在哪个池上：「按当时的成分股」的池和它对应的那个今天名单的池共用一份。"""
+    return history_index(pool_id) or pool_id
 
 
 @dataclass(frozen=True)
@@ -66,7 +103,7 @@ class PoolDef:
     id: str
     name: str
     market: str
-    kind: str                      # index（取指数成分）| static（存在仓库里的名单）| custom（自己列的）
+    kind: str                      # index（取指数成分）| static（存在仓库里的名单）| custom（自己列的）| history（按当时的成分股）
     help: str
     board: str = ""                # A 股指数成分：排行榜的板块代码
     min_total: int = 1
@@ -86,8 +123,23 @@ def _index_pools() -> list[PoolDef]:
     return out
 
 
+HISTORY_FIRST = {"sz50": "2006 年 1 月", "hs300": "2006 年 1 月", "zz500": "2007 年 1 月"}     # 2026-12-26 实测
+
+
+def _history_pools() -> list[PoolDef]:
+    """按当时的成分股：Baostock 有历史名单的三个指数。"""
+    from ... import screen
+    out = []
+    for index, (name, _) in index_history.INDEXES.items():
+        u = screen.UNIVERSES.get(index)
+        out.append(PoolDef(index + HISTORY_SUFFIX, f"{name}（按当时的成分股）", "CN", "history",
+                           HISTORY_HELP.format(name=name, first=HISTORY_FIRST.get(index, "2006 年")),
+                           benchmark=u.benchmark if u else ""))
+    return out
+
+
 def catalog() -> list[PoolDef]:
-    pools = _index_pools()
+    pools = _index_pools() + _history_pools()
     pools.append(PoolDef("sp500", "标普500", "US", "static",
                          "美国市值最大的约 500 家公司。名单取自维基百科 List of S&P 500 companies（2026-11-30 读取，"
                          "存在 backtest/rl_universe.json）；同一家公司的第二类股票（GOOG、FOX、NWS）不重复取。",
@@ -118,6 +170,26 @@ def index_members(pdef: PoolDef) -> tuple[list[str], int, str]:
     members = ds.get_index_members(pdef.board, pdef.min_total)
     src = f"腾讯行情的指数板块 {pdef.board}，{date.today().isoformat()} 取的当天名单"
     return sorted(members.symbols), int(members.missing), src
+
+
+def fetch_history(index: str, old, root: Path, job: Job | None = None):
+    """联网：用 Baostock 取（或接着取）一个指数的历史成分股，每查完一格就存一次。测试里换成替身。
+    没装客户端、连不上、被限制时抛 DataError（原话照给，不重试、不绕，见 data/bs_client.py）。"""
+    from ...data import bs_client
+    ok, why = bs_client.available()
+    if not ok:
+        raise bs_client.BaostockError(why, "unavailable")
+
+    def tell(p: dict) -> None:
+        if job is not None:
+            job.check()                                              # 用户叫停：到这一格为止的已经存下了
+            job.progress(done=p["done"], total=p["total"], stage="名单",
+                         message=f"在取{p['name']}的历史成分股：查到 {p['day']}，记下 {p['changes']} 次调整")
+
+    members_dir = root / "members"
+    with bs_client.Session(bs_client.Usage(root / "baostock_usage.json")) as session:
+        return index_history.build(session.members, index, old=old, progress=tell,
+                                   checkpoint=lambda h: index_history.save(members_dir, h), source=bs_client.SOURCE)
 
 
 def parse_custom(symbols: list[str]) -> tuple[list[str], str]:
@@ -290,6 +362,7 @@ class Panel:
     dn_close: np.ndarray
     notes: list[str] = field(default_factory=list)
     version: str = ""
+    member: np.ndarray | None = None    # 日期 × 股票：那天在不在名单里（只有「按当时的成分股」的池有，别的池是 None）
 
     @property
     def raw_close(self) -> np.ndarray:
@@ -298,6 +371,11 @@ class Panel:
     @property
     def valid(self) -> np.ndarray:
         return np.isfinite(self.close)
+
+    @property
+    def eligible(self) -> np.ndarray:
+        """那天能参加排名、分组、选股的格子：有行情，而且（有名单的池）那天在名单里。"""
+        return self.valid if self.member is None else self.valid & self.member
 
     def __len__(self) -> int:
         return len(self.dates)
@@ -315,7 +393,8 @@ class Panel:
         s = slice(max(0, i0), i1 + 1)
         return Panel(self.pool, self.market, self.symbols, self.names, self.lots, self.dates[s], self.open[s],
                      self.high[s], self.low[s], self.close[s], self.volume[s], self.factor[s], self.up_open[s],
-                     self.dn_open[s], self.up_close[s], self.dn_close[s], list(self.notes), self.version)
+                     self.dn_open[s], self.up_close[s], self.dn_close[s], list(self.notes), self.version,
+                     None if self.member is None else self.member[s])
 
     def until(self, day) -> "Panel":
         return self.slice(0, self.index_of(day))
@@ -330,6 +409,10 @@ class Panel:
             return self.raw_close
         if name == "amount":
             return self.raw_close * self.volume
+        if name == "member":
+            if self.member is None:
+                raise ResearchError("这个股票池没有按日期的名单（只有「按当时的成分股」的池有 member）")
+            return self.member.astype(float)
         return getattr(self, name)
 
 
@@ -354,6 +437,48 @@ def limit_flags(sym: Symbol, raw_open: np.ndarray, raw_close: np.ndarray, factor
         lu = np.floor(prev * (1 + pct) * k + 0.5 + 1e-9) / k
         ld = np.floor(prev * (1 - pct) * k + 0.5 + 1e-9) / k
         return (raw_open >= lu - 1e-6, raw_open <= ld + 1e-6, raw_close >= lu - 1e-6, raw_close <= ld + 1e-6)
+
+
+HISTORY_SIZE = {"sz50_hist": 200, "hs300_hist": 900, "zz500_hist": 2000}     # 还没取名单时估下载量用：进过名单的大约几只
+
+
+def history_member(hist, dates: np.ndarray, symbols: list[str]) -> tuple[np.ndarray, list[str]]:
+    """历史成分股 → 面板上的「那天在不在名单里」（日期 × 股票）和给人看的说明。
+
+    名单查到的那天以后再过 STALE_DAYS 天的日子、第一份名单以前的日子，都没有名单：整行是假，不参加计算。"""
+    dates = np.asarray(dates).astype("datetime64[D]")
+    member = hist.mask(dates, symbols)
+    last_ok = np.datetime64(hist.checked_to, "D") + np.timedelta64(STALE_DAYS, "D")
+    stale = dates > last_ok
+    member[stale] = False
+    everyone = hist.union()
+    listed = hist.mask(dates, everyone).sum(axis=1)             # 每天名单里该有几只（不管有没有存下日线）
+    listed[stale] = 0
+    have = member.sum(axis=1)
+    days = np.flatnonzero(listed > 0)
+    notes = [f"名单按当时的成分股算：{hist.source or '历史成分股'}，第一份是 {hist.first}，查到 {hist.checked_to}，"
+             f"其间记下 {len(hist.changes)} 次调整。每天只有当天名单里的股票参加排名、分组、选股和等权基准；"
+             "没进名单以前、调出以后的行情只用来算指标（滚动窗口、收益）。"]
+    absent = [s for s in everyone if s not in set(symbols)]
+    if len(days):
+        share = have[days] / listed[days]
+        worst = int(days[int(np.argmin(share))])
+        typical = int(np.median(listed[days]))
+        text = (f"历史上进过名单的 {len(everyone)} 只里，面板里有 {len(everyone) - len(absent)} 只；每天名单里约 {typical} 只。")
+        if absent:
+            text += (f"没有存下日线的 {len(absent)} 只（代码后来换了的公司、数据源没有的，或者这次没取到）在名单里的那些日子缺着："
+                     f"按天算，名单里的股票平均有 {share.mean():.1%} 在面板里，最少的一天 {share.min():.1%}（{day_str(dates[worst])}）。")
+        notes.append(text)
+    notes.append("幸存者偏差比用今天的名单小，但没有消掉：缺着的那几只多半正是后来出了事的；"
+                 "退市、换了代码的持仓在回测里按最后一个收盘价了结，实际可能拿不到这个价。")
+    first = np.datetime64(hist.first, "D")
+    if len(dates) and dates[0] < first:
+        notes.append(f"{hist.first} 以前没有名单，那段日子不参加计算（行情仍然用来给指标预热）。")
+    if stale.any():
+        notes.append(f"名单只查到 {hist.checked_to}：{day_str(dates[int(np.argmax(stale))])} 起的日子没有名单，不参加计算。"
+                     "在数据仓里再点一次下载会接着取名单。")
+    notes.append("公式里先做截面运算（cs_rank 这类）、外面再套滚动窗口的，一只股票进名单以后要攒够窗口那么多天才有值。")
+    return member, notes
 
 
 # ---------------------------------------------------------------- 仓库 ----
@@ -402,12 +527,15 @@ class Warehouse:
     def __init__(self, root: Path, db: ResearchDB, fetch: Callable[[str, date], Bars] = fetch_bars,
                  members: Callable[[PoolDef], tuple[list[str], int, str]] = index_members,
                  quotes: Callable[[list[str]], dict[str, dict]] = quote_info,
-                 pause: float = PAUSE, retry_waits: tuple[float, ...] = RETRY_WAITS) -> None:
+                 pause: float = PAUSE, retry_waits: tuple[float, ...] = RETRY_WAITS,
+                 history: Callable = fetch_history) -> None:
         self.root = root
         self.bars_dir = root / "bars"
         self.bars_dir.mkdir(parents=True, exist_ok=True)
+        self.members_dir = root / "members"               # 历史成分股（按当时的成分股的池用）
+        self._history_stamps: dict[str, tuple] = {}
         self.db = db
-        self.fetch, self.members, self.quotes = fetch, members, quotes
+        self.fetch, self.members, self.quotes, self.history = fetch, members, quotes, history
         self.pause, self.retry_waits = pause, retry_waits
         self._panel_lock = threading.Lock()
         self._panels: dict[str, Panel] = {}           # 最近读过的面板（每个池一个），数据变了就作废
@@ -438,7 +566,8 @@ class Warehouse:
                                "start": old.get("start", DEFAULT_START)})
 
     def delete_pool(self, pool_id: str) -> dict:
-        """删掉这个池和只属于它的数据文件（别的池也用到的股票留着）。"""
+        """删掉这个池和只属于它的数据文件（别的池也用到的股票留着）。历史成分股的名单文件不删：
+        它很小，重新取一遍要向 Baostock 查几百次。"""
         pool = self.pool(pool_id)
         if pool is None:
             raise ResearchError("没有这个股票池")
@@ -512,7 +641,14 @@ class Warehouse:
         if not row or not row.get("bars"):
             return False
         covers = bool(row.get("exhausted")) or (row.get("start") or "9999") <= start.isoformat()
-        return covers and float(row.get("fetched_at") or 0) >= settled_cutoff(market, now).timestamp()
+        fetched = float(row.get("fetched_at") or 0)
+        if covers and row.get("last") and fetched:
+            # 很久没有行情的（退市、换了代码、长期停牌）：上次取的时候就已经没有新的了，隔一个月再看一次
+            moment = (now or datetime.now(MARKET_TZ[market])).timestamp()
+            gone = (datetime.fromtimestamp(fetched).date() - parse_day(row["last"])).days > GONE_DAYS
+            if gone and moment - fetched < RECHECK_GONE:
+                return True
+        return covers and fetched >= settled_cutoff(market, now).timestamp()
 
     # ---- 下载 ----
     def prepare_download(self, pool_id: str, start_text: str | None = None, symbols: list[str] | None = None,
@@ -534,7 +670,8 @@ class Warehouse:
 
     def estimate(self, pool: dict, start: date) -> dict:
         n = len(pool.get("members") or []) or {"sz50": 50, "hs300": 300, "zz500": 500, "cyb_index": 100,
-                                               "kc50": 50, "zz1000": 1000, "sp500": 500}.get(pool["id"], 100)
+                                               "kc50": 50, "zz1000": 1000, "sp500": 500,
+                                               **HISTORY_SIZE}.get(pool["id"], 100)
         years = max(0.1, (date.today() - start).days / 365.25)
         size = int(n * years * 245 * BYTES_PER_BAR)
         free = shutil.disk_usage(self.root).free
@@ -547,6 +684,14 @@ class Warehouse:
             raise ResearchError("没有这个股票池")
         start = parse_day(pool.get("start") or DEFAULT_START)
         notes: list[str] = []
+        if pool["kind"] == "history":
+            job.progress(stage="名单", message="在取历史成分股（Baostock）")
+            hist, more = self._refresh_history(job, pool_id)
+            notes += more
+            names = {**hist.names, **{k: v for k, v in (pool.get("names") or {}).items() if v}}
+            pool = self.save_pool(dict(pool, members=hist.union(), names=names, missing=0, members_at=now_iso(),
+                                       members_source=f"{hist.source}，{hist.first} 起，查到 {hist.checked_to}",
+                                       history=dict(hist.counts(), index=hist.index, digest=hist.digest())))
         if pool["kind"] in ("index", "static"):
             job.progress(stage="名单", message="在取成分股名单")
             pdef = find_pool_def(pool_id)
@@ -565,10 +710,14 @@ class Warehouse:
         if not members:
             raise ResearchError("股票池是空的")
         rows = self.symbol_rows(members)
-        todo = [s for s in members if not self.is_fresh(rows.get(s), start, pool["market"])]
+        absent = [s for s in members if self.known_absent(rows.get(s), pool["kind"])]
+        todo = [s for s in members if s not in set(absent) and not self.is_fresh(rows.get(s), start, pool["market"])]
+        if absent:
+            notes.append(f"有 {len(absent)} 只数据源里没有日线（代码后来换了的公司、退市太早的），这次没再去取；"
+                         f"{RECHECK_GONE // 86400} 天后会再试一次。它们在名单里的那些日子缺着。")
         names = dict(pool.get("names") or {})
         need_info = [s for s in members if s not in names]
-        if need_info:
+        if need_info and pool["kind"] != "history":            # 历史成分股的名字名单里带着；退市的行情接口也查不到
             job.progress(stage="名单", message="在取名字和每手股数")
             info = self.quotes(need_info)
             for s, v in info.items():
@@ -603,6 +752,61 @@ class Warehouse:
         return {"pool": pool_id, "fetched": total - len(failed), "failed": failed, "skipped": len(members) - total,
                 "notes": notes + [survivor_note(pool.get("kind"))]}
 
+    # ---- 历史成分股 ----
+    def history_of(self, pool_id: str):
+        """这个池存下来的历史成分股；不是「按当时的成分股」的池、或者还没取过，返回 None。"""
+        index = history_index(pool_id)
+        if index is None:
+            return None
+        try:
+            return index_history.load(self.members_dir, index)
+        except DataError as exc:
+            raise ResearchError(f"{exc}。在数据仓里删掉这个池再下载一次") from None
+
+    def _history_stamp(self, pool_id: str) -> str:
+        """名单的内容摘要加查到哪天（都会改变面板上的名单）。文件没动就不重读；重存一遍内容没变的，摘要也不变。"""
+        index = history_index(pool_id)
+        if index is None:
+            return ""
+        try:
+            st = index_history.path_for(self.members_dir, index).stat()
+        except OSError:
+            return "none"
+        key = (st.st_mtime_ns, st.st_size)
+        hit = self._history_stamps.get(index)
+        if hit is None or hit[0] != key:
+            try:
+                hist = index_history.load(self.members_dir, index)
+                text = f"{hist.digest()}:{hist.checked_to}" if hist is not None else "none"
+            except DataError:
+                text = "broken"
+            hit = self._history_stamps[index] = (key, text)
+        return hit[1]
+
+    def known_absent(self, row: dict | None, kind: str | None, now: float | None = None) -> bool:
+        """按当时的成分股的池里，数据源明说没有的股票（换了代码的、退市太早的）：隔 RECHECK_GONE 再试一次，不用每次都去问。"""
+        if kind != "history" or not row or row.get("bars"):
+            return False
+        gone = any(w in (row.get("error") or "") for w in ("找不到", "没有取到", "无法识别"))
+        return gone and (now or time.time()) - float(row.get("error_at") or 0) < RECHECK_GONE
+
+    def _refresh_history(self, job: Job, pool_id: str):
+        """取（或接着取）名单。没取成时：已经存下的还能用就用它（说明里写清查到哪天），一份都没有就报错。"""
+        from .jobs import Cancelled
+        index = history_index(pool_id)
+        old = self.history_of(pool_id)
+        try:
+            hist = self.history(index, old, self.root, job)
+            index_history.save(self.members_dir, hist)
+            return hist, []
+        except Cancelled:
+            raise
+        except DataError as exc:
+            kept = self.history_of(pool_id)                      # 中途断的：断之前查完的那几格已经存下了
+            if kept is None:
+                raise ResearchError(f"历史成分股没取到：{exc}") from None
+            return kept, [f"历史成分股这次没更新完：{exc}。先用已经存下的（查到 {kept.checked_to}），再点一次下载会接着取"]
+
     def _fetch_with_retries(self, job: Job, sym: str, start: date, k: int, total: int) -> Bars | str:
         """取一只；失败了等一会儿再试。返回 Bars，或者（试完还不行时）数据源的原话。"""
         last = ""
@@ -630,7 +834,11 @@ class Warehouse:
             fresh = sum(1 for s in members if self.is_fresh(rows.get(s), parse_day(pool.get("start") or DEFAULT_START),
                                                             pool["market"]))
             errors = {s: r["error"] for s, r in rows.items() if r.get("error")}
+            absent = sum(1 for s in members if self.known_absent(rows.get(s), pool.get("kind")))
+            fresh += absent                                   # 数据源里没有的：现在没什么可取的，不算"该更新"
             out.append({
+                "history": pool.get("history"),               # 按当时的成分股的池：名单从哪天起、查到哪天、调整几次
+                "absent": absent,
                 "id": pool["id"], "name": pool["name"], "market": pool["market"], "kind": pool["kind"],
                 "members": len(members), "stored": len(stored), "fresh": fresh, "errors": len(errors),
                 "first": min((r["first"] for r in stored if r.get("first")), default=None),
@@ -659,7 +867,8 @@ class Warehouse:
                           "fetched_at": datetime.fromtimestamp(r["fetched_at"]).isoformat(timespec="seconds")
                           if r.get("fetched_at") else None})
         return {"pool": {k: pool.get(k) for k in ("id", "name", "market", "kind", "members_source", "members_at",
-                                                    "start", "missing")}, "symbols": items, "notes": [survivor_note(pool.get("kind"))]}
+                                                    "start", "missing", "history")}, "symbols": items,
+                "notes": [survivor_note(pool.get("kind"))]}
 
     # ---- 读成面板 ----
     def _forget(self, pool_id: str) -> None:
@@ -668,7 +877,9 @@ class Warehouse:
 
     def data_version(self, pool: dict) -> str:
         rows = self.symbol_rows(pool.get("members") or [])
-        return digest(sorted((s, r.get("fetched_at"), r.get("last")) for s, r in rows.items() if r.get("bars")))
+        parts = sorted((s, r.get("fetched_at"), r.get("last")) for s, r in rows.items() if r.get("bars"))
+        stamp = self._history_stamp(str(pool.get("id") or ""))
+        return digest(parts + [("history", stamp)] if stamp else parts)      # 没有名单的池：和以前算出来的一样
 
     def panel(self, pool_id: str) -> Panel:
         """整个池存下来的日线，读成面板（缓存一份，数据变了就重读）。没存的股票不进面板，写在 notes 里。"""
@@ -719,11 +930,20 @@ class Warehouse:
                          ("…" if len(missing) > 8 else ""))
         if pool.get("market") == "HK" and any(not (pool.get("lots") or {}).get(s) for s, _, _ in loaded):
             notes.append("有的港股没取到每手股数，按 100 股算")
-        notes.append(survivor_note(pool.get("kind")))
+        member = None
+        symbols = [s for s, _, _ in loaded]
+        if pool.get("kind") == "history":
+            hist = self.history_of(pool["id"])
+            if hist is None:
+                raise ResearchError("这个股票池的历史成分股没有存下来，先在数据仓里下载")
+            member, more = history_member(hist, dates, symbols)
+            notes += more
+        else:
+            notes.append(survivor_note(pool.get("kind")))
         names = pool.get("names") or {}
-        return Panel(pool["id"], pool["market"], [s for s, _, _ in loaded], [names.get(s, "") for s, _, _ in loaded],
+        return Panel(pool["id"], pool["market"], symbols, [names.get(s, "") for s in symbols],
                      lots, dates, mats["open"], mats["high"], mats["low"], mats["close"], mats["volume"], mats["factor"],
-                     flags["up_open"], flags["dn_open"], flags["up_close"], flags["dn_close"], notes, version)
+                     flags["up_open"], flags["dn_open"], flags["up_close"], flags["dn_close"], notes, version, member)
 
     # ---- 导出 ----
     def export_symbol_csv(self, symbol: str) -> str:
@@ -741,12 +961,15 @@ class Warehouse:
         return "\n".join(lines) + "\n"
 
     def export_panel_csv(self, pool_id: str, field_name: str = "close") -> str:
-        if field_name not in ("open", "high", "low", "close", "volume", "raw_close", "amount", "factor"):
-            raise ResearchError("能导出的字段：open high low close volume raw_close amount factor")
+        if field_name not in ("open", "high", "low", "close", "volume", "raw_close", "amount", "factor", "member"):
+            raise ResearchError("能导出的字段：open high low close volume raw_close amount factor"
+                                "（按当时的成分股的池还有 member：那天在不在名单里，1 / 0）")
         p = self.panel(pool_id)
         m = p.field(field_name)
         head = "date," + ",".join(p.symbols)
         lines = [f"# 股票池 {p.pool}，字段 {field_name}（open/high/low/close 是复权价），空格表示那天没有行情", head]
+        if field_name == "member":
+            lines[0] = f"# 股票池 {p.pool}，字段 member：那天在不在名单里（1 在，0 不在）；名单的来源和查到哪天见这个池的说明"
         for i in range(len(p.dates)):
             lines.append(day_str(p.dates[i]) + "," + ",".join("" if not np.isfinite(v) else f"{v:.6g}" for v in m[i]))
         return "\n".join(lines) + "\n"

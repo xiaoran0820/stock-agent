@@ -20,6 +20,23 @@ CONCLUSION = ("这个项目自己的结论：35 种强化学习练法、38 个�
               "没有一种稳定跑赢买入持有。")
 
 
+def only_members(panel, x: np.ndarray) -> np.ndarray:
+    """有名单的面板（「按当时的成分股」的池）：不在当天名单里的格子换成 NaN——排名、分组、选股只在当天的成分股里做。
+    别的面板原样返回。按时间算的（滚动窗口、收益）不要过这个函数：进名单以前的行情也是当时看得到的。"""
+    member = getattr(panel, "member", None)
+    return x if member is None else np.where(member, x, np.nan)
+
+
+def listed_count(panel) -> int | None:
+    """有名单的面板：每天名单里大约几只（中位数）。别的面板返回 None——它们的"几只"就是面板里的列数。"""
+    member = getattr(panel, "member", None)
+    if member is None:
+        return None
+    per_day = member.sum(axis=1)
+    per_day = per_day[per_day > 0]
+    return int(np.median(per_day)) if len(per_day) else 0
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 

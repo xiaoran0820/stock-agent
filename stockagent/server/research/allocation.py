@@ -12,6 +12,7 @@
   过去的平均收益误差很大，结果对它很敏感，这是这个办法出名的毛病。
 - 历史模拟：每 rebalance 个交易日按当天收盘以前的数据重新分一次，第二天起按日收益漂移；不算成本、不按 A 股规矩撮合
   （那些在组合回测里算），只用来比几种分法本身的波动、回撤和换手。
+- 有名单的池（按当时的成分股）：每次调整只在当天名单里的股票之间分，调出名单的下一次调整就不拿了。
 """
 
 from __future__ import annotations
@@ -203,6 +204,8 @@ def simulate(panel, spec: dict, job=None) -> dict:
     cols = pick(panel, spec["symbols"])
     names = [panel.symbols[j] for j in cols]
     ret = daily_returns(panel)[:, cols]
+    member = getattr(panel, "member", None)
+    mem = None if member is None else member[:, cols]
     t_len, n = ret.shape
     lb, every = spec["lookback"], spec["rebalance"]
     start = panel.first_on_or_after(spec["start"]) if spec["start"] else 0
@@ -233,7 +236,7 @@ def simulate(panel, spec: dict, job=None) -> dict:
             if job is not None:
                 job.check()
                 job.progress(nxt, len(schedule), "配置", f"第 {nxt} / {len(schedule)} 次调整")
-            use, cov, mu, rho = estimate(ret[t - lb + 1:t + 1], spec["shrink"])
+            use, cov, mu, rho = estimate(_listed(ret[t - lb + 1:t + 1], mem, t), spec["shrink"])
             if len(use) < 2:
                 skipped += 1
                 continue
@@ -260,7 +263,7 @@ def simulate(panel, spec: dict, job=None) -> dict:
         peak = np.maximum.accumulate(eq)
         out_methods.append({"id": m, "name": METHODS[m]["name"], "explain": METHODS[m]["explain"], "summary": st,
                             "equity": nums(eq), "drawdown": nums(eq / peak - 1)})
-    latest = _latest(panel, ret, cols, spec, methods)
+    latest = _latest(panel, ret, cols, spec, methods, mem)
     notes = [f"区间 {day_str(dates[0])} ~ {day_str(dates[-1])}，{n} 只，回看 {lb} 天，每 {every} 个交易日调整一次，"
              f"共 {len(schedule)} 次。按当天收盘价调整，不算成本，也没按 A 股涨跌停、整手的规矩（组合回测里算）。"]
     if spec["shrink"] == "ledoit_wolf" and rhos:
@@ -277,6 +280,11 @@ def simulate(panel, spec: dict, job=None) -> dict:
             "notes": notes}
 
 
+def _listed(window: np.ndarray, mem: np.ndarray | None, t: int) -> np.ndarray:
+    """回看窗口里，第 t 天不在名单里的股票整列换成 NaN（这一次不参加）；没有名单的池原样返回。"""
+    return window if mem is None else np.where(mem[t], window, np.nan)
+
+
 def pick(panel, symbols: list[str] | None) -> list[int]:
     if not symbols:
         if len(panel.symbols) > MAX_ASSETS:
@@ -289,10 +297,10 @@ def pick(panel, symbols: list[str] | None) -> list[int]:
     return [where[s] for s in symbols]
 
 
-def _latest(panel, ret: np.ndarray, cols: list[int], spec: dict, methods: list[str]) -> dict:
+def _latest(panel, ret: np.ndarray, cols: list[int], spec: dict, methods: list[str], mem: np.ndarray | None = None) -> dict:
     """用最后一天以前的回看窗口分一次：各只的权重、风险贡献、波动率，组合的预期波动。"""
     t = len(ret) - 1
-    use, cov, mu, _ = estimate(ret[t - spec["lookback"] + 1:t + 1], spec["shrink"])
+    use, cov, mu, _ = estimate(_listed(ret[t - spec["lookback"] + 1:t + 1], mem, t), spec["shrink"])
     ppy = factor_mod.periods_per_year(panel.market)
     if len(use) < 2:
         return {"date": day_str(panel.dates[t]), "rows": [], "methods": []}

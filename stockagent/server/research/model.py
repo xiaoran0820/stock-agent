@@ -23,7 +23,7 @@ import numpy as np
 
 from . import factor as factor_mod
 from . import formula as formula_mod
-from .common import ResearchError, day_str, num
+from .common import ResearchError, day_str, num, only_members
 from .formula import MIN_NAMES, cs_rank
 
 KINDS = ("ridge", "logistic")
@@ -44,7 +44,8 @@ def features(panel, formulas: list[str], params: dict | None = None) -> np.ndarr
     """日期 × 股票 × 特征：每个公式按天排名后减 0.5。"""
     t, n = panel.close.shape
     if t * n * len(formulas) > MAX_CELLS:
-        raise ResearchError("数据太多：少用几个特征，或者换小一点的股票池")
+        raise ResearchError("数据太多：少用几个特征，或者换小一点的股票池"
+                            + ("（按当时的成分股的池里，进过名单的股票都占一列）" if getattr(panel, "member", None) is not None else ""))
     out = np.full((t, n, len(formulas)), np.nan)
     for j, f in enumerate(formulas):
         out[:, :, j] = cs_rank(formula_mod.evaluate(panel, f, params)) - 0.5
@@ -55,7 +56,7 @@ def features(panel, formulas: list[str], params: dict | None = None) -> np.ndarr
 
 def targets(panel, horizon: int, execution: str, kind: str) -> np.ndarray:
     """训练的目标（日期 × 股票）：之后 horizon 天收益的截面排名减 0.5；逻辑回归换成 1（前一半）/ 0（后一半）。"""
-    r = cs_rank(factor_mod.forward_returns(panel, horizon, execution)) - 0.5
+    r = cs_rank(only_members(panel, factor_mod.forward_returns(panel, horizon, execution))) - 0.5
     if kind == "logistic":
         with np.errstate(invalid="ignore"):
             r = np.where(r > 0, 1.0, np.where(r < 0, 0.0, np.nan))

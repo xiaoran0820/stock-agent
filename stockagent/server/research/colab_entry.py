@@ -35,6 +35,8 @@ def pack_panel(panel) -> bytes:
     info = {"pool": panel.pool, "market": panel.market, "symbols": list(panel.symbols), "names": list(panel.names),
             "notes": list(panel.notes), "version": panel.version}
     arrays = {k: np.ascontiguousarray(getattr(panel, k)) for k in ARRAYS}
+    if getattr(panel, "member", None) is not None:           # 有名单的池才写这一项（没有的话文件和以前一模一样）
+        arrays["member"] = np.ascontiguousarray(panel.member, dtype=bool)
     arrays["dates"] = np.asarray(panel.dates).astype("datetime64[D]").astype("int64")
     arrays["info"] = np.frombuffer(json.dumps(info, ensure_ascii=False).encode("utf-8"), dtype=np.uint8)
     buf = io.BytesIO()
@@ -50,12 +52,14 @@ def unpack_panel(src) -> Panel:
         info = json.loads(bytes(z["info"]).decode("utf-8"))
         a = {k: z[k] for k in ARRAYS}
         dates = z["dates"].astype("datetime64[D]")
+        member = z["member"].astype(bool) if "member" in z.files else None
     t, n = a["close"].shape
-    if len(dates) != t or len(info["symbols"]) != n or len(info["names"]) != n:
+    if len(dates) != t or len(info["symbols"]) != n or len(info["names"]) != n or \
+            (member is not None and member.shape != (t, n)):
         raise ResearchError("数据文件里的日期、股票和价格对不上")
     return Panel(info["pool"], info["market"], list(info["symbols"]), list(info["names"]), a["lots"], dates,
                  a["open"], a["high"], a["low"], a["close"], a["volume"], a["factor"], a["up_open"], a["dn_open"],
-                 a["up_close"], a["dn_close"], list(info.get("notes") or []), str(info.get("version") or ""))
+                 a["up_close"], a["dn_close"], list(info.get("notes") or []), str(info.get("version") or ""), member)
 
 
 def cut_rows(t_len: int, point: float) -> int:

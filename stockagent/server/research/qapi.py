@@ -69,7 +69,9 @@ def _reset() -> None:
 class Bars:
     """`q.data(...)` 的结果。.open .high .low .close 是复权价（相当于分红再投资），.volume 成交量（股），
     .factor 复权因子，.raw_close 当时的真实股价，都是日期 × 股票的表，没有行情的格子是 NaN；
-    .names、.lots（每手股数）、.market、.pool、.annualization（一年几根）、.notes；.long() 是长表。"""
+    .names、.lots（每手股数）、.market、.pool、.annualization（一年几根）、.notes；.long() 是长表。
+    .member：按当时的成分股的池才有（别的池是 None），日期 × 股票的真假表——那天在不在名单里。
+    这种池里放的是历史上进过名单的全部股票，自己做排名、选股时先用它筛，例如 `bars.close.where(bars.member)`。"""
 
     def __init__(self, panel, notes: list[str]) -> None:
         import pandas as pd
@@ -81,6 +83,8 @@ class Bars:
         for k in ("open", "high", "low", "close", "volume", "factor"):
             setattr(self, k, pd.DataFrame(getattr(panel, k), index=idx, columns=cols))
         self.raw_close = pd.DataFrame(panel.raw_close, index=idx, columns=cols)
+        member = getattr(panel, "member", None)
+        self.member = None if member is None else pd.DataFrame(member, index=idx, columns=cols).astype(bool)
         self.names = dict(zip(panel.symbols, panel.names))
         self.lots = {s: int(n) for s, n in zip(panel.symbols, panel.lots)}
         self.market, self.pool = panel.market, panel.pool
@@ -104,7 +108,11 @@ class Bars:
 
     def __repr__(self) -> str:
         p = self.panel
-        head = (f"{p.pool}：{len(p.symbols)} 只，{str(p.dates[0])[:10]} ~ {str(p.dates[-1])[:10]}，{len(p.dates)} 个交易日"
+        size = f"{len(p.symbols)} 只"
+        if self.member is not None:
+            per_day = self.member.sum(axis=1)
+            size = f"进过名单的 {len(p.symbols)} 只（每天名单里约 {int(per_day[per_day > 0].median()) if (per_day > 0).any() else 0} 只，见 .member）"
+        head = (f"{p.pool}：{size}，{str(p.dates[0])[:10]} ~ {str(p.dates[-1])[:10]}，{len(p.dates)} 个交易日"
                 f"（复权价；一年按 {self.annualization} 根算）")
         return "\n".join([head] + [f"· {n}" for n in self.notes])
 
@@ -134,6 +142,8 @@ def _pick(panel, wanted: list[str]):
     idx = [panel.symbols.index(c) for c in codes]
     cut = {k: getattr(panel, k)[:, idx] for k in ("open", "high", "low", "close", "volume", "factor",
                                                   "up_open", "dn_open", "up_close", "dn_close")}
+    if panel.member is not None:
+        cut["member"] = panel.member[:, idx]
     return replace(panel, symbols=codes, names=[panel.names[j] for j in idx], lots=panel.lots[idx], **cut)
 
 

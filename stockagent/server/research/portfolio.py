@@ -10,6 +10,11 @@
   同一只股票当天不会又买又卖，所以自然满足（代码里仍然按当天买入的数量拦着）。
 - 价格用复权价（等于分红再投资）；股数、按股收的费用、每手多少股按当时的真实股价折算（真实价 = 复权价 / 复权因子）。
 - 很小的调整不做：要买卖的金额不到组合的 min_trade（默认 0.1%）就不动；清仓不受这个限制。
+- 拿着的股票连着 `GONE_AFTER` 个交易日没有行情（多半是退市了，或者换了代码）：按最后一个收盘价了结，不算费用和滑点，
+  钱回到现金里。只看过去——不用"它以后再也没有行情"这件当时不知道的事；真退市的实际拿到的可能不是这个价，
+  了结了几只写在结果的说明里。2026-12-26 加：按当时的成分股回测时退市的股票也在池里，不了结的话钱会一直压在上面。
+- 有名单的池（`panel.member`，按当时的成分股）：打分已经只在当天的成分股里有值，所以调出名单的持仓在下一次调仓卖掉；
+  两个不算成本的基准也只分给决定那天在名单里的股票。
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ from .common import ResearchError, day_str
 
 REASON_REBALANCE = "调仓"
 REASON_RETRY = "补单"           # 前几天没成交（涨跌停、停牌），之后补上的
+REASON_GONE = "一年没有行情，了结"
+GONE_AFTER = 250                # 拿着的股票连着这么多个交易日没有行情就了结（一年左右；重组停牌几个月的不算）
 
 
 @dataclass
@@ -94,6 +101,7 @@ class Result:
     costs: dict = field(default_factory=lambda: {"commission": 0.0, "duty": 0.0, "other": 0.0, "slippage": 0.0})
     pnl: np.ndarray | None = None            # 每只股票的盈亏（已平仓 + 期末持仓按收盘价估值）
     first_trade: int | None = None
+    settled: list[dict] = field(default_factory=list)     # 一年没有行情、按最后一个收盘价了结的持仓
 
 
 def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) -> Result:
@@ -121,6 +129,8 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
     pending: set[int] = set()
     open_trade: dict[int, dict] = {}
     pnl = np.zeros(n)
+    has_bar = np.isfinite(panel.close)
+    idle = np.zeros(n, dtype=int)             # 每只股票已经连着几个交易日没有行情（买得进的那天一定有行情，从 0 数起）
 
     def order(i: int, j: int, side: str, px: float, shares: float, reason: str) -> None:
         nonlocal cash
@@ -160,6 +170,29 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
                            "reason": reason, "volume_share": shares / v if np.isfinite(v) and v > 0 else None})
         if res.first_trade is None:
             res.first_trade = i
+
+    def settle(i: int, j: int) -> None:
+        """拿着的股票连着 GONE_AFTER 个交易日没有行情：按最后一个收盘价了结（不是真的卖出，不算费用和滑点）。"""
+        nonlocal cash
+        seen = np.flatnonzero(has_bar[:i + 1, j] & np.isfinite(factor[:i + 1, j]))
+        if not len(seen):
+            return
+        k = int(seen[-1])
+        px, fac = float(panel.close[k, j]), float(factor[k, j])
+        shares, amount = float(units[j] * fac), float(units[j] * px)
+        cash += amount
+        tr = open_trade.pop(j)
+        tr["proceeds"] += amount
+        tr["sold"] += shares
+        units[j] = 0.0
+        pending.discard(j)
+        _close_trade(res, panel, tr, i, px / fac, REASON_GONE)
+        pnl[j] += tr["proceeds"] - tr["cost"]
+        res.orders.append({"index": i, "date": day_str(panel.dates[i]), "symbol": panel.symbols[j], "side": "sell",
+                           "price": px, "raw_price": px / fac, "shares": shares, "amount": amount, "fee": 0.0,
+                           "reason": REASON_GONE, "volume_share": None})
+        res.settled.append({"date": day_str(panel.dates[i]), "symbol": panel.symbols[j],
+                            "last_bar": day_str(panel.dates[k]), "amount": amount})
 
     def block(i: int, j: int, side: str, why: str) -> None:
         res.blocked[why] += 1
@@ -233,6 +266,9 @@ def run(panel, decisions: dict[int, np.ndarray], cfg: Config, i0: int, i1: int) 
 
     for k, i in enumerate(range(i0, i1 + 1)):
         bought[:] = 0.0
+        idle = np.where(has_bar[i], 0, idle + 1)
+        for j in np.flatnonzero((units > 0) & (idle >= GONE_AFTER)):
+            settle(i, int(j))
         decided = decisions.get(i - 1) if at_open else decisions.get(i)
         if decided is not None:
             target = np.asarray(decided, dtype=float)
@@ -326,8 +362,12 @@ def schedule(score: np.ndarray, first: int, last: int, every: int, need: int) ->
 
 def frictionless(panel, days: list[int], i0: int, i1: int, execution: str, rebalance: bool) -> np.ndarray:
     """不算成本的等权：在第一个成交日把钱平均分给当天能买的股票；rebalance=True 时每个成交日都重新分平。
-    days 是成交日（不是决定日）。返回第 i0~i1 行的净值（起点 1）。"""
+    days 是成交日（不是决定日）。返回第 i0~i1 行的净值（起点 1）。
+    有名单的池：只分给决定那天（开盘成交是前一天收盘后定的）在名单里的；不重新分平的那条买了就一直拿着，
+    后来退市的按最后一个收盘价留在净值里。"""
     px = panel.open if execution == "next_open" else panel.close
+    member = getattr(panel, "member", None)
+    lag = 1 if execution == "next_open" else 0
     mark = pd.DataFrame(panel.close).ffill().to_numpy()
     units = np.zeros(panel.close.shape[1])
     cash = 1.0
@@ -337,6 +377,8 @@ def frictionless(panel, days: list[int], i0: int, i1: int, execution: str, rebal
     for k, i in enumerate(range(i0, i1 + 1)):
         if i in marks and (first or rebalance):
             ok = np.isfinite(px[i])
+            if member is not None:
+                ok = ok & member[max(0, i - lag)]
             if ok.any():
                 total = cash + float(np.nansum(units * np.where(ok, px[i], mark[i])))
                 units = np.where(ok, total / ok.sum() / np.where(ok, px[i], 1.0), 0.0)

@@ -189,6 +189,7 @@ class _Evaluator:
     def __init__(self, panel) -> None:
         self.p = panel
         self.valid = panel.valid
+        self.member = getattr(panel, "member", None)      # 有名单的池：截面运算只在当天的成分股里做
         self.count = 0
         self.windows: list[int] = []
 
@@ -260,6 +261,8 @@ class _Evaluator:
         if name in ("cs_rank", "cs_zscore", "cs_demean"):
             need(1)
             x = _arr(a[0], name)
+            if self.member is not None:
+                x = np.where(self.member, x, np.nan)
             return {"cs_rank": cs_rank, "cs_zscore": cs_zscore, "cs_demean": cs_demean}[name](x)
         if name in ("abs", "log", "sqrt", "sign"):
             need(1)
@@ -410,6 +413,9 @@ def _run(panel, formula: str, params: dict | None) -> tuple[np.ndarray, "_Evalua
     out = np.asarray(value, dtype=float).copy()
     out[~np.isfinite(out)] = np.nan
     out[~panel.valid] = np.nan
+    member = getattr(panel, "member", None)
+    if member is not None:                               # 不在当天名单里的不出值（进名单以前的行情照样用来算窗口）
+        out[~member] = np.nan
     return out, ev
 
 

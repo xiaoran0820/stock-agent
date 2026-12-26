@@ -14,6 +14,9 @@
 
 - `bars` 和笔记本里 `q.data()` 的结果一样（.close .open .high .low .volume .factor .raw_close 是日期 × 股票的表，
   .names .lots .market .annualization），只有留出期以前的数据；`params` 是规格里的参数（数、字符串、真假）。
+- 「按当时的成分股」的池：`bars.member` 是日期 × 股票的真假表（那天在不在名单里；别的池是 None），表里有历史上进过名单的
+  全部股票。自己做排名、选股要先用它筛（`bars.close.where(bars.member)`）；不筛也不会算错人——返回的表里不在当天名单的
+  格子不算数（打分不参加选股，weights() 给的仓位留作现金），只是排名会把名单外的股票也排进去。
 - 某一天的值只能用那天及以前的数据。公式语言在写法上就保证了这一点，代码保证不了，所以用代码的因子评估、回测、扫描都查
   "偷看未来"（`library.lookahead`：截在 55%、75%、92% 处重算，截断点以前的值要一样），结果里写明过没过；没过的不能存进成果库。
 - 每算一次都换一个新的工作进程（上一次的变量、缓存带不过来）；任务叫停时先中断，2 秒没停就杀掉进程。
@@ -143,6 +146,7 @@ class _Panel:
         self.dates = np.array(d["dates"]).astype("datetime64[D]")
         for k in FIELDS:
             setattr(self, k, np.array(d[k], dtype=float))         # 拷一份：代码改了也不碰原来的
+        self.member = np.array(d["member"], dtype=bool) if d.get("member") is not None else None
         self.notes: list[str] = []
 
     @property
@@ -192,13 +196,18 @@ def tail(entry: str) -> str:
 # ---------------------------------------------------------------- 服务这边 ----
 
 def data_digest(panel) -> str:
-    """传给代码的那份行情的摘要（日期、代码、六个字段的字节）：同样的代码、参数、摘要，算出来的一样，不用重算。"""
+    """传给代码的那份行情的摘要（日期、代码、六个字段的字节）：同样的代码、参数、摘要，算出来的一样，不用重算。
+    有名单的池把名单也算进去（没有名单的池和以前算出来的一样）。"""
     import hashlib
     h = hashlib.sha256()
     h.update(np.asarray(panel.dates).astype("datetime64[D]").astype("int64").tobytes())
     h.update("\n".join(panel.symbols).encode("utf-8"))
     for k in FIELDS:
         h.update(np.ascontiguousarray(getattr(panel, k), dtype=float).tobytes())
+    member = getattr(panel, "member", None)
+    if member is not None:
+        h.update(b"member")
+        h.update(np.ascontiguousarray(member, dtype=bool).tobytes())
     return h.hexdigest()[:20]
 
 
@@ -208,6 +217,8 @@ def panel_inputs(panel) -> dict:
          "notes": list(panel.notes)}
     for k in FIELDS:
         d[k] = np.ascontiguousarray(getattr(panel, k), dtype=float)
+    if getattr(panel, "member", None) is not None:          # 按当时的成分股的池：代码里用 bars.member
+        d["member"] = np.ascontiguousarray(panel.member, dtype=bool)
     size = sum(d[k].nbytes for k in FIELDS)
     if size > MAX_BYTES:
         raise ResearchError(f"要传给 Python 代码的行情有 {size / 1e6:.0f} MB，超过了 {MAX_BYTES / 1e6:.0f} MB："
@@ -215,8 +226,9 @@ def panel_inputs(panel) -> dict:
     return d
 
 
-def align_frame(panel, frame, what: str = "打分表") -> np.ndarray:
-    """日期 × 股票的表对齐到面板：面板以外的日期、股票不要；对不上的格子、无穷大是 NaN。"""
+def align_frame(panel, frame, what: str = "打分表", keep_rows: bool = False) -> np.ndarray:
+    """日期 × 股票的表对齐到面板：面板以外的日期、股票不要；对不上的格子、无穷大是 NaN。
+    有名单的池：不在当天名单里的格子也是 NaN（打分不参加选股；weights() 给它的仓位不算，那部分留作现金）。"""
     import pandas as pd
     cols = [str(c) for c in frame.columns]
     if len(set(cols)) < len(cols):
@@ -230,6 +242,13 @@ def align_frame(panel, frame, what: str = "打分表") -> np.ndarray:
     out = f.reindex(index=pd.DatetimeIndex(panel.dates).as_unit("ns"), columns=list(panel.symbols)).to_numpy(dtype=float)
     out = np.array(out, dtype=float)                 # pandas 3 写时复制：to_numpy 给的可能是只读的
     out[~np.isfinite(out)] = np.nan
+    member = getattr(panel, "member", None)
+    if member is not None:
+        had = np.isfinite(out).any(axis=1)
+        out[~member] = np.nan
+        if keep_rows:                 # 目标仓位：那天给的全是名单外的股票，仍然是调仓日——全部留作现金，不是"不调仓"
+            emptied = had & ~np.isfinite(out).any(axis=1)
+            out[emptied[:, None] & member] = 0.0
     if not np.isfinite(out).any():
         raise ResearchError(f"{what}的日期和这个股票池的交易日对不上")
     return out
@@ -244,7 +263,7 @@ def align_payload(panel, payload, entry: str) -> np.ndarray:
     if values.ndim != 2 or values.shape != (len(dates), len(payload["symbols"])):
         raise ResearchError("代码算的结果形状不对")
     frame = pd.DataFrame(values, index=pd.DatetimeIndex(dates), columns=list(payload["symbols"]))
-    return align_frame(panel, frame, what=f"{entry}() 返回的表")
+    return align_frame(panel, frame, what=f"{entry}() 返回的表", keep_rows=entry == "weights")
 
 
 def explain(res, code: str, timeout: float) -> ResearchError:

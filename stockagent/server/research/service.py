@@ -26,7 +26,7 @@ from .jobs import Job, JobRunner
 from .library import Library, lookahead
 from .runs import Runs, fingerprint
 from .tries import Tries
-from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog
+from .warehouse import DEFAULT_START, Bars, Panel, Warehouse, catalog, holdout_pool
 
 
 MIN_INSAMPLE_DAYS = 250        # 设留出期时，它以前至少要留多少个交易日给平时的研究
@@ -39,7 +39,7 @@ CODE_CACHE = 8                 # Python 代码算的打分、偷看未来的检�
 class Research:
     def __init__(self, data_dir: Path, *, fetch: Callable[[str, date], Bars] | None = None,
                  members=None, quotes=None, pause: float | None = None, retry_waits: tuple | None = None,
-                 lanes: dict | None = None, runtime: Callable | None = None) -> None:
+                 lanes: dict | None = None, runtime: Callable | None = None, history: Callable | None = None) -> None:
         """runtime() 给运行环境的服务（app.state.runtime，没有就是 None）：Python 代码写的因子、策略在它的工作进程里跑。"""
         self.root = Path(data_dir) / "research"
         self.runtime = runtime or (lambda: None)
@@ -58,8 +58,10 @@ class Research:
             kw["pause"] = pause
         if retry_waits is not None:
             kw["retry_waits"] = retry_waits
+        if history is not None:
+            kw["history"] = history
         self.warehouse = Warehouse(self.root, self.db, **kw)
-        self.holdouts = Holdouts(self.db)
+        self.holdouts = Holdouts(self.db, alias=holdout_pool)      # 按当时的成分股的池和原来那个池共用留出期
         self.tries = Tries(self.db)
         self.runs = Runs(self.db, self.root)
         self.jobs = JobRunner(lanes)
@@ -505,7 +507,7 @@ class Research:
     # ---- 说明 ----
     def meta(self) -> dict:
         return {
-            "pools": [{"id": p.id, "name": p.name, "market": p.market, "kind": p.kind, "help": p.help}
+            "pools": [{"id": p.id, "name": p.name, "market": p.market, "kind": p.kind, "help": p.help + pool_blocker(p)}
                       for p in catalog()],
             "default_start": DEFAULT_START,
             "formula_doc": formula_mod.DOC,
@@ -524,6 +526,15 @@ class Research:
             "disclaimer": DISCLAIMER,
             "conclusion": CONCLUSION,
         }
+
+
+def pool_blocker(pdef) -> str:
+    """这个池现在下载不了的话，原因接在说明后面（按当时的成分股的池要装 Baostock 的客户端）。"""
+    if pdef.kind != "history":
+        return ""
+    from ...data import bs_client
+    ok, why = bs_client.available()
+    return "" if ok else f" 现在取不了名单：{why}。"
 
 
 def _pct(v) -> str:

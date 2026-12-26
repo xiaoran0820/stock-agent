@@ -12,7 +12,7 @@ import numpy as np
 from . import factor as factor_mod
 from . import model as model_mod
 from . import portfolio, pycode, report, specs
-from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, num, nums
+from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, listed_count, num, nums, only_members
 from .formula import MIN_NAMES
 
 BENCH_NAMES = {"strategy": "策略", "buy_hold": "买入持有（等权买入后不动）", "equal_weight": "等权（每次调仓重新分平）"}
@@ -29,6 +29,8 @@ def plan(panel, score: np.ndarray, first: int, spec: dict, i_from: int | None = 
          job=None, returns: np.ndarray | None = None) -> tuple[list[int], dict, list[str]]:
     """调仓日和每个调仓日的目标权重。i_from / i_to 限定决定日的范围（滚动验证分段用）。"""
     t_len = len(panel.dates)
+    if spec["signal"].get("entry") != "weights":          # 有名单的池：选股只在当天的成分股里（目标仓位对齐时已经筛过）
+        score = only_members(panel, score)
     start = panel.first_on_or_after(spec["start"]) if spec["start"] else 0
     lo = max(first, start, i_from or 0)
     hi = t_len - 2 if spec["execution"] == "next_open" else t_len - 1
@@ -120,6 +122,11 @@ def run(panel, score: np.ndarray, first: int, spec: dict, fit: dict | None = Non
     if sum(blocked.values()):
         notes.append(f"没成交的委托：涨停买不进 {blocked['limit_up']} 次、跌停卖不出 {blocked['limit_down']} 次、"
                      f"停牌 {blocked['suspended']} 次、钱不够一手 {blocked['unaffordable']} 次；涨跌停、停牌的之后每天再试。")
+    if res.settled:
+        names = "、".join(f"{x['symbol']}（最后一根 {x['last_bar']}）" for x in res.settled[:5])
+        notes.append(f"有 {len(res.settled)} 只持仓连着 {portfolio.GONE_AFTER} 个交易日没有行情（多半是退市，或者换了代码），"
+                     f"按最后一个收盘价了结、没算费用：{names}{'…' if len(res.settled) > 5 else ''}。"
+                     "真退市的实际拿到的可能不是这个价；了结以前那一年里每天补单都记了一次「停牌」。")
     notes += sim["notes"] + list(panel.notes) + [
         "两个基准都不算成本；策略算了佣金、印花税、规费和滑点。", DISCLAIMER, CONCLUSION]
     out["notes"] = notes
@@ -138,6 +145,7 @@ def settings(panel, spec: dict, days: list[int], fees) -> dict:
                   "params": sig["params"]}
     return {
         "pool": spec["pool"], "symbols": len(panel.symbols), "signal": signal,
+        **({} if listed_count(panel) is None else {"listed": listed_count(panel)}),
         "hold": spec["hold"], "keep": spec["keep"], "rebalance": spec["rebalance"], "weighting": spec["weighting"],
         "lookback": spec["lookback"], "max_weight": spec["max_weight"], "risk_aversion": spec["risk_aversion"],
         "execution": EXECUTION_TEXT[spec["execution"]], "capital": spec["capital"], "slippage_bps": spec["slippage_bps"],

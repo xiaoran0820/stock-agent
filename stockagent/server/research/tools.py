@@ -97,8 +97,11 @@ def make_tools(research) -> list[dict]:
         for p in research.warehouse.status():
             ho = research.holdouts.get(p["id"]) or {}
             out.append({k: p.get(k) for k in ("id", "name", "market", "kind", "stored", "first", "last", "needs_update")}
-                       | {"holdout_from": ho.get("start")})
-        return {"pools": out, "note": "留出期以后的数据平时的评估、回测都不用；要看留出期，用户在研究页里点「留出期验证」。"}
+                       | {"holdout_from": ho.get("start")} | ({"history": p["history"]} if p.get("history") else {}))
+        return {"pools": out, "note": "留出期以后的数据平时的评估、回测都不用；要看留出期，用户在研究页里点「留出期验证」。"
+                                      "kind 是 history 的池按当时的成分股算（名单的来源、从哪天起、查到哪天在 history 里）："
+                                      "stored 是历史上进过名单、存了日线的股票数，每天参加排名和选股的只有当天名单里的；"
+                                      "别的池用的是今天的名单，回测过去有幸存者偏差。"}
 
     def factor(args: dict) -> dict:
         no_code(args, "research_factor ")

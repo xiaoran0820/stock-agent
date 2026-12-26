@@ -20,7 +20,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, num, nums
+from .common import CONCLUSION, DISCLAIMER, ResearchError, day_str, listed_count, num, nums, only_members
 from .formula import MIN_NAMES
 
 PERIODS_PER_YEAR = {"CN": 244, "HK": 246, "US": 252}      # 和 markets.default_rules 的年化天数一致
@@ -158,6 +158,7 @@ def evaluate(panel, score: np.ndarray, *, horizon: int = 5, groups: int = 5, exe
         raise ResearchError("成本要在 0 到 500 个基点之间")
     if score.shape != panel.close.shape:
         raise ResearchError("打分表和行情的形状对不上")
+    score = only_members(panel, score)                 # 有名单的池：IC、分层只在当天的成分股里算（打分多半已经筛过）
     ppy = periods_per_year(panel.market)
     ret = forward_returns(panel, horizon, execution)
     ic = rank_ic(score, ret)
@@ -267,7 +268,8 @@ def evaluate(panel, score: np.ndarray, *, horizon: int = 5, groups: int = 5, exe
         "decay": decay_rows,
         "checks": checks,
         "settings": {"horizon": horizon, "groups": groups, "execution": execution, "cost_bps": cost_bps,
-                     "start": day_str(dates[0]), "end": day_str(dates[-1]), "symbols": len(panel.symbols)},
+                     "start": day_str(dates[0]), "end": day_str(dates[-1]), "symbols": len(panel.symbols),
+                     **({} if listed_count(panel) is None else {"listed": listed_count(panel)})},
         "notes": notes,
     }
 
@@ -278,7 +280,7 @@ def snapshot(panel, score: np.ndarray, day: str, horizon: int = 5, execution: st
     if i < 0:
         raise ResearchError("这一天不在数据里")
     ret = forward_returns(panel, horizon, execution)[i]
-    s = score[i]
+    s = only_members(panel, score)[i]
     rank = row_rank(s[None, :])[0]
     cnt = int(np.isfinite(s).sum())
     rows = []
