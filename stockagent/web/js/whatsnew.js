@@ -11,18 +11,35 @@ export const EDITION = {
   // 12-09 补全这一轮各模块时换了 id（原来是 2026-winter-terminal，只有三章）：看过旧一版的人小点再出现一次。
   // 12-19 又换了一次：加了第一章「这次新加的」（盘面、复盘和体检、6 个指标、三家通知渠道、自选表导入导出、改名），
   // 后面几章还是终端版那一轮的，没动。
-  id: "2026-winter-terminal-3",
+  // 12-26 再换一次：最前面加一章「这次新加的」（按当时的成分股的股票池、回测结果带上记录），12-19 那一章改叫「12 月 19 日加的」。
+  id: "2026-winter-terminal-4",
   season: "2026 冬",
   name: "终端版",
   // 开场那句话里说这一期加了什么（看不到的跳过）
   lede: [["pulse", "盘面"], ["review", "复盘和个股体检"], ["market", "看板"], ["chart", "图表工作台"], ["pa", "价格行为分析"],
     ["research", "研究"], ["runtime", "Python 运行环境"]],
   // 最要紧的几条（按顺序，看不到的跳过，最多 3 条）
-  top: ["review", "pulse", "review-stock", "board", "chart", "pa", "workspace", "palette", "shell"],
+  top: ["hist-pools", "records", "review", "pulse", "review-stock", "board", "chart", "pa", "workspace", "palette", "shell"],
   chapters: [
     {
+      // 2026-12-26 这一轮（docs/qpan-plan.md 6.3）。数和说法对过 README「研究」一节和 docs/qpan-records-notes.md
+      id: "dec26", title: "这次新加的",
+      items: [
+        { id: "hist-pools", needs: "research", title: "研究：按当时的成分股算", go: "#/quant/data", action: "去数据仓",
+          text: "上证50、沪深300、中证500 各多了一个「按当时的成分股」的股票池：退市、被调出的股票也在里面，每天只有当天名单里的参加排名和选股。"
+            + "只用今天的名单回测过去偏乐观：同一个规格在上证50 上的历史回测，今天的名单年化 14.3%，当时的名单 4.2%。"
+            + "名单取自 Baostock，要先自己装它的客户端，安装包里没有带。" },
+        { id: "records", title: "回测结果带上了记录", go: "#/backtest", action: "去回测",
+          text: "回测结果末尾多了几条：是哪个程序算的、用的是哪份行情（附一个摘要，行情变了它就变）、这只股票的这个策略到现在试过几组，"
+            + "以及按试过的组数折算以后的夏普。试得越多，最好的那组越可能只是运气。这本账从装上这一版以后的第一次回测起记，以前跑过的没有算进去。" },
+        { id: "records-runs", needs: "research", title: "研究的运行记录写明是哪个程序算的", go: "#/quant/runs", action: "去运行记录",
+          text: "每次运行记下当时的程序：版本、提交号、有没有没提交的改动、代码摘要；在 Colab 上跑的，记的是导出笔记本时的那一份。"
+            + "「按当时的成分股」的池，数据指纹把每天的名单也算进去。" },
+      ],
+    },
+    {
       // 2026-12-19 这一轮（docs/qpan-plan.md）。每条的说法对过各会话的记录（docs/qpan-*-notes.md）和页面上的字
-      id: "dec19", title: "这次新加的",
+      id: "dec19", title: "12 月 19 日加的",
       items: [
         { id: "rename", title: "改名叫 QPan金融终端",
           text: "以前叫「看盘助手」。改的只是名字：自选股、对话、回测记录、接入的 AI 设置都还在原来的地方，不用搬。" },
