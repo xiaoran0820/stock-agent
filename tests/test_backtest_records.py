@@ -185,6 +185,9 @@ def test_keys_treat_5_and_5_0_alike_and_dates_alike():
     (0.08, 500, -0.3, 5.0, 1, None), (0.08, 500, -0.3, 5.0, 40, 0.002), (0.02, 250, 0.1, 3.2, 12, None),
     (None, 10, None, None, 3, None), (0.05, 2, 0.0, 3.0, 5, None)])
 def test_deflated_sharpe_is_the_research_algorithm(args):
+    # 两页用的是同一份函数（研究页的 robust.py 从 server/quant/deflate.py 拿），不是各写一份
+    for name in ("moments", "probabilistic_sharpe", "expected_max_sharpe", "deflated_sharpe", "tries_variance"):
+        assert getattr(robust, name) is getattr(deflate, name), name
     assert deflate.deflated_sharpe(*args) == robust.deflated_sharpe(*args)
     r = np.random.default_rng(3).normal(0.001, 0.02, 300)
     assert deflate.moments(r) == robust.moments(r)

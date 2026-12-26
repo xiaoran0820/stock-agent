@@ -1,8 +1,8 @@
-"""折算夏普（Bailey & López de Prado 的 Deflated Sharpe）：回测页用，和研究页稳健性检查的第 8 项同一个算法。
+"""折算夏普（Bailey & López de Prado 的 Deflated Sharpe）：回测页的「按试过的组数折算」和研究页稳健性检查的第 8 项都用这一份。
 
-研究页的那份在 server/research/robust.py（归研究模块）；回测页的核心代码不 import 研究模块，所以这里照抄了那几个函数，
-写法和数都一样，tests/test_backtest_records.py 拿同样的输入核对两边一致。iPhone 版在 Swift 里另写一份（Deflate.swift），
-用 ios/fixtures.py 的对照素材核对。
+Python 里只有这一份：研究模块的 server/research/robust.py 从这里 import（研究模块可以用回测的核心代码，反过来不行——
+回测页的核心代码不 import 研究模块）。2026-12-26 上午这里是照抄 robust.py 的另一份，当天晚上并成了一份。
+iPhone 版在 Swift 里另写一份（Deflate.swift），用 ios/fixtures.py 的对照素材核对。
 
 - moments：每期夏普（均值 / 样本标准差）、偏度、峰度（不减 3）；
 - probabilistic_sharpe：真实的每期夏普大于 benchmark 的概率（2012）；
@@ -35,6 +35,7 @@ def moments(r) -> dict:
 
 
 def probabilistic_sharpe(per_period, n, skew, kurt, benchmark: float = 0.0) -> float | None:
+    """真实的每期夏普大于 benchmark 的概率（Bailey & López de Prado 2012）。"""
     if per_period is None or skew is None or kurt is None or n is None or n < 3:
         return None
     var = 1 - skew * per_period + (kurt - 1) / 4 * per_period ** 2
@@ -44,6 +45,7 @@ def probabilistic_sharpe(per_period, n, skew, kurt, benchmark: float = 0.0) -> f
 
 
 def expected_max_sharpe(tries: int, variance: float) -> float:
+    """试 tries 次、各次每期夏普的方差是 variance 时，碰巧最好的那次的期望（Bailey & López de Prado 2014）。"""
     return math.sqrt(variance) * ((1 - EULER) * _N.inv_cdf(1 - 1 / tries) + EULER * _N.inv_cdf(1 - 1 / (tries * math.e)))
 
 
@@ -59,5 +61,6 @@ def deflated_sharpe(per_period, n, skew, kurt, tries: int, variance: float | Non
 
 
 def tries_variance(sharpes: list[float], ppy: int) -> float | None:
+    """各组（年化）夏普换成每期的，算样本方差；少于两组时没有。"""
     each = [s / math.sqrt(ppy) for s in sharpes if s is not None and math.isfinite(s)]
     return float(np.var(each, ddof=1)) if len(each) >= 2 else None

@@ -86,6 +86,7 @@
 
 ### 3.9 算法放哪儿
 `research/robust.py` 归 leader，研究模块也不该被回测页的核心代码 import，所以把那几个函数照抄到 `server/quant/deflate.py`，测试里拿同样的输入逐个比两边的结果。要只留一份的话，leader 可以让 `robust.py` 改成从 `server/quant/deflate.py` import（研究模块 import 量化模块的核心是允许的方向），见第 5 节。
+**leader 12-26 晚上并成了一份**：`robust.py` 里那几个函数删掉，改成从 `server/quant/deflate.py` import（名字照旧从 `robust` 也拿得到）；测试改成核对两边是同一个函数。`robust.py` 不在导出到 Colab 的源码清单里，不影响笔记本。
 
 ### 3.10 「按当时的成分股」的池（leader 12-26 晚上要的）
 研究运行记录的数据指纹（`runs.fingerprint`）在面板有 `member`（日期 × 股票：那天在不在名单里）时，把它的字节也算进摘要，
@@ -106,7 +107,7 @@
 ## 5. 要 leader 或用户定的
 
 1. ~~（leader）`research/colab_jobs.py` 加上面那一行~~：leader 在 `5b57521` 加了（笔记本里看一次运行也显示程序）。
-2. （leader）要不要让 `research/robust.py` 从 `server/quant/deflate.py` import，只留一份算法（现在两份，测试守着一样）。
+2. ~~（leader）要不要让 `research/robust.py` 从 `server/quant/deflate.py` import，只留一份算法~~：leader 12-26 并成了一份（3.9）。
 3. （用户）外部 AI 经 MCP 跑的回测要不要记进「试过几组」（现在不记，理由 3.6）。
 4. （leader）README、CLAUDE.md、「新功能」页加不加下面的文字。
 
